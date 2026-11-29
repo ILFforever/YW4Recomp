@@ -1,7 +1,8 @@
 """Keep the version in README.md in step with the VERSION file.
 
-The README shows the game version twice: the shields.io badge at the top and the "X is out" banner under
-Status. Both used to be edited by hand and went stale after a release. This script rewrites both from VERSION.
+The README shows the game version in the shields.io badge at the top. It used to be edited by hand and went stale
+after a release. This script rewrites it from VERSION. (The "X is out" banner it also kept was dropped from the
+README in 765ae1f, which made this script fail on its own rule.)
 
     python -m tools.dev.readme_version          # rewrite README.md
     python -m tools.dev.readme_version --check  # exit 1 if README.md is out of date (no writes)
@@ -18,8 +19,6 @@ ROOT = Path(__file__).resolve().parents[2]
 RULES = [
     (re.compile(r'alt="Version: [0-9][0-9.]*" src="https://img\.shields\.io/badge/version-[0-9][0-9.]*-blue"'),
      'alt="Version: {v}" src="https://img.shields.io/badge/version-{v}-blue"'),
-    (re.compile(r'^> \*\*[0-9][0-9.]* is out \(beta\):\*\*', re.M),
-     '> **{v} is out (beta):**'),
 ]
 
 
