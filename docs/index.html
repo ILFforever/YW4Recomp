@@ -123,6 +123,14 @@ img { display: block; max-width: 100%; }
 .title a { font-size: .9rem; }
 
 /* before you start */
+.invite { display: flex; align-items: center; gap: 18px; margin-top: 14px; padding: 16px 20px; background: var(--card);
+  border: 1px solid var(--line); border-radius: 18px; }
+.invite-ic { flex: none; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: #5865f2; color: #fff; }
+.invite-ic svg { width: 28px; height: 28px; }
+.invite-tx { flex: 1; min-width: 0; }
+.invite-tx h2 { margin: 0; font: 900 1.05rem/1.2 var(--display); color: var(--accent); letter-spacing: .03em; text-transform: uppercase; }
+.invite-tx p { margin: 2px 0 0; font: 700 .9rem/1.4 var(--display); color: var(--ink-2); }
+@media (max-width: 640px) { .invite { flex-wrap: wrap; } .invite .btn { width: 100%; justify-content: center; } }
 .check { background: var(--soft); border-radius: 18px; padding: 22px 24px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
 .check h3 { margin: 0 0 6px; font: 800 1rem/1.3 var(--display); }
 .check ul { margin: 0; padding-left: 18px; font-size: .9rem; }
@@ -304,9 +312,9 @@ footer img { width: 34px; height: 34px; border-radius: 9px; }
           Download for Windows</a>
         <a class="btn linux" href="changelog/#download">
           <img src="img/tux.svg" alt="" width="22" height="26">
-          Download for Linux <small>AppImage</small></a>
+          Download for Linux</a>
       </div>
-      <p class="status"><b>Beta</b> Version 2.3.1. Playable, but nobody has finished the game on it yet.
+      <p class="status"><b>Beta</b> Version 2.3.1. Playable and optimized, but expect some minor glitches.
         <a href="https://github.com/ILFforever/YW4Recomp/blob/master/docs/known-issues.md">Known issues</a></p>
     </div>
     <div>
@@ -342,6 +350,12 @@ footer img { width: 34px; height: 34px; border-radius: 9px; }
       <div><h3>Windows</h3><ul><li>64-bit (x86-64)</li><li>A graphics card with Vulkan 1.3</li><li>Installer or portable zip</li></ul></div>
       <div><h3>Linux</h3><ul><li>x86-64, Mesa or NVIDIA driver</li><li>A graphics card with Vulkan 1.3</li><li>AppImage, or build from source</li></ul></div>
     </div>
+    <aside class="invite">
+      <span class="invite-ic"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.292a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .079.009c.12.1.246.198.373.293a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg></span>
+      <div class="invite-tx"><h2>Join the community</h2>
+        <p>Ask for help, share screenshots and talk about the port with other players.</p></div>
+      <a class="btn main" href="https://discord.gg/95fKpSVup2" rel="noopener">Join the Discord</a>
+    </aside>
     <p class="vcap"><a href="devices/">Tested devices: frame rates and known issues by graphics card →</a></p>
   </div>
 </section>
@@ -559,10 +573,10 @@ document.querySelectorAll('.video .play').forEach(b => {
   const apps = [
     { name: "4K · Wide", go: "compare/", icon: "<svg viewBox=\"0 0 48 48\" aria-hidden=\"true\"><defs><clipPath id=\"yc0\"><path d=\"M0 0H48L0 48z\"/></clipPath><g id=\"ys0\"><rect x=\"4\" y=\"8\" width=\"40\" height=\"28\" rx=\"5\"/><rect x=\"12\" y=\"35\" width=\"5\" height=\"6\" rx=\"1.5\"/><rect x=\"31\" y=\"35\" width=\"5\" height=\"6\" rx=\"1.5\"/></g></defs><use href=\"#ys0\" fill=\"#6c78f2\"/><use href=\"#ys0\" fill=\"#4b55cf\" clip-path=\"url(#yc0)\"/><rect x=\"9\" y=\"13\" width=\"30\" height=\"18\" rx=\"2.5\" fill=\"#ffffff\" opacity=\".35\"/><path d=\"M34 14.5l1.4 3 3 1.4-3 1.4-1.4 3-1.4-3-3-1.4 3-1.4z\" fill=\"#ffffff\"/></svg>", d: "Up to 3840×2160, and 16:10, 21:9 or 32:9 screens", views: [
         { tab: "4K close-up", sw: C + "res-switch-shop.png", pc: C + "res-4k-shop.png", cap: "A shop sign, the Switch’s 1600×900 against 4K: the lettering and the edges come out crisp." },
-        { tab: "4K whole frame", sw: C + "res-switch.jpg", pc: C + "res-4k.jpg", cap: "The whole street at 4K; the menus and text stay the same size as on the Switch." },
+        { tab: "4K whole frame", sw: C + "res-switch.jpg", pc: C + "res-4k.jpg", cap: "The whole street at 4K." },
         { tab: "21:9", img: S + "23-ultrawide-21-9.jpg", cap: "Exploring the town at 21:9: more of the street at both sides, nothing stretched." },
-        { tab: "Menus and battles", img: S + "84-ultrawide-menus-battles.jpg", cap: "The menus stay 16:9 in the middle so nothing is cut; battles fill the whole width." },
-        { tab: "Yo-kai Pad", img: C + "55-ultrawide-yokai-pad.jpg", cap: "The Yo-kai Pad at 21:9: the menu stays in the middle, the backdrop fills the sides." } ] },
+        { tab: "Menus and battles", img: S + "84-ultrawide-menus-battles.jpg", cap: "Battles fill the whole width." },
+        { tab: "Yo-kai Pad", img: C + "55-ultrawide-yokai-pad.jpg", cap: "The Yo-kai Pad at 21:9: the backdrop fills the sides." } ] },
     { name: "Compare", go: "compare/", icon: "<svg viewBox=\"0 0 48 48\" aria-hidden=\"true\"><defs><clipPath id=\"yc1\"><path d=\"M0 0H48L0 48z\"/></clipPath><g id=\"ys1\"><rect x=\"3\" y=\"9\" width=\"42\" height=\"30\" rx=\"5\"/></g></defs><use href=\"#ys1\" fill=\"#43b8cb\"/><use href=\"#ys1\" fill=\"#23899b\" clip-path=\"url(#yc1)\"/><rect x=\"8\" y=\"14\" width=\"13\" height=\"20\" rx=\"2.5\" fill=\"#ffffff\" opacity=\".35\"/><path d=\"M24 5v38\" stroke=\"#ffffff\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><circle cx=\"24\" cy=\"24\" r=\"6.5\" fill=\"#ffffff\"/><path d=\"M22.2 21.2l-2.6 2.8 2.6 2.8M25.8 21.2l2.6 2.8-2.6 2.8\" fill=\"none\" stroke=\"#23899b\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>", d: "The Switch against the PC port, scene by scene", views: [
         { tab: "Bamboo forest", sw: C + "hero-forest-switch.jpg", pc: C + "hero-forest-4k.jpg", cap: "Mystic Grove: the Switch at 1600×900 against YW4 Recomp at 4K." },
         { tab: "Yo-kai World", sw: C + "hero-yokaiworld-switch.jpg", pc: C + "hero-yokaiworld-4k.jpg", cap: "Yo-kai World: the Switch at 1600×900 against YW4 Recomp at 4K." },
