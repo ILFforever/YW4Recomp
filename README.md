@@ -74,9 +74,9 @@ to change.
 
 | | Switch | YW4 Recomp |
 |---|---|---|
-| Resolution | 1600×900 | up to 4K, menus and text kept sharp |
-| Frame rate | 30 | 60, 120, 144 or no limit |
-| Screen | 16:9 | 16:10, 21:9 and 32:9, the UI kept in the middle |
+| Resolution | 1600×900 | up to 4K |
+| Frame rate | 30 | 60, 120, 144, Vsync or no limit |
+| Screen | 16:9 | 16:10, 21:9 and 32:9 |
 | Shadows | 1024 map, hard edges | up to 4096, soft shadows (PCSS), contact shadows |
 | Anti-aliasing | none | FXAA, SMAA, TAA |
 | Upscaling | none | NVIDIA DLSS, AMD FSR |
