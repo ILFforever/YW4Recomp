@@ -11,7 +11,8 @@
 <p align="center">
   <img alt="Platform: Windows, Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational">
   <img alt="Graphics" src="https://img.shields.io/badge/graphics-Vulkan-ac162c">
-  <img alt="Version: 2.2.0" src="https://img.shields.io/badge/version-2.2.0-blue">
+  <img alt="Version: 2.3.1" src="https://img.shields.io/badge/version-2.3.1-blue">
+  <a href="https://discord.gg/95fKpSVup2"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat&logo=discord&logoColor=white"></a>
   <a href="https://buymeacoffee.com/ilfforever"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ilfforever-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black"></a>
 </p>
 
@@ -119,6 +120,7 @@ Played on NVIDIA, AMD and Intel graphics, on Windows and Linux. A few of them:
 
 - **RTX 4070 laptop** (Windows): ~118 frames/s at 4K 21:9 with FSR
 - **RX 6600 XT** (Linux, AOSC OS): ~110-120 frames/s, played by tester [ouni666](https://github.com/ouni666)
+- **RX 580** (Linux, Ubuntu 24.04): 40-54 frames/s at 1440p
 - **Ryzen 5 7530U, integrated graphics** (Windows): 35-40 frames/s
 
 **[Every tested device, with frame rates and known issues →](https://ilfforever.github.io/YW4Recomp/devices/)**
@@ -130,7 +132,8 @@ plays through **our own servers** in the US East and Singapore instead, with no 
 
 - **Ark Swap**: trade Yo-kai with a friend.
 - **Blasters**: teams of up to four play missions together.
-- Public rooms, or a private room code for friends only. The servers keep no IP addresses.
+- Public rooms, or a private room code for friends only.
+- Built with privacy in mind.
 
 <p align="center">
   <img src="docs/screenshots/104-online-blasters-team.jpg" alt="Two games side by side in the same Blasters team, ready for a mission" width="820">
@@ -140,13 +143,12 @@ First built by [Quandiy](https://github.com/Quandiy) in their fork. [How to play
 
 ## Made for PC
 
-- **Keyboard, mouse and controllers**: rebind everything; the mouse turns the camera and clicks through menus;
-  Xbox, PlayStation and Joy-Con button icons; rumble.
-- **In-game overlay** (Escape): every setting while you play, with a live preview, a performance HUD and themes.
+- **Keyboard, mouse and controllers**: With support for full key rebinding. Additionally support for mouse menu clicks and camera movement. Control methods show their own button icons (PC, Xbox, PlayStation or Joy-Con).
+- **In-game overlay** (ESC): Adjust settings, keybinds, performance HUD and themes from inside the game.
 - **Mods**: the English translation patch and other Switch mods, laid over your game without touching your files.
   The **YKW Mod Merger™** makes mods that change the same file work together.
 - **The launcher**: game files, builds, updates, mods, DLC, saves and screenshots in one place.
-- **Extras**: five Diary save slots, a shortcut wheel, cheats (unlimited Crank-a-kai and coins), Discord status.
+- **Extras**: Support for multiple save slots, Mouse shortcut wheel, Cheats and Discord Rich Presence.
 
 <p align="center">
   <img src="docs/screenshots/99-launcher.jpg" alt="The launcher: the first start, your game files, Play with what's new, Settings" width="820">
