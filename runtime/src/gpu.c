@@ -844,6 +844,7 @@ void gpu_geometry_copy(VkCommandBuffer cb, uint64_t addr, uint64_t size) {
     if (!c) return;
     VkBufferCopy bc = {.srcOffset = addr - p->storage, .dstOffset = c->at, .size = size};
     uint32_t flushes = __atomic_load_n(&flush_count, __ATOMIC_RELAXED);  /* before the copy's reading is recorded */
+    host_crumb("geometry copy", addr, size);
     vkCmdCopyBuffer(cb, ((GpuPool *)p->gpu)->buf, geo_buf, 1, &bc);
     if (reupload_log()) {  /* a copy made again: did the content change, and did the game flush it? */
         uint64_t print = geo_print(addr, size);
@@ -2071,6 +2072,7 @@ GpuImage *image_of(VkCommandBuffer cb, NvnTexture *t) {
         .format = fmt, .extent = {g->width, g->height, g->depth}, .mipLevels = g->levels, .arrayLayers = g->layers,
         .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    host_crumb("create image", ((uint64_t)ici.extent.width << 32) | ici.extent.height, ici.format);
     CHECK(vkCreateImage(vk.device, &ici, NULL, &g->image));
     if (t->addr && t->pool_flags & POOL_CPU_NO_ACCESS && t->target == TARGET_2D) retire_superseded(t->addr, g);
     image_memory(g);
@@ -2617,6 +2619,7 @@ void gpu_execute(uint64_t handle) {
     host_lock(&gpu_lock);
     int64_t t1 = host_now_ns();
     gpu_in_work = 1;
+    host_crumb("gpu_execute", handle, 0);
     VkCommandBuffer cb = begin();
     gpu_stall_add(STALL_LOCK, t1 - t0);
     gpu_stall_add(STALL_BEGIN, host_now_ns() - t1);
@@ -2638,6 +2641,7 @@ void gpu_execute(uint64_t handle) {
                     at, r->op, r->size);
             yw4_exit(3, __FILE__, __LINE__);
         }
+        host_crumb("cmd", r->op, at);  /* one store: see host_crumb */
         if (r->op == CMD_END) break;
         if (r->op == CMD_JUMP) {
             at = r->x[0];
@@ -2683,8 +2687,10 @@ void gpu_execute(uint64_t handle) {
     }
     gpu_stall_add(STALL_RECORD, host_now_ns() - tr);
     gpu_phase_set(GPU_PHASE_OTHER);
+    host_crumb("end_rendering+flush", exec, 0);
     gpu_end_rendering(cb, &s);
     gpu_query_flush(cb, &s);
+    host_crumb("submit", exec, 0);
     submit(cb);
     host_unlock(&gpu_lock);
     gpu_in_work = 0;

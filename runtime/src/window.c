@@ -2414,6 +2414,7 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
     if (ov.state == 1) ov.state = 2;  /* the kept picture's read-back copy is done */
     flash_collect();
     uint32_t index;
+    host_crumb("present: acquire", 0, 0);
     VkResult r = vkAcquireNextImageKHR(vk.device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         swapchain_stale = 1;
@@ -2522,10 +2523,12 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
                            .pWaitSemaphores = &rendered[index], .swapchainCount = 1, .pSwapchains = &swapchain,
                            .pImageIndices = &index};
     host_lock(&vk.queue_lock);
+    host_crumb("present: submit", index, 0);
     vkQueueSubmit(vk.queue, 1, &si, fence);
     int64_t pt0 = host_now_ns();
     dlssg_present_begin(x0, y0, bw, bh, swap_format, nswap);  /* DLSS frame generation: the game's rectangle */
     int64_t pt1 = host_now_ns();
+    host_crumb("present: vkQueuePresentKHR", index, 0);
     r = vkQueuePresentKHR(vk.queue, &pi);
     int64_t pt2 = host_now_ns();
     dlssg_present_end();

@@ -11,6 +11,19 @@
 
 #include "host.h"
 
+_Thread_local HostCrumb host_crumbs[16];
+_Thread_local unsigned host_crumb_n;
+
+void host_crumbs_print(void) {
+    unsigned n = host_crumb_n;
+    if (!n) fprintf(stderr, "yw4: crash steps: none recorded on this thread\n");
+    for (unsigned i = 0; i < 16 && i < n; i++) {
+        const HostCrumb *c = &host_crumbs[(n - 1 - i) & 15];
+        fprintf(stderr, "yw4: crash step -%u: %s %#llx %#llx\n", i, c->what ? c->what : "?", (unsigned long long)c->a,
+                (unsigned long long)c->b);
+    }
+}
+
 #ifndef _WIN32
 #include <dlfcn.h>
 #include <signal.h>
@@ -141,14 +154,79 @@ void host_yield(void) { SwitchToThread(); }
 
 static void (*crash_report)(const char *, uint64_t, uint64_t);
 
+/* module+offset of an address (the DLL that holds it: a driver's, not always yw4.exe) */
+static void win_crash_frame(const char *tag, uintptr_t a) {
+    HMODULE m = NULL;
+    wchar_t wn[MAX_PATH] = L"?";
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)a, &m) || !m) {
+        fprintf(stderr, "yw4: crash %s: %#llx (no module)\n", tag, (unsigned long long)a);
+        return;
+    }
+    GetModuleFileNameW(m, wn, MAX_PATH);
+    const wchar_t *base = wcsrchr(wn, L'\\');
+    base = base ? base + 1 : wn;
+    fprintf(stderr, "yw4: crash %s: %ls+%#llx\n", tag, base, (unsigned long long)(a - (uintptr_t)m));
+}
+
+/* The call chain (unwound from the faulting context), the registers, the loaded driver modules and the build. */
+static void win_crash_details(CONTEXT *c) {
+    fprintf(stderr, "yw4: crash thread %lu\n", (unsigned long)GetCurrentThreadId());
+#if defined(_M_X64) || defined(__x86_64__)
+    CONTEXT ctx = *c;
+    if (!ctx.Rip && ctx.Rsp) {  /* a call through a null pointer: the caller's return address is on top of the stack */
+        ctx.Rip = *(DWORD64 *)ctx.Rsp;
+        ctx.Rsp += 8;
+    }
+    for (int i = 0; i < 48 && ctx.Rip; i++) {
+        win_crash_frame("frame", (uintptr_t)ctx.Rip);
+        DWORD64 base = 0;
+        RUNTIME_FUNCTION *rf = RtlLookupFunctionEntry(ctx.Rip, &base, NULL);
+        if (!rf) {  /* a leaf (or a call through a null pointer): the return address is on top of the stack */
+            if (!ctx.Rsp) break;
+            ctx.Rip = *(DWORD64 *)ctx.Rsp;
+            ctx.Rsp += 8;
+        } else {
+            void *handler_data;
+            DWORD64 frame;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, rf, &ctx, &handler_data, &frame, NULL);
+        }
+    }
+    fprintf(stderr, "yw4: crash regs: rip %#llx rsp %#llx rbp %#llx rax %#llx rbx %#llx rcx %#llx rdx %#llx rsi %#llx rdi %#llx\n",
+            (unsigned long long)c->Rip, (unsigned long long)c->Rsp, (unsigned long long)c->Rbp, (unsigned long long)c->Rax,
+            (unsigned long long)c->Rbx, (unsigned long long)c->Rcx, (unsigned long long)c->Rdx, (unsigned long long)c->Rsi,
+            (unsigned long long)c->Rdi);
+    fprintf(stderr, "yw4: crash regs: r8 %#llx r9 %#llx r10 %#llx r11 %#llx r12 %#llx r13 %#llx r14 %#llx r15 %#llx\n",
+            (unsigned long long)c->R8, (unsigned long long)c->R9, (unsigned long long)c->R10, (unsigned long long)c->R11,
+            (unsigned long long)c->R12, (unsigned long long)c->R13, (unsigned long long)c->R14, (unsigned long long)c->R15);
+#endif
+    HMODULE mods[512];
+    DWORD need = 0;
+    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) {
+        for (DWORD i = 0; i < need / sizeof(HMODULE) && i < 512; i++) {
+            wchar_t wn[MAX_PATH];
+            MODULEINFO mi;
+            if (!GetModuleFileNameW(mods[i], wn, MAX_PATH) || !GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi))
+                continue;
+            wchar_t low[MAX_PATH];
+            size_t n = wcslen(wn);
+            for (size_t k = 0; k <= n; k++) low[k] = (wchar_t)towlower(wn[k]);
+            if (wcsstr(low, L"vulkan") || wcsstr(low, L"amd") || wcsstr(low, L"nv") || wcsstr(low, L"ig") || wcsstr(low, L"yw4") ||
+                wcsstr(low, L"streamline") || wcsstr(low, L"overlay") || wcsstr(low, L"obs") || wcsstr(low, L"reshade"))
+                fprintf(stderr, "yw4: crash module: %#llx-%#llx %ls\n", (unsigned long long)(uintptr_t)mi.lpBaseOfDll,
+                        (unsigned long long)((uintptr_t)mi.lpBaseOfDll + mi.SizeOfImage), wn);
+        }
+    }
+}
+
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     const char *what = r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ? "access violation"
                      : r->ExceptionCode == EXCEPTION_STACK_OVERFLOW ? "host stack overflow"
                      : r->ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION ? "illegal instruction"
                      : "exception";
-    fprintf(stderr, "yw4: crash in yw4.exe+%#llx\n",
-            (unsigned long long)((uintptr_t)r->ExceptionAddress - (uintptr_t)GetModuleHandleW(NULL)));
+    win_crash_frame("in", (uintptr_t)r->ExceptionAddress);
+    win_crash_details(e->ContextRecord);
+    host_crumbs_print();
     crash_report(what, (uint64_t)(uintptr_t)r->ExceptionAddress,
                  r->NumberParameters >= 2 ? (uint64_t)r->ExceptionInformation[1] : 0);
     return EXCEPTION_CONTINUE_SEARCH;
@@ -434,6 +512,7 @@ long host_written_pages(uint64_t addr, uint64_t size, void (*fn)(uint64_t page, 
 
 #else
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include <sched.h>
@@ -506,6 +585,76 @@ void host_yield(void) { sched_yield(); }
 
 static void (*crash_report)(const char *, uint64_t, uint64_t);
 
+#if defined(__has_include) && __has_include(<execinfo.h>)
+#include <execinfo.h>
+#define HAVE_BACKTRACE 1
+#endif
+
+static void crash_print_frame(const char *tag, uintptr_t a) {
+    Dl_info di;
+    if (!dladdr((const void *)a, &di) || !di.dli_fbase) return;
+    const char *name = di.dli_fname ? strrchr(di.dli_fname, '/') : NULL;
+    name = name ? name + 1 : (di.dli_fname ? di.dli_fname : "?");
+    fprintf(stderr, "yw4: crash %s: %s+%#" PRIx64 "%s%s%s\n", tag, name, (uint64_t)(a - (uintptr_t)di.dli_fbase),
+            di.dli_sname ? " (" : "", di.dli_sname ? di.dli_sname : "", di.dli_sname ? ")" : "");
+}
+
+/* Who called the crashing code (2026-11-29: a RADV null call on CachyOS named only its own offset, so the Vulkan call and
+ * our code that made it were unknown). Two lists: the unwinder's (needs unwind tables; the driver's have them) and a scan
+ * of the stack for words that point into code (works when unwinding stops), each as module+offset. */
+static void crash_print_callers(const ucontext_t *uc, uint64_t pc) {
+    fprintf(stderr, "yw4: crash thread %ld\n", (long)syscall(SYS_gettid));
+#ifdef HAVE_BACKTRACE
+    void *bt[48];
+    int n = backtrace(bt, 48);
+    for (int i = 0; i < n; i++) crash_print_frame("frame", (uintptr_t)bt[i]);
+#endif
+#if defined(__x86_64__)
+    if (uc) {
+        const uint64_t *sp = (const uint64_t *)(uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+        int hits = 0;
+        /* a call through a null pointer leaves the caller's return address on top of the stack */
+        for (int i = 0; i < 1024 && hits < 40; i++) {
+            uintptr_t w = (uintptr_t)sp[i];
+            if (w < 0x10000) continue;
+            Dl_info di;
+            if (dladdr((const void *)w, &di) && di.dli_fbase && w >= (uintptr_t)di.dli_fbase) {
+                crash_print_frame("stack", w);
+                hits++;
+            }
+        }
+    }
+#endif
+    host_crumbs_print();
+#if defined(__x86_64__)
+    if (uc) {
+        const greg_t *g = uc->uc_mcontext.gregs;
+        fprintf(stderr, "yw4: crash regs: rip %#llx rsp %#llx rbp %#llx rax %#llx rbx %#llx rcx %#llx rdx %#llx rsi %#llx rdi %#llx\n",
+                (unsigned long long)g[REG_RIP], (unsigned long long)g[REG_RSP], (unsigned long long)g[REG_RBP],
+                (unsigned long long)g[REG_RAX], (unsigned long long)g[REG_RBX], (unsigned long long)g[REG_RCX],
+                (unsigned long long)g[REG_RDX], (unsigned long long)g[REG_RSI], (unsigned long long)g[REG_RDI]);
+        fprintf(stderr, "yw4: crash regs: r8 %#llx r9 %#llx r10 %#llx r11 %#llx r12 %#llx r13 %#llx r14 %#llx r15 %#llx\n",
+                (unsigned long long)g[REG_R8], (unsigned long long)g[REG_R9], (unsigned long long)g[REG_R10],
+                (unsigned long long)g[REG_R11], (unsigned long long)g[REG_R12], (unsigned long long)g[REG_R13],
+                (unsigned long long)g[REG_R14], (unsigned long long)g[REG_R15]);
+    }
+#endif
+    /* the loaded modules (code) and the big mappings (the imported pools): is an address mapped, and in what */
+    FILE *m = fopen("/proc/self/maps", "r");
+    if (m) {
+        char line[512];
+        while (fgets(line, sizeof line, m)) {
+            unsigned long long lo = 0, hi = 0;
+            sscanf(line, "%llx-%llx", &lo, &hi);
+            int lib = strstr(line, "libvulkan") || strstr(line, "radv") || strstr(line, "libdrm") || strstr(line, "libwayland") ||
+                      strstr(line, "yw4") || strstr(line, "libc.so");
+            if (lib || hi - lo >= (64ull << 20)) fprintf(stderr, "yw4: crash map: %s", line);
+        }
+        fclose(m);
+    }
+    (void)uc, (void)pc;
+}
+
 static void crash_signal(int sig, siginfo_t *info, void *uc_) {
     /* The faulting instruction's address comes from the saved registers (the Windows handler gets it the same way).
      * Without it the report said "host pc 0" and the log could not name the code that crashed (2026-11-22). */
@@ -527,12 +676,17 @@ static void crash_signal(int sig, siginfo_t *info, void *uc_) {
                 (uint64_t)((uintptr_t)pc - (uintptr_t)di.dli_fbase), di.dli_sname ? " (" : "",
                 di.dli_sname ? di.dli_sname : "", di.dli_sname ? ")" : "");
     }
+    crash_print_callers(uc, pc);
     crash_report(sig == SIGSEGV ? "segmentation fault" : sig == SIGBUS ? "bus error" : "illegal instruction", pc,
                  (uint64_t)(uintptr_t)info->si_addr);
 }
 
 void host_install_crash_handler(void (*report)(const char *, uint64_t, uint64_t)) {
     crash_report = report;
+#ifdef HAVE_BACKTRACE
+    void *warm[2];
+    backtrace(warm, 2);  /* the first call loads the unwinder: do it now, not inside the signal handler */
+#endif
     struct sigaction sa = {0};
     sa.sa_sigaction = crash_signal;
     sa.sa_flags = SA_SIGINFO;

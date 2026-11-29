@@ -23,6 +23,17 @@ typedef pthread_cond_t HostCond;
 #define HOST_COND_INIT PTHREAD_COND_INITIALIZER
 #endif
 
+/* Breadcrumbs: the last 16 steps this thread took (a label and two numbers), printed by the crash handler so a crash
+ * inside a driver says what the game was doing (2026-11-29, issue #26). One store per step: cheap enough for every command. */
+typedef struct { const char *what; uint64_t a, b; } HostCrumb;
+extern _Thread_local HostCrumb host_crumbs[16];
+extern _Thread_local unsigned host_crumb_n;
+static inline void host_crumb(const char *what, uint64_t a, uint64_t b) {
+    HostCrumb *c = &host_crumbs[host_crumb_n++ & 15];
+    c->what = what, c->a = a, c->b = b;
+}
+void host_crumbs_print(void);  /* newest first, to stderr (the crash handlers) */
+
 void host_lock_init(HostLock *l);
 void host_lock(HostLock *l);
 int host_trylock(HostLock *l);  /* 1: taken; 0: someone holds it (doesn't wait) */
