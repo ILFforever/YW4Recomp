@@ -1,0 +1,113 @@
+# 0091 — Copy the game's GPU data instead of sharing its memory
+
+<!-- decision
+state: plan
+date: 2026-11-30
+replaces: 0021 (part)
+code: runtime/src/gpu.c, runtime/src/gpu_draw.c, runtime/src/gpu_query.c
+-->
+
+Status: plan, agreed with the owner 2026-11-30. Nothing built yet except the test switch of step 0.
+
+## TLDR
+
+Today the GPU reads the game's vertex, index and constant data straight out of the game's own memory: decision 0021
+shares (imports) all six memory pools, 1.4 GB, with Vulkan. That one choice is behind three open problems:
+
+- **#30** (Linux, RX 9060 XT, kernel 7.3): 20 fps. The amdgpu kernel driver re-checks every shared page on every
+  `vkQueueSubmit`: ~356,000 pages, ~11.6 ms a submit, 3 submits a frame. Proven with the reporter's kernel trace.
+- **#31 / #36** (RX 9070 XT on Windows, RTX 5070 Ti): the minimap goes blank on the bike and bike speed lines stretch
+  into streaks. The game's bytes are right when we translate the draw, yet the GPU draws something else. Likely the GPU
+  reads the shared memory at a time or in a way that doesn't see the game's latest writes. Test build 2.3.900 checks
+  this.
+- **GPU speed on every PC**: everything not yet in video memory (constants, data the game rewrites every frame) is read
+  across PCIe each frame. Decision 0028 cut busy-town GPU time ~3x by moving static geometry to video memory.
+
+The plan: **copy what the GPU needs into buffers we own, and stop sharing the pools.** It is done in steps, each
+behind a switch, each measured before the next.
+
+## What the GPU reads from the pools today
+
+Measured from the code (2026-11-30):
+
+| What | Read how today | Changes |
+|---|---|---|
+| Static vertex/index data | copy in the 1 GiB video memory arena (0028), re-copied when its pages are written | rarely |
+| Vertex/index data the game rewrites every frame (UI, minimap, effects) | **straight from the pool** (0028 gives up after 4 copies, `GEO_DYNAMIC`) | every frame |
+| Constant buffers | **straight from the pool**, every draw | mostly every frame |
+| Storage buffers (e.g. the brightness shaders' 4 bytes) | **straight from the pool**; the GPU may write them | per frame, by GPU |
+| Occlusion results (`ReportCounter` SAMPLES_PASSED) | **written by the GPU into the pool** (`vkCmdCopyQueryPoolResults`, `gpu_query.c`) | per frame |
+| Textures | already copied into images (staging + de-tiling) | no change needed |
+
+So four kinds of data still touch the shared pools. All four must have another path before sharing can stop.
+
+## Design
+
+**1. A per-frame upload ring we own.** One large buffer (size from step 1's measurements; 64-256 MiB expected),
+written by the CPU when a draw is translated, read by the GPU. Video memory the CPU can write (resizable BAR, `DEVICE_LOCAL
+| HOST_VISIBLE`) where the driver offers enough of it, else plain `HOST_VISIBLE | HOST_COHERENT` system memory. Even the
+system-memory case fixes #30: it is one ordinary allocation, not 1.4 GB of the game's pages.
+
+The ring must know what the GPU still uses. Today's small rings (`ring_alloc` in `gpu_draw.c`) just wrap around and
+trust they are big enough. The new ring records, per submission, how far it was filled. Before reusing space, it checks
+that submission has finished, and waits if it hasn't (a log line when it ever has to, then the ring grows).
+
+**2. Constant buffers: copied at every draw.** They are small, and nearly all change every frame. Copy
+`min(bound size, 64 KiB)` into the ring and bind that. Step 0's switch already does this for small 2D draws.
+
+**3. Vertex/index data the game rewrites: copied at every draw.** Only the bytes the draw uses: up to the last vertex
+for plain draws, up to the highest index read for indexed draws (the index list is scanned at translation), plus the
+instance range. Static data stays in the 0028 arena, which keeps its own change detection.
+
+**4. GPU-written data gets a GPU-owned home.**
+- Storage buffers: a video memory mirror per range, filled from the game's memory on first use and when the CPU
+  writes its pages; GPU writes stay in the mirror and later GPU reads use it. If a measurement shows the CPU reads them
+  back, add a read-back.
+- Occlusion results: copied into a small read-back buffer of ours, then written into the game's memory by the CPU
+  once that submission has finished (in `gpu_present`, or when the game waits on a fence). The game reads them a frame
+  later at the earliest anyway (it can't know sooner on the Switch either); to be checked by comparing how many
+  objects the occlusion test hides, before and after (`gpu_query.c`; `YW4_OCCLUSION=0` turns occlusion off).
+
+**5. Stop sharing.** When nothing binds a pool buffer any more, the pools are no longer imported.
+`YW4_POOL_IMPORT=1` keeps the old way for comparison and as a fallback for one release.
+
+**Change detection doesn't get harder.** Dynamic data is copied on every use, so it can't be stale. Static data
+already has detection (0028: Windows page write tracking; Linux: flushes, decision 0065).
+
+## Steps
+
+Each step is a commit (or a few) on master, behind a switch until its tests pass.
+
+| Step | What | Done when |
+|---|---|---|
+| 0 | `YW4_DRAW_COPY`: small 2D draws read copies (7e33530). Debug build 2.3.900 for #31/#36 | Reporters say whether the minimap is fixed. **Waiting.** |
+| 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | We know the ring size and whether the copy cost on the GPU worker thread is affordable (the worker is already the CPU bottleneck: 0079) |
+| 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | No waits in the step 1 scenes; a forced-small ring waits and grows correctly |
+| 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | Screenshot A/B equal within one run (`YW4_SET_AT`); frame times on the 4070, the 780M, and the RX 580 Linux PC no worse |
+| 4 | **Dynamic vertices/indices copied for all draws** (design 3), switch `YW4_COPY_DYNAMIC` | Same checks; bike speed lines (#36) and minimap fine |
+| 5 | **GPU-written data** (design 4) | Occlusion counts, brightness (auto-exposure) and anything with storage buffers same as before |
+| 6 | **Stop sharing** (design 5): test build for the #30 reporter first, then default on | #30 reporter's fps; `vkQueueSubmit` time in the "gpu thread" log line near 0 |
+
+Steps 1-2 can start now. Steps 3-6 also go ahead if 2.3.900 shows nothing, since #30 needs them anyway; only #31/#36
+would then need another explanation.
+
+## Costs and risks
+
+- **CPU time on the GPU worker.** Every copied byte is a `memcpy` on the thread that is already the slowest (0079).
+  Step 0 measured ~30 KiB / ~50 draws a frame for 2D draws: nothing. A busy town's constants could be several MiB a
+  frame: step 1 decides. If too much, copy only ranges written since the last frame (page tracking on Windows) and
+  read the rest from a mirror.
+- **Memory.** The ring (tens to a few hundred MiB) plus mirrors. The 1.4 GB import goes away, but that was the game's
+  own memory, not extra.
+- **Missing a reader.** Anything still binding a pool buffer after step 6 breaks. Before step 6: a check that logs any
+  `gpu_buffer_at` call outside the allowed list, run over all test saves.
+- **Testing needs repeatable runs.** The replay drift (a route recorded live goes off course on replay, 2026-11-30)
+  isn't fixed yet. Until it is, A/B comparisons switch within one run (`YW4_SET_AT`), which doesn't need repeatability.
+
+## Alternatives considered
+
+- **One submit per frame** (instead of 3): cuts #30's cost ~3x, not to zero; does nothing for #31/#36 or GPU speed
+  elsewhere, and adds a hang risk if any wait misses the batch. Could still be added later.
+- **Share less** (import only the ranges the GPU reads): fewer pages per submit, but the game spreads data over its
+  pools, so the gain is unknown; same reads over PCIe; #31/#36 unchanged.
+- **Keep sharing, fix per driver**: 0086 (cached memory type) was that for #25/#31 and did not fix it.

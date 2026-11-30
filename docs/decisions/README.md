@@ -29,7 +29,7 @@ lists later records that replace a record, or part of it.
 | 0018 | [setjmp and longjmp in recompiled code](0018-setjmp-longjmp.md) | accepted | 2026-10-21 |  | `runtime/src/setjmp.c`, `recomp/translate.py`, `recomp/function.py` |
 | 0019 | [The window: SDL3 and Vulkan; CPU clears as the first pixels](0019-window-sdl3-vulkan.md) | accepted | 2026-10-21 | [0021 (part)](0021-draw-path.md) | `runtime/src/window.c`, `recomp/build.py`, `tools/yw4/deps.py`, `runtime/src/nvn_cmdbuf.c`, `third_party/vulkan` |
 | 0020 | [Shaders: translate the shipped assembly, not the GPU code](0020-shaders-from-the-assembly.md) | accepted | 2026-10-21 |  | `tools/yw4/shaders.py`, `recomp/shader.py` |
-| 0021 | [The draw path: NVN command lists on Vulkan](0021-draw-path.md) | accepted | 2026-10-21 |  | `runtime/src/gpu.c`, `runtime/src/vk.h`, `runtime/src/gpu_draw.c` |
+| 0021 | [The draw path: NVN command lists on Vulkan](0021-draw-path.md) | accepted | 2026-10-21 | [0091 (part)](0091-copy-not-share.md) | `runtime/src/gpu.c`, `runtime/src/vk.h`, `runtime/src/gpu_draw.c` |
 | 0022 | [From the title menu into a new game](0022-new-game-start.md) | accepted | 2026-10-22 |  | `runtime/src/swkbd.c`, `recomp/function.py`, `runtime/src/svc_time.c`, `runtime/src/svc_am.c`, `runtime/src/gpu_draw.c` |
 | 0023 | [Plan for the custom renderer (Phase 4b/4c)](0023-custom-renderer-plan.md) | accepted | 2026-10-22 |  |  |
 | 0024 | [The first replaced pass: shadow casters](0024-shadow-pass.md) | accepted | 2026-10-22 |  | `runtime/src/shadow.c`, `runtime/src/gpu_shadow.c`, `runtime/shaders/shadow_static.vert`, `recomp/overrides.toml`, `recomp/build.py` |
@@ -99,3 +99,4 @@ lists later records that replace a record, or part of it.
 | 0088 | [AMD: no cascade blend where the cascades don't overlap](0088-amd-shadow-mask-blend.md) | accepted | 2026-11-21 |  | `runtime/shaders/shadow_mask.frag` |
 | 0089 | [Upscaling with Intel XeSS (Windows)](0089-xess-upscaling.md) | accepted | 2026-11-24 |  | `runtime/src/gpu_xess.c`, `runtime/src/gpu_aa.c`, `runtime/src/window.c`, `runtime/src/settings.c`, `tools/yw4/deps.py`, `recomp/build.py` |
 | 0090 | [Thread-safety rules (from the 2026-11-24 code audit)](0090-thread-safety-rules.md) | accepted | 2026-11-24 |  | `runtime/src/gpu.c`, `runtime/src/gbuffer.c`, `runtime/src/bindings.c`, `runtime/src/kernel.c`, `runtime/src/window.c`, `runtime/src/socket.c`, `runtime/src/perf.c`, `runtime/src/theme.c`, `runtime/src/gpu_shadow.c`, `runtime/src/gpu_passes.c`, `runtime/src/msvc_shim.c` |
+| 0091 | [Copy the game's GPU data instead of sharing its memory](0091-copy-not-share.md) | plan | 2026-11-30 |  | `runtime/src/gpu.c`, `runtime/src/gpu_draw.c`, `runtime/src/gpu_query.c` |
