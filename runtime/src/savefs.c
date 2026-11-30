@@ -1580,10 +1580,10 @@ int savefs_diary_rows(void) {
 }
 
 int yw4_hook_diary_update(CPUState *ctx) {
-    if (!diary_slots_enabled()) return 0;
     uint64_t menu = ctx->x[0];
     if (!menu) return 0;
     __atomic_store_n(&diary_seen_ms, (uint64_t)(host_now_ns() / 1000000), __ATOMIC_RELEASE);
+    if (!diary_slots_enabled()) return 0;
 
     uint64_t cur = hid_current_buttons();
     uint64_t edge = cur & ~prev_buttons;
@@ -1978,9 +1978,12 @@ int yw4_hook_title_fade(CPUState *ctx) {
 }
 
 /* 1 while the Diary (title > Continue, or Save in the game) is on screen: its update runs every frame while it
- * shows. The mouse's wheel then steps the slot (bindings.c: the wheel as Left / Right, which the update reads). */
-int savefs_diary_open(void) {
-    if (!diary_slots_enabled()) return 0;
+ * shows. */
+int savefs_diary_shown(void) {
     uint64_t seen = __atomic_load_n(&diary_seen_ms, __ATOMIC_ACQUIRE);
     return seen && (uint64_t)(host_now_ns() / 1000000) - seen < 200;
 }
+
+/* The Diary shown with its slots on: the mouse's wheel then steps the slot (bindings.c: the wheel as Left / Right,
+ * which the update reads). */
+int savefs_diary_open(void) { return diary_slots_enabled() && savefs_diary_shown(); }

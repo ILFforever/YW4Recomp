@@ -99,6 +99,9 @@ draw copies that into one of **two** window images (1920×1080) that it presents
    third (clip x 0.33) and stayed behind while its text moved.
    **Only while exploring:** none of the menus mousemenu.c follows is up (the Pad and its pages, a conversation and
    the shops it opens, the map, Naviwoof Guide, the battle's Stopwatching menu) and no battle (`battle_active`).
+   **The Diary** (added 2026-12-01, issue #39: at 19.5:9 its labels, portrait, outer members and CLEAR mark left the
+   book for the edges): it is no menu mousemenu.c follows, so the rule also stops while the Diary's update runs
+   (`savefs_diary_shown`, with the save slots on or off).
    Two gates failed first: "the field HUD menu (vt `main+0x14c5698`) had the last focus" (after a save loads, menu
    vt `main+0x14bf268` hash `0xa5d50e5d` focuses last and keeps it), and "no layer over the whole width this frame"
    (the field draws one every frame). With `YW4_MOUSE_MENUS=0` the menus aren't followed, so menus would split too.

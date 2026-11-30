@@ -21,7 +21,10 @@ uint32_t savefs_open(uint64_t program_id, const uint8_t uid[16], int create, Ser
  * was opened (a save from an earlier run); 0 before any save is known. The overlay's popups say how long ago. */
 int64_t savefs_last_save(void);
 
-/* 1 while the Diary (title > Continue, or Save in the game) shows with the 10 slots on: the mouse's wheel then
+/* 1 while the Diary (title > Continue, or Save in the game) shows, with the save slots on or off: HUD LAYOUT keeps
+ * it in the middle (gpu_draw.c). Any thread. */
+int savefs_diary_shown(void);
+/* 1 while that Diary shows with the 10 slots on: the mouse's wheel then
  * steps the slot (bindings.c). Any thread. */
 int savefs_diary_open(void);
 /* 1 while that Diary shows its slots stacked (title > Continue with the six row copies): the wheel then moves up and

@@ -35,6 +35,7 @@
 #include "lamp_shadow.h"
 #include "battle.h"
 #include "mousemenu.h"
+#include "savefs.h"
 
 enum { ST_VERT, ST_FRAG, ST_GEOM, NSETS = 3, ST_COMP = 3 };  /* NSETS: the graphics stages; compute is separate */
 static const char *const stage_names[4] = {"vert", "frag", "geom", "comp"};
@@ -2961,9 +2962,11 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
     int battle = battle_active();
     /* in a battle only its own menus count: the conversation flag stays on through the fight (the battle's start uses
      * the talk window and the field's HUD doesn't focus until it ends; YW4 log 2026-11-25: talk 1 in every battle
-     * draw), as can the map's and Naviwoof's */
+     * draw), as can the map's and Naviwoof's. The Diary is followed apart (savefs.c: it is no Pad page, and its book
+     * came apart at 19.5:9, issue #39). */
     int menus = battle ? mousemenu_open() || mousemenu_stopwatch() : !mousemenu_field();
-    if (s->after_composite && !dyn_reads_screen && !layer && !cover && gpu_hud_edges() && !menus) {
+    if (s->after_composite && !dyn_reads_screen && !layer && !cover && gpu_hud_edges() && !menus &&
+        !savefs_diary_shown()) {
         uint32_t wn, wd;
         gpu_wide_factor(&wn, &wd);
         float lo[2], hi[2];
