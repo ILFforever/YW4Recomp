@@ -7,7 +7,8 @@ replaces: 0021 (part)
 code: runtime/src/gpu.c, runtime/src/gpu_draw.c, runtime/src/gpu_query.c
 -->
 
-Status: plan, agreed with the owner 2026-11-30. Nothing built yet except the test switch of step 0.
+Status: plan, agreed with the owner 2026-11-30. Steps 0-3 built (all behind switches, off by default); step 3's
+CPU cost is open (see "Where it stands").
 
 ## TLDR
 
@@ -82,8 +83,8 @@ Each step is a commit (or a few) on master, behind a switch until its tests pass
 |---|---|---|
 | 0 | `YW4_DRAW_COPY`: small 2D draws read copies (7e33530). Debug build 2.3.900 for #31/#36 | Reporters say whether the minimap is fixed. **Waiting.** |
 | 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | **Done** (table below): affordable; ring 64 MiB |
-| 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | No waits in the step 1 scenes; a forced-small ring waits and grows correctly |
-| 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | Screenshot A/B equal within one run (`YW4_SET_AT`); frame times on the 4070, the 780M, and the RX 580 Linux PC no worse |
+| 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | **Done** (55f071a): no waits at 64 MiB; at 1 MiB it waits and falls back without errors |
+| 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | **Built** (0bf72ea), picture equal; **GPU worker +0.7-1.3 ms a frame** in the busy town: not accepted yet |
 | 4 | **Dynamic vertices/indices copied for all draws** (design 3), switch `YW4_COPY_DYNAMIC` | Same checks; bike speed lines (#36) and minimap fine |
 | 5 | **GPU-written data** (design 4) | Occlusion counts, brightness (auto-exposure) and anything with storage buffers same as before |
 | 6 | **Stop sharing** (design 5): test build for the #30 reporter first, then default on | #30 reporter's fps; `vkQueueSubmit` time in the "gpu thread" log line near 0 |
@@ -104,8 +105,28 @@ Each step is a commit (or a few) on master, behind a switch until its tests pass
 - **Storage buffers: 0 bytes** in all four scenes. Either these scenes bind none, or the game's few (the brightness
   shaders) aren't reached by the count; step 5 checks before relying on it.
 
-Step 2 is next. Steps 3-6 also go ahead if 2.3.900 shows nothing, since #30 needs them anyway; only #31/#36
+Steps 3-6 also go ahead if 2.3.900 shows nothing, since #30 needs them anyway; only #31/#36
 would then need another explanation.
+
+## Where it stands (2026-11-30)
+
+Step 3 measured in the busy town (`save_base_lag`, RTX 4070 laptop, GPU worker "command lists" per frame, three
+600-frame windows):
+
+| Run | 2400-3000 | 3000-3600 | 3600-4200 |
+|---|---|---|---|
+| Off | 5.9 ms | 6.9 ms | 6.7 ms |
+| On, ring in video memory | 6.8 / 6.6 | 7.8 / 7.9 | 8.0 / 7.6 |
+| On, ring in system memory (`YW4_COPY_RING_VIDEO=0`) | 7.5 | 8.9 | 8.6 |
+
+- ~1.85 MiB copied and ~2.4 MiB reused a frame, no fallbacks. Picture the same as off (town walk, 3 frames: 0.01-0.02%
+  of pixels differ, animation).
+- The first version asked the driver how far the GPU was (`vkGetSemaphoreCounterValue`) at every copy: ~0.5 ms a
+  frame. Now once a submission.
+- The rest (+0.7-1.3 ms) is more than copying 1.85 MiB should take. Not measured: the suspect is the 16K-entry reuse
+  table (640 KiB, ~6,000 lookups a frame, cache misses). Also not measured: the GPU time this saves.
+- Next, one of: time the copy step alone and try a smaller or no reuse table; measure the GPU's gain; or go on with
+  steps 4 and 6 for the #30 test build (#30 loses ~35 ms a frame, so +1 ms is nothing there).
 
 ## Costs and risks
 
