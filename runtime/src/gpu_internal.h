@@ -85,6 +85,7 @@ int gpu_vram_geometry(void);
 int gpu_geometry_needs_copy(uint64_t addr, uint64_t size);
 void gpu_geometry_copy(VkCommandBuffer cb, uint64_t addr, uint64_t size);
 int gpu_geometry_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
+int gpu_geometry_in_vram(uint64_t addr, uint64_t size);  /* 1 if that range has a current copy in video memory */
 
 /* Per submission, freed when it completes: descriptor sets. */
 VkDescriptorSet gpu_alloc_set(VkDescriptorSetLayout layout);

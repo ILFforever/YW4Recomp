@@ -882,6 +882,13 @@ int gpu_geometry_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *o
     return geometry_at(addr, size, buf, off) || gpu_buffer_at(addr, size, buf, off);
 }
 
+/* 1 if gpu_geometry_at would use the range's copy in video memory (YW4_COPY_MEASURE; nothing changes) */
+int gpu_geometry_in_vram(uint64_t addr, uint64_t size) {
+    VkBuffer buf;
+    VkDeviceSize off;
+    return geometry_at(addr, size, &buf, &off);
+}
+
 int gpu_buffer_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
     for (int i = 0; i < npools; i++) {
         const NvnPool *p = pools[i];

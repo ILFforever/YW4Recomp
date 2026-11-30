@@ -81,14 +81,30 @@ Each step is a commit (or a few) on master, behind a switch until its tests pass
 | Step | What | Done when |
 |---|---|---|
 | 0 | `YW4_DRAW_COPY`: small 2D draws read copies (7e33530). Debug build 2.3.900 for #31/#36 | Reporters say whether the minimap is fixed. **Waiting.** |
-| 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | We know the ring size and whether the copy cost on the GPU worker thread is affordable (the worker is already the CPU bottleneck: 0079) |
+| 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | **Done** (table below): affordable; ring 64 MiB |
 | 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | No waits in the step 1 scenes; a forced-small ring waits and grows correctly |
 | 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | Screenshot A/B equal within one run (`YW4_SET_AT`); frame times on the 4070, the 780M, and the RX 580 Linux PC no worse |
 | 4 | **Dynamic vertices/indices copied for all draws** (design 3), switch `YW4_COPY_DYNAMIC` | Same checks; bike speed lines (#36) and minimap fine |
 | 5 | **GPU-written data** (design 4) | Occlusion counts, brightness (auto-exposure) and anything with storage buffers same as before |
 | 6 | **Stop sharing** (design 5): test build for the #30 reporter first, then default on | #30 reporter's fps; `vkQueueSubmit` time in the "gpu thread" log line near 0 |
 
-Steps 1-2 can start now. Steps 3-6 also go ahead if 2.3.900 shows nothing, since #30 needs them anyway; only #31/#36
+**Step 1 measured** (2026-11-30, RTX 4070 laptop, `YW4_COPY_MEASURE=1`, steady windows of 600 frames):
+
+| Scene | Draws | Constants (distinct) | Dynamic vertices | Dynamic indices | Largest frame | Already in video memory |
+|---|---|---|---|---|---|---|
+| Busy evening town (`save_base_lag`) | 1,930-1,960 | 4.2 MiB (1.8 MiB) | 0.2 MiB | 8 KiB | 5.7 MiB | 5.1 MiB |
+| Owner's bike ride (`bike_owner.txt`) | 350-730 | 0.7-1.2 MiB (0.3-0.6) | 0.1-0.3 MiB | 15 KiB | 1.6 MiB | 1-2 MiB |
+| Blasters save | 670 | 1.5 MiB (0.6 MiB) | 0.1 MiB | 4 KiB | 3.9 MiB | 4.1 MiB |
+| Cutscene save | 920 | 1.8 MiB (0.7 MiB) | 0.1 MiB | 1 KiB | 2.0 MiB | 2.5 MiB |
+
+- **Constants are almost all of it**, and many draws bind the same block in a frame: copying each distinct block once
+  a frame (when the game hasn't rewritten it in between) roughly halves the bytes. At most ~2 MiB distinct a frame:
+  a few tenths of a millisecond of `memcpy` on the worker. Affordable.
+- **Ring size**: the largest frame was 5.7 MiB; three frames in flight plus headroom fit in **64 MiB**.
+- **Storage buffers: 0 bytes** in all four scenes. Either these scenes bind none, or the game's few (the brightness
+  shaders) aren't reached by the count; step 5 checks before relying on it.
+
+Step 2 is next. Steps 3-6 also go ahead if 2.3.900 shows nothing, since #30 needs them anyway; only #31/#36
 would then need another explanation.
 
 ## Costs and risks

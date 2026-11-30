@@ -1501,6 +1501,86 @@ static int draw_copy_on(void) {
     return on;
 }
 
+/* YW4_COPY_MEASURE=1 (decision 0091 step 1): the bytes each game draw would copy if the GPU stopped reading the
+ * game's memory pools. Counts only: nothing is drawn differently. draw() clears mt and sets measure_draw; the
+ * bindings and vertex streams add to mt; copy_measure_commit adds the draw to its frame once it is issued. */
+typedef struct { uint64_t constants, storage, dyn_vtx, dyn_idx, static_bytes, draws, unique_constants; } CopyTally;
+
+/* The constant blocks already counted this frame (address and size): a block many draws bind (the camera's, the
+ * frame's) needs copying once a frame, not once a draw, if the game doesn't change it in between. Open addressing,
+ * cleared each frame; full: counted as new. */
+enum { CM_SEEN = 1 << 14 };
+static uint64_t cm_seen[CM_SEEN], cm_seen_frame[CM_SEEN];
+
+static int cm_first_use(uint64_t addr, uint64_t size, uint64_t frame) {
+    uint64_t key = addr ^ size << 48, h = key * 0x9e3779b97f4a7c15ull;
+    for (int n = 0; n < 32; n++) {
+        uint64_t i = (h >> 50) + (uint64_t)n & (CM_SEEN - 1);
+        if (cm_seen_frame[i] != frame + 1) {
+            cm_seen[i] = key, cm_seen_frame[i] = frame + 1;
+            return 1;
+        }
+        if (cm_seen[i] == key) return 0;
+    }
+    return 1;
+}
+static _Thread_local int measure_draw;
+static _Thread_local CopyTally mt;  /* this draw */
+static CopyTally cm_cur, cm_sum;  /* the frame so far; the closed frames since the last line (GPU worker only) */
+static uint64_t cm_frame, cm_first, cm_peak;  /* cm_peak: the largest closed frame's bytes, not static */
+static int cm_started;
+
+static int copy_measure_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("YW4_COPY_MEASURE");
+        on = e && atoi(e) > 0;
+        if (on) fprintf(stderr, "yw4: gpu: copy measure on (YW4_COPY_MEASURE, decision 0091 step 1)\n");
+    }
+    return on;
+}
+
+static void cm_add(CopyTally *a, const CopyTally *b) {
+    a->constants += b->constants, a->storage += b->storage, a->dyn_vtx += b->dyn_vtx, a->dyn_idx += b->dyn_idx;
+    a->static_bytes += b->static_bytes, a->draws += b->draws, a->unique_constants += b->unique_constants;
+}
+
+static void cm_constants(uint64_t addr, uint64_t size) {
+    mt.constants += size;
+    if (cm_first_use(addr, size, gpu_frames())) mt.unique_constants += size;
+}
+
+/* the draw just issued (r) joins its frame; a line every 600 frames: averages per frame, the largest frame */
+static void copy_measure_commit(const CmdRec *r) {
+    if (r->op != CMD_DRAW_ARRAYS) {  /* indexed: the index list, read by the GPU from game memory */
+        uint64_t n = r->x[2] * (r->x[1] == 1 ? 2u : 4u);
+        if (gpu_geometry_in_vram(r->x[3], n)) mt.static_bytes += n;
+        else mt.dyn_idx += n;
+    }
+    mt.draws = 1;
+    uint64_t f = gpu_frames();
+    if (!cm_started) cm_started = 1, cm_first = cm_frame = f;
+    if (f != cm_frame) {  /* the frame before is complete */
+        uint64_t d = cm_cur.constants + cm_cur.storage + cm_cur.dyn_vtx + cm_cur.dyn_idx;
+        if (d > cm_peak) cm_peak = d;
+        cm_add(&cm_sum, &cm_cur);
+        memset(&cm_cur, 0, sizeof cm_cur);
+        cm_frame = f;
+        if (f - cm_first >= 600) {
+            double n = (double)(f - cm_first), k = 1024.0 * n;
+            fprintf(stderr, "yw4: gpu: copy measure: per frame constants %.0f KiB (%.0f KiB distinct), storage %.0f KiB, "
+                            "dynamic vertices %.0f KiB, dynamic indices %.0f KiB (largest frame %.0f KiB); static in video "
+                            "memory %.0f KiB; %.0f draws\n",
+                    (double)cm_sum.constants / k, (double)cm_sum.unique_constants / k, (double)cm_sum.storage / k,
+                    (double)cm_sum.dyn_vtx / k,
+                    (double)cm_sum.dyn_idx / k, (double)cm_peak / 1024.0, (double)cm_sum.static_bytes / k,
+                    (double)cm_sum.draws / n);
+            memset(&cm_sum, 0, sizeof cm_sum), cm_peak = 0, cm_first = f;
+        }
+    }
+    cm_add(&cm_cur, &mt);
+}
+
 /* The same for the screen-sized targets (YW4_RES, F4): cbuf 8 row 32 (tap offsets in them, 0..1
  * coordinates: x, y of the full size, x, y of the third) scaled by 900 / height, and the x ones also by the
  * picture's width factor (widescreen.c), so the taps stay as many pixels apart as the game's. */
@@ -1820,7 +1900,12 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                            (p6 = ring_alloc(range, &bi[i].buffer, &bi[i].offset)) != NULL) {
                     memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);  /* YW4_DRAW_COPY */
                     draw_copy_count(range);
+                    if (measure_draw) cm_constants(r.addr, range);  /* (read from game memory, all the same) */
                 } else {
+                    if (measure_draw) {  /* YW4_COPY_MEASURE: game memory the GPU reads directly */
+                        if (b->kind == 'c') cm_constants(r.addr, range);
+                        else mt.storage += r.size;
+                    }
                     VkDeviceSize align = b->kind == 'c' ? vk.props.limits.minUniformBufferOffsetAlignment
                                                         : vk.props.limits.minStorageBufferOffsetAlignment;
                     if (bi[i].offset % align) gpu_stop("buffer address %#" PRIx64 " not %llu-aligned", r.addr,
@@ -2531,6 +2616,49 @@ static inline int draw_pipeline_key(GpuState *s, const CmdRec *r, Program *g, Pi
     return quads;
 }
 
+/* YW4_COPY_MEASURE: the highest index an indexed draw's index list reads; -1 if the list is not in the pools */
+static int64_t measure_max_index(const CmdRec *r) {
+    if (r->x[1] != 1 && r->x[1] != 2) return -1;
+    uint32_t size = r->x[1] == 1 ? 2 : 4;
+    VkBuffer b;
+    VkDeviceSize o;
+    if (!r->x[2] || !gpu_buffer_at(r->x[3], r->x[2] * size, &b, &o)) return -1;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)r->x[3];
+    uint32_t max = 0;
+    for (uint64_t i = 0; i < r->x[2]; i++) {
+        uint32_t v;
+        if (size == 2) {
+            uint16_t w;
+            memcpy(&w, p + i * 2, 2);
+            v = w;
+        } else memcpy(&v, p + i * 4, 4);
+        if (v > max) max = v;
+    }
+    return max;
+}
+
+/* YW4_COPY_MEASURE: the bytes one vertex stream of a game draw reads, capped at its buffer. Per vertex: up to the
+ * last vertex (arrays) or the highest index plus the base vertex (indexed); per instance: up to the last instance. */
+static void measure_stream(const CmdRec *r, GpuRange vr, uint32_t stride, uint32_t divisor, int indexed) {
+    if (!vr.size || !stride) return;
+    uint64_t bytes;
+    if (divisor) {  /* (base instance, instances): arrays x[3] x[4], indexed x[5] x[6] */
+        uint64_t base = indexed ? r->x[5] : r->x[3], inst = indexed ? r->x[6] : r->x[4];
+        bytes = (base + (inst ? inst : 1)) * stride;
+    } else if (!indexed) {  /* (first, count) */
+        bytes = (r->x[1] + r->x[2]) * (uint64_t)stride;
+    } else {
+        int64_t max = measure_max_index(r);
+        if (max < 0) return;
+        int64_t last = max + (int32_t)r->x[4];  /* the base vertex */
+        if (last < 0) return;
+        bytes = (uint64_t)(last + 1) * stride;
+    }
+    if (bytes > vr.size) bytes = vr.size;
+    if (gpu_geometry_in_vram(vr.addr, bytes)) mt.static_bytes += bytes;
+    else mt.dyn_vtx += bytes;
+}
+
 /* draw(): the pipeline key's vertex input, and the vertex buffers bound */
 static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, const CmdRec *r, Program *g, PipeKey *k) {
     /* Vertex input: the shader's inputs, from the bound attribute and stream state. */
@@ -2562,6 +2690,7 @@ static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, const CmdR
         VkBuffer buf;
         VkDeviceSize off;
         GpuRange vr = own ? (GpuRange){own->vertices, own->vertex_bytes} : s->vbuf[i];  /* ours: every stream */
+        if (measure_draw && !own) measure_stream(r, vr, stride, divisor, r->op != CMD_DRAW_ARRAYS);
         /* YW4_DRAW_COPY: the bytes up to this draw's last vertex, copied now (draw_copy_on) */
         uint64_t end = (r->x[1] + r->x[2]) * (uint64_t)stride;
         uint8_t *copy = copy_draw && !divisor && vr.size && stride && end <= vr.size && end <= COPY_VERTEX_MAX &&
@@ -2835,6 +2964,8 @@ static inline void draw_issue(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
 }
 
 static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
+    measure_draw = copy_measure_on();  /* YW4_COPY_MEASURE: this draw's tally starts empty */
+    if (measure_draw) memset(&mt, 0, sizeof mt);
     Program *g = s->program ? program_of(s->program) : NULL;
     if (!g) {
         static int logged;
@@ -2889,6 +3020,7 @@ static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
 
     gpu_query_before_draw(cb, s);  /* the game's occlusion query or condition around this draw, if any */
     draw_issue(cb, s, r, k.depth, w, h, quads, edges);
+    if (measure_draw) copy_measure_commit(r), measure_draw = 0;
     gpu_query_after_draw(cb);
     capture_after_draw(cb, s, g);
     /* the bloom composite, the last 3D pass before the UI: anti-aliasing here (gpu_aa.c) */
