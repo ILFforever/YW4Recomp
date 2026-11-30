@@ -1465,7 +1465,7 @@ static uint8_t *ring_alloc(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *offse
 
 /* YW4_DRAW_COPY=1 (issues #31, #36: the minimap blank on the bike; a test): a small 2D draw (the minimap's, the HUD's: not indexed, 64 vertices or fewer) gets
  * copies of its vertices and small constant blocks in the ring, taken when it is translated, in place of the game's
- * memory read by the GPU later. The minimap on an RX 9070 XT (AMD Windows) is drawn with wrong positions in some frames
+ * memory read by the GPU later. The copies go to the copy ring (gpu.c, decision 0091). The minimap on an RX 9070 XT (AMD Windows) is drawn with wrong positions in some frames
  * while the bytes the CPU sees at translation time are the same as in good frames: with the copies, the GPU can't read
  * other bytes than those (an RTX 5070 Ti shows the same, #36). Off by default. Measured on the owner's bike ride
  * (RTX 4070, 2026-11-30): ~30 KiB and ~50 draws a frame, frame times the same on and off. */
@@ -1473,7 +1473,7 @@ enum { COPY_VERTEX_MAX = 16384, COPY_CBUF_MAX = 4096 };
 static _Thread_local int copy_draw;
 static uint64_t copy_bytes, copy_draws, copy_peak;  /* the GPU worker's only: for the log line */
 
-/* bytes copied for YW4_DRAW_COPY; a line every 600 frames: average and largest frame (the ring is 16 MiB, shared) */
+/* bytes copied for YW4_DRAW_COPY; a line every 600 frames: average and largest frame (the copy ring, gpu.c) */
 static void draw_copy_count(uint64_t bytes) {
     static uint64_t frame_bytes, last_frame, first_frame;
     uint64_t f = gpu_frames();
@@ -1897,8 +1897,9 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                 } else if (!r.size || !gpu_buffer_at(r.addr, range, &bi[i].buffer, &bi[i].offset)) {
                     bi[i].buffer = dummy_buffer(), bi[i].offset = 0, range = 65536;
                 } else if (copy_draw && b->kind == 'c' && range <= COPY_CBUF_MAX &&
-                           (p6 = ring_alloc(range, &bi[i].buffer, &bi[i].offset)) != NULL) {
-                    memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);  /* YW4_DRAW_COPY */
+                           (p6 = gpu_copy_alloc(range, vk.props.limits.minUniformBufferOffsetAlignment, &bi[i].buffer,
+                                                &bi[i].offset)) != NULL) {
+                    memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);  /* YW4_DRAW_COPY (copy ring) */
                     draw_copy_count(range);
                     if (measure_draw) cm_constants(r.addr, range);  /* (read from game memory, all the same) */
                 } else {
@@ -2695,7 +2696,7 @@ static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, const CmdR
         uint64_t end = (r->x[1] + r->x[2]) * (uint64_t)stride;
         uint8_t *copy = copy_draw && !divisor && vr.size && stride && end <= vr.size && end <= COPY_VERTEX_MAX &&
                                 gpu_buffer_at(vr.addr, end, &buf, &off)
-                            ? ring_alloc(end, &buf, &off)
+                            ? gpu_copy_alloc(end, vk.props.limits.minUniformBufferOffsetAlignment, &buf, &off)
                             : NULL;
         if (copy) memcpy(copy, (const void *)(uintptr_t)vr.addr, (size_t)end), draw_copy_count(end);
         else if (!vr.size || !gpu_geometry_at(vr.addr, vr.size, &buf, &off)) buf = dummy_buffer(), off = 0;

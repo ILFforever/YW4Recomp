@@ -71,6 +71,10 @@ void gpu_passes_note(int what);  /* 1 rendering ended, 2 a texture uploaded */
 /* ---- gpu.c */
 
 void full_barrier(VkCommandBuffer cb);
+/* The copy ring (gpu.c, decision 0091): bytes the CPU writes for the command buffer being recorded, read by the GPU.
+ * NULL: the ring can't give them (use another path). */
+void *gpu_copy_alloc(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off);
+void gpu_copy_ring_submitted(uint64_t seq);  /* submit(): a submission has been sent; marks the copies it may read */
 /* Is f usable as a vertex input on this GPU? Logs each one that isn't, once, with `where` and the location: AMD's
  * Windows driver supports no 3-component 8- or 16-bit format for vertex input (NVIDIA all, Mesa emulates them),
  * and the game's formats reach Vulkan as they are (decision 0088's "also found"). Any thread. */

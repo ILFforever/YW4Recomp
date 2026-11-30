@@ -248,6 +248,158 @@ int gpu_frame_time(uint64_t frame, double *busy_ms, double *span_ms) {
     return 1;
 }
 
+/* ================================================================== the copy ring (decision 0091)
+ *
+ * One big buffer. The CPU writes copies of the game's data into it while it records a command buffer, and the GPU
+ * reads them. The rule that keeps it safe: the CPU never writes a byte that an unfinished submission may still read.
+ *
+ * In plain words:
+ * - Positions only count up. Position p is byte p % cr_size of the buffer. A block never crosses the end of the
+ *   buffer: if it would, it starts again at byte 0.
+ * - The live bytes are the ones from cr_tail up to cr_head. They may still be in use.
+ * - When a submission is sent, it gets a mark: its number and the head at that moment. Its bytes lie between the
+ *   previous mark's end and its own end. Marks are kept in the order they were sent.
+ * - A mark's bytes are free once its submission has finished. Then cr_tail moves past them.
+ * - Before writing a block, free what has finished. If there is still no room, wait for the oldest submission.
+ *   That is safe: the GPU finishes submissions in order.
+ * - Bytes written for the command buffer still being recorded have no mark yet, and that submission cannot be waited
+ *   for. If a block needs those bytes, the ring is too small for one submission: gpu_copy_alloc returns NULL and the
+ *   caller takes its old path. The log says so.
+ */
+enum { CR_MARKS = 64 };
+typedef struct {
+    uint64_t seq;       /* the submission */
+    VkDeviceSize end;   /* the head when it was sent: its bytes end here (a position, not a byte offset) */
+} CrMark;
+static VkBuffer cr_buf;
+static VkDeviceMemory cr_mem;
+static uint8_t *cr_ptr;             /* the buffer's memory, mapped for the whole run; NULL until made */
+static VkDeviceSize cr_size, cr_head, cr_tail, cr_marked;  /* cr_marked: cr_head at the last mark */
+static CrMark cr_marks[CR_MARKS];   /* a circular queue, oldest first */
+static int cr_mark_at, cr_mark_n;
+static int cr_failed, cr_full_logged;
+static int cr_waits;
+
+/* A memory type that the CPU can write and the GPU reads fast: device local and host visible, in a heap of at least
+ * 256 MiB (resizable BAR). UINT32_MAX if none. */
+static uint32_t cr_video_type(uint32_t bits) {
+    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(vk.gpu, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++) {
+        if (!(bits & (1u << i)) || (mp.memoryTypes[i].propertyFlags & want) != want) continue;
+        if (mp.memoryHeaps[mp.memoryTypes[i].heapIndex].size >= (VkDeviceSize)256 << 20) return i;
+    }
+    return UINT32_MAX;
+}
+
+/* Makes the buffer once (YW4_COPY_RING_MB megabytes, 64 by default). gpu_lock held. 0 if it can't be made. */
+static int cr_make(void) {
+    if (cr_ptr) return 1;
+    if (cr_failed) return 0;
+    long mb = 64;
+    const char *e = getenv("YW4_COPY_RING_MB");
+    if (e && *e) mb = atol(e);
+    if (mb < 1) mb = 1;
+    VkDeviceSize size = (VkDeviceSize)mb << 20;
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+                              .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                       VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    void *ptr = NULL;
+    const char *where = "video", *why = NULL;
+    VkResult r = vkCreateBuffer(vk.device, &bci, NULL, &buf);
+    if (r == VK_SUCCESS) {
+        VkMemoryRequirements mr;
+        vkGetBufferMemoryRequirements(vk.device, buf, &mr);
+        uint32_t type = cr_video_type(mr.memoryTypeBits);
+        if (type == UINT32_MAX) {
+            where = "system";
+            type = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        if (type == UINT32_MAX) why = "no memory type the CPU can write", r = VK_ERROR_FEATURE_NOT_PRESENT;
+        else {
+            VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
+                                        .memoryTypeIndex = type};
+            r = vkAllocateMemory(vk.device, &mai, NULL, &mem);
+            if (r == VK_SUCCESS) r = vkBindBufferMemory(vk.device, buf, mem, 0);
+            if (r == VK_SUCCESS) r = vkMapMemory(vk.device, mem, 0, VK_WHOLE_SIZE, 0, &ptr);
+            if (r != VK_SUCCESS) why = "allocating or mapping it failed";
+        }
+    } else {
+        why = "creating the buffer failed";
+    }
+    if (why) {
+        fprintf(stderr, "yw4: gpu: copy ring not made (%s, VkResult %d): copies use the old ring\n", why, (int)r);
+        if (mem) vkFreeMemory(vk.device, mem, NULL);
+        if (buf) vkDestroyBuffer(vk.device, buf, NULL);
+        cr_failed = 1;
+        return 0;
+    }
+    cr_buf = buf, cr_mem = mem, cr_ptr = ptr, cr_size = size;
+    fprintf(stderr, "yw4: gpu: copy ring %u MiB in %s memory\n", (unsigned)mb, where);
+    return 1;
+}
+
+/* Drops the oldest mark: its submission has finished, so its bytes are free. */
+static void cr_pop(void) {
+    cr_tail = cr_marks[cr_mark_at].end;
+    cr_mark_at = (cr_mark_at + 1) % CR_MARKS;
+    cr_mark_n--;
+}
+
+/* Waits for the oldest mark's submission, then drops it. Logs the first wait and every 100th. gpu_lock held. */
+static void cr_wait_oldest(void) {
+    cr_waits++;
+    if (cr_waits == 1 || cr_waits % 100 == 0)
+        fprintf(stderr, "yw4: gpu: copy ring waited for the GPU (%d times so far)\n", cr_waits);
+    gpu_wait(cr_marks[cr_mark_at].seq, UINT64_MAX);
+    cr_pop();
+}
+
+/* Makes room so that the bytes [cr_tail, end) fit in the buffer. Waits for submissions as needed. Returns 0, without
+ * waiting, if that is not possible even when every mark is dropped: the rest belongs to the unsent command buffer. */
+static int cr_make_room(VkDeviceSize end) {
+    VkDeviceSize last = cr_mark_n ? cr_marks[(cr_mark_at + cr_mark_n - 1) % CR_MARKS].end : cr_tail;
+    if (end - last > cr_size) return 0;
+    while (end - cr_tail > cr_size) cr_wait_oldest();  /* ends: once every mark is dropped, cr_tail == last */
+    return 1;
+}
+
+/* A submission with copies in it has been sent (submit, after vkQueueSubmit): give it a mark. gpu_lock held. */
+void gpu_copy_ring_submitted(uint64_t seq) {
+    if (!cr_ptr || cr_head == cr_marked) return;
+    if (cr_mark_n == CR_MARKS) cr_wait_oldest();  /* the queue is full: this one must wait (it never happens in practice) */
+    cr_marks[(cr_mark_at + cr_mark_n) % CR_MARKS] = (CrMark){seq, cr_head};
+    cr_mark_n++;
+    cr_marked = cr_head;
+}
+
+/* `size` bytes in the copy ring for the command buffer being recorded. `align` is the start's alignment (at least 16).
+ * Returns where the CPU writes the bytes; *buf and *off say where the GPU reads them. NULL if the ring can't give the
+ * bytes: the caller then takes its old path. gpu_lock held. */
+void *gpu_copy_alloc(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+    if (!cr_make()) return NULL;
+    if (size > cr_size) return NULL;
+    if (align < 16) align = 16;
+    VkDeviceSize at = (cr_head + align - 1) / align * align;
+    if (at % cr_size + size > cr_size) at = (at / cr_size + 1) * cr_size;  /* no wrap across the end: start again at 0 */
+    while (cr_mark_n && completed() >= cr_marks[cr_mark_at].seq) cr_pop();  /* finished ones: free without waiting */
+    if (at + size - cr_tail > cr_size && !cr_make_room(at + size)) {
+        if (!cr_full_logged) {
+            cr_full_logged = 1;
+            fprintf(stderr, "yw4: gpu: copy ring full within one submission (%u MiB): grow it\n", (unsigned)(cr_size >> 20));
+        }
+        return NULL;
+    }
+    cr_head = at + size;
+    *buf = cr_buf, *off = at % cr_size;
+    return cr_ptr + at % cr_size;
+}
+
 /* The next slot of the ring, its command buffer begun; waits if the GPU still runs it, then
  * frees what its last submission used. gpu_lock held. */
 static void geo_reset_if_full(void);
@@ -323,6 +475,7 @@ static void submit(VkCommandBuffer cb) {
     }
     if (r != VK_SUCCESS) gpu_fatal("vkQueueSubmit", r);
     __atomic_store_n(&submitted, seq, __ATOMIC_RELEASE);
+    gpu_copy_ring_submitted(seq);
     if (ts_period_ns && cur && npending < 64) pending[npending++] = (PendingTime){(int)(cur - ring), seq, present_count + 1};
     cur = NULL;
 }
