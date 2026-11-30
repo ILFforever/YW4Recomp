@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "kernel.h"
+#include "mousemenu.h"
 #include "pause.h"
 #include "savefs.h"
 #include "yw4rt.h"
@@ -54,7 +55,8 @@ int yw4_hook_scene_open(CPUState *ctx) {
         char n[12] = {0};
         for (int i = 0; i < 11; i++)
             if (!(n[i] = (char)ld8(ctx->x[1] + i))) break;
-        if (!strcmp(n, "SceneTitle")) __atomic_store_n(&on_title, 1, __ATOMIC_RELAXED), savefs_title_opened();
+        if (!strcmp(n, "SceneTitle"))
+            __atomic_store_n(&on_title, 1, __ATOMIC_RELAXED), savefs_title_opened(), mousemenu_title_forget();
         else if (!strcmp(n, "SceneRpg")) __atomic_store_n(&on_title, 0, __ATOMIC_RELAXED);
     }
     if (log) {  /* which scene, with what, from where: how the pause was found */

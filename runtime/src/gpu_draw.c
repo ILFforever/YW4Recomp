@@ -2925,6 +2925,10 @@ static inline void draw_trace(GpuState *s, const CmdRec *r, Program *g, uint32_t
     }
 }
 
+/* The sides of the title's picture, set by draw_layout for the draw it lays out: their width (0: none) and the
+ * picture's (gpu_title_sides, run after that draw) */
+static uint32_t title_side, title_inner;
+
 /* draw(): widescreen and 16:10 (the UI layers over the whole screen), the dynamic state, the black bars; returns
  * how many more times the draw runs for the strips above and below (dyn_edge) */
 static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, Program *g, VkFormat depth,
@@ -3015,6 +3019,9 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
             cr[0].rect = (VkRect2D){{0, 0}, {w, side}}, cr[1].rect = (VkRect2D){{0, (int32_t)(h - side)}, {w, side}};
         }
         if (side) vkCmdClearAttachments(cb, 1, &ca, 2, cr);
+        /* behind the title's menu the side bars are then covered by the picture itself, blurred (owner, 2026-12-01) */
+        if (side && ti->wide_num > ti->wide_den && scene_on_title() && mousemenu_title_list())
+            title_side = side, title_inner = inner;
     }
     return edges;
 }
@@ -3107,6 +3114,7 @@ static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
     if (measure_draw) copy_measure_commit(r), measure_draw = 0;
     gpu_query_after_draw(cb);
     capture_after_draw(cb, s, g);
+    if (title_side) gpu_title_sides(cb, s, title_side, title_inner), title_side = 0;
     /* the bloom composite, the last 3D pass before the UI: anti-aliasing here (gpu_aa.c) */
     if (g->sh[ST_FRAG] && g->sh[ST_FRAG]->dof) gpu_dof_after_composite(cb, s);  /* YW4_DOF_PASS=check */
     if (g->sh[ST_FRAG] && g->sh[ST_FRAG]->key == COMPOSITE_SHADER) {

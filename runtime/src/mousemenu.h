@@ -37,6 +37,12 @@ int mousemenu_dpad_menu(void);
 /* Returns 1 while Blasters' R menu has its Field Camera row highlighted: A steps it right (bindings.c). */
 int mousemenu_r_menu_camera_row(void);
 
+/* Returns 1 once the title's main list has come up (New Game, Continue, ...), not during the logo and intro movies
+ * before it: the title's blurred sides (gpu_draw.c). Stays 1 in the game; pause.c clears it as the title opens. Mouse
+ * on or off. */
+int mousemenu_title_list(void);
+void mousemenu_title_forget(void);
+
 /* Returns 1 when YW4_MOUSE_LOG=1 or YW4_MOUSE_SCRIPT is set. */
 int mousemenu_log_on(void);
 

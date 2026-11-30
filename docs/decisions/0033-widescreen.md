@@ -4,7 +4,7 @@
 state: accepted
 date: 2026-10-27
 replaces: none
-code: runtime/src/gpu.c, runtime/src/gpu_draw.c
+code: runtime/src/gpu.c, runtime/src/gpu_draw.c, runtime/src/gpu_post.c, runtime/shaders/title_sides.frag
 -->
 
 Status: accepted, first version (2026-10-27). The owner asked for widescreen/ultrawide next ("go wide").
@@ -63,6 +63,16 @@ draw copies that into one of **two** window images (1920×1080) that it presents
    - a texture of 16:9 shape the game renders into (a GPU-only memory pool: the map's UI, drawn into a
      1920×1080 image first): kept 16:9 like the rest of the UI, no bars;
    - anything else is stretched; a full-screen pass program only with no texture at all (it also copies images).
+
+   **The title screen's sides** (added 2026-12-01, owner picked blurred sides from a mock-up over zooming the
+   picture, which cut its top and bottom, and over black): the title's background is a 1920×1080 movie
+   (the movie program draws it, 1920×1080 and two 960×540 planes), so there is nothing past its edges to show. Once
+   the title's main list has come up (`scene_on_title` and `mousemenu_title_list`; the LEVEL-5 logo and the intro
+   movie before it keep black bars: they got the blurred sides in a first test) and the shape is wider than 16:9, a
+   16:9 picture's black bars are then covered by the picture itself, zoomed to the full width, blurred and darkened to 55%, fading into the
+   picture's edges over 3% of the height (`gpu_title_sides`, `title_sides.frag`): the middle shrunk in four halving
+   blits, then one draw with 9 taps, right after the movie's draw so the menu isn't in the blur. Elsewhere (and at
+   16:10) the bars stay black.
 
    The dimming samples a part of a 2048×2304 sheet and is stretched. The town's fast-travel map needs none of
    this: its tiles are drawn by a 3D model program (local-matrix block) with its own camera, which point 1

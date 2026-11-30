@@ -357,6 +357,23 @@ static void dpad_menu_note(CPUState *ctx, int focus) {
         fprintf(stderr, "yw4: menu: Blasters' chat %s\n", now ? "open: the left stick keys press the D-pad" : "closed");
 }
 
+/* The title's main list (New Game, Continue, Languages, DLC) has come up: gpu_title_sides is for it only, not the
+ * logo and intro movies before it (they got blurred sides too: test run, 2026-12-01). The title's menu class (vt
+ * main+0x14c0838) focuses the list's 4 items (0xbeab6e1f) once as it is set up, then the two notices before the
+ * logos (0x7c385a60, 0xfb820509), then the list again as it comes up (YW4_MOUSE_LOG, 2026-12-01): set by the list,
+ * cleared by those two, and by pause.c as the title opens or the game does. With the mouse off too. */
+#define TITLE_VTABLE 0x14c0838u
+#define TITLE_LIST_HASH 0xbeab6e1fu
+static int title_list;
+int mousemenu_title_list(void) { return __atomic_load_n(&title_list, __ATOMIC_ACQUIRE); }
+void mousemenu_title_forget(void) { __atomic_store_n(&title_list, 0, __ATOMIC_RELEASE); }
+static void title_note(CPUState *ctx) {
+    if (!ctx->x[0] || !ctx->x[1] || ld64(ctx->x[0]) - yw4_image_base != TITLE_VTABLE) return;
+    uint32_t hash = ld32(ctx->x[1]);
+    if (hash == TITLE_LIST_HASH) __atomic_store_n(&title_list, 1, __ATOMIC_RELEASE);
+    else if (hash == 0x7c385a60u || hash == 0xfb820509u) mousemenu_title_forget();
+}
+
 int mousemenu_log_on(void) {
     return menu_log_on();
 }
@@ -392,6 +409,7 @@ static uint64_t find_control(CPUState *ctx, uint64_t menu, uint32_t hash) {
 /* OnChangeFocus (main+0x6c68f0), before the game's own: a menu is open or its focus moved. */
 int yw4_hook_menu_focus(CPUState *ctx) {
     dpad_menu_note(ctx, 1);
+    title_note(ctx);
     if (ctx->x[0] && ctx->x[1]) {  /* Blasters' R menu's list (mousemenu_r_menu_camera_row), mouse on or off */
         uint64_t v = ld64(ctx->x[0]) - yw4_image_base;
         if (v == 0x14b5bc8u && ld32(ctx->x[1]) == 0x9f07b5d8u)

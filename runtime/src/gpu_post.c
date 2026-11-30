@@ -20,8 +20,8 @@
 #include "gpu_internal.h"
 #include "post.h"
 
-enum { P_BRIGHT, P_BLUR, P_COMPOSITE, P_DOF_COPY, P_DOF_BLUR, P_DOF_COMPOSITE, PASSES };
-enum { BLEND_NONE, BLEND_BLOOM, BLEND_DOF };
+enum { P_BRIGHT, P_BLUR, P_COMPOSITE, P_DOF_COPY, P_DOF_BLUR, P_DOF_COMPOSITE, P_TITLE_SIDES, PASSES };
+enum { BLEND_NONE, BLEND_BLOOM, BLEND_DOF, BLEND_OVER };
 static const struct { const char *vs, *fs; int blend; } programs[PASSES] = {
     {"bloom.vert", "bloom_bright.frag", BLEND_NONE},
     {"bloom.vert", "bloom_blur.frag", BLEND_NONE},
@@ -29,6 +29,7 @@ static const struct { const char *vs, *fs; int blend; } programs[PASSES] = {
     {"dof.vert", "dof_copy.frag", BLEND_NONE},
     {"dof.vert", "dof_blur.frag", BLEND_NONE},
     {"dof.vert", "dof_composite.frag", BLEND_DOF},  /* colour x alpha + scene x (1 - alpha), our alpha written */
+    {"dof.vert", "title_sides.frag", BLEND_OVER},   /* colour x alpha + target x (1 - alpha), the target's alpha kept */
 };
 enum { PUSH = 128 };
 
@@ -101,6 +102,9 @@ static VkPipeline pipeline(int pass, VkFormat out) {
     } else if (blend == BLEND_DOF) {
         cba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA, cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    } else if (blend == BLEND_OVER) {
+        cba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA, cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     }
     VkPipelineColorBlendStateCreateInfo cbs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                                .attachmentCount = 1, .pAttachments = &cba};
@@ -176,15 +180,15 @@ typedef struct {
     uint32_t w, h;
 } Copy;
 
-static void copy_make(Copy *c, const GpuImage *g) {
-    if (c->image && c->format == g->format && c->w == g->width && c->h == g->height) return;
+static void copy_make_sized(Copy *c, VkFormat format, uint32_t width, uint32_t height) {
+    if (c->image && c->format == format && c->w == width && c->h == height) return;
     if (c->image) {
         gpu_wait(gpu_submitted(), UINT64_MAX);
         vkDestroyImageView(vk.device, c->view, NULL), vkDestroyImage(vk.device, c->image, NULL);
         vkFreeMemory(vk.device, c->mem, NULL);
     }
     VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-                             .format = g->format, .extent = {g->width, g->height, 1}, .mipLevels = 1, .arrayLayers = 1,
+                             .format = format, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
                              .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                              .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
@@ -196,11 +200,13 @@ static void copy_make(Copy *c, const GpuImage *g) {
     CHECK(vkAllocateMemory(vk.device, &mai, NULL, &c->mem));
     CHECK(vkBindImageMemory(vk.device, c->image, c->mem, 0));
     VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = c->image,
-                                 .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = g->format,
+                                 .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
                                  .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     CHECK(vkCreateImageView(vk.device, &vci, NULL, &c->view));
-    c->format = g->format, c->w = g->width, c->h = g->height;
+    c->format = format, c->w = width, c->h = height;
 }
+
+static void copy_make(Copy *c, const GpuImage *g) { copy_make_sized(c, g->format, g->width, g->height); }
 
 static void image_copy(VkCommandBuffer cb, VkImage from, VkImage to, uint32_t w, uint32_t h) {
     VkImageCopy r = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -323,6 +329,61 @@ static GpuImage *record_image(VkCommandBuffer cb, NvnTexture *t, VkImageView *sa
     GpuImage *g = image_of(cb, t);
     *sample = g ? gpu_sample_view(cb, t, NULL, 0, VK_IMAGE_VIEW_TYPE_2D) : VK_NULL_HANDLE;
     return *sample ? g : NULL;
+}
+
+/* ---- the title screen's sides */
+
+/* Right after the title movie's draw, which left black bars at the sides of an image wider than 16:9 (gpu_draw.c):
+ * the picture in the middle (inner pixels from x = left) shrunk in halves to a sixteenth, then drawn blurred and
+ * darkened over the bars (title_sides.frag). Before the title's other draws, so none of its menu is in the blur. */
+void gpu_title_sides(void *vk_cb, void *gpu_state, uint32_t left, uint32_t inner) {
+    enum { LEVELS = 4 };
+    static Copy level[LEVELS];
+    VkCommandBuffer cb = vk_cb;
+    GpuState *s = gpu_state;
+    NvnTexture *t = s->ncolor ? s->rt.color[0] : NULL;
+    if (!t || !left || !inner) return;
+    gpu_end_rendering(cb, s);
+    layouts();
+    GpuImage *g = image_of(cb, t);
+    uint32_t w, h;
+    VkImageView view = gpu_render_view(cb, t, NULL, 0, &w, &h);  /* the image's own format, as the copies */
+    if (!g || !view || left + inner > w || inner >> LEVELS == 0 || h >> LEVELS == 0) return;
+    gpu_passes_other(cb, "title sides", 0);  /* the per-pass timer (F5) */
+    VkImage from = g->image;
+    int32_t x = (int32_t)left;
+    uint32_t fw = inner, fh = h;
+    for (int i = 0; i < LEVELS; i++) {
+        uint32_t lw = inner >> (i + 1), lh = h >> (i + 1);
+        copy_make_sized(&level[i], g->format, lw, lh);
+        /* all of it is written next, so its old contents (a new image: undefined) can go */
+        VkImageMemoryBarrier ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                   .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                   .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                   .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = level[i].image,
+                                   .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL,
+                             1, &ib);
+        VkImageBlit b = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                         .srcOffsets = {{x, 0, 0}, {x + (int32_t)fw, (int32_t)fh, 1}},
+                         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                         .dstOffsets = {{0, 0, 0}, {(int32_t)lw, (int32_t)lh, 1}}};
+        vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, level[i].image, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
+                       VK_FILTER_LINEAR);
+        full_barrier(cb);
+        from = level[i].image, x = 0, fw = lw, fh = lh;
+    }
+    float push[PUSH / 4];
+    memset(push, 0, sizeof push);  /* c[5].x = 0: dof.vert's plain full-screen quad */
+    push[0] = (float)w, push[1] = (float)h, push[2] = (float)left, push[3] = (float)inner;
+    push[4] = 0.55f, push[5] = (float)h * 0.03f;  /* brightness, the fade into the picture */
+    Dest d = {view, g->format, w, h, g};
+    VkImageView in = level[LEVELS - 1].view;
+    pass(cb, P_TITLE_SIDES, &d, &in, 1, NULL, push);
+    gpu_passes_targets(cb, s);  /* what follows is the game's again */
+    gpu_dynamic_forget();
 }
 
 /* ---- bloom */

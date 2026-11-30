@@ -41,7 +41,7 @@ lists later records that replace a record, or part of it.
 | 0030 | [The takeover: our renderer does the per-draw work, then the selection](0030-takeover.md) | accepted | 2026-10-26 |  | `runtime/src/gbuffer.c`, `runtime/src/gpu_draw.c`, `runtime/src/nvn_objects.c` |
 | 0031 | [Resolution scaling of the 3D view](0031-resolution-scaling.md) | accepted | 2026-10-27 |  |  |
 | 0032 | [Temporal anti-aliasing from the game's own motion vectors](0032-taa.md) | accepted | 2026-10-27 |  | `runtime/src/gpu_aa.c`, `runtime/shaders/taa_resolve.frag`, `runtime/shaders/taa_output.frag` |
-| 0033 | [Widescreen: a wider camera, wider screen images, the UI kept 16:9 in the middle](0033-widescreen.md) | accepted | 2026-10-27 |  | `runtime/src/gpu.c`, `runtime/src/gpu_draw.c` |
+| 0033 | [Widescreen: a wider camera, wider screen images, the UI kept 16:9 in the middle](0033-widescreen.md) | accepted | 2026-10-27 |  | `runtime/src/gpu.c`, `runtime/src/gpu_draw.c`, `runtime/src/gpu_post.c`, `runtime/shaders/title_sides.frag` |
 | 0034 | [Host CPU target: a setting, the 2003 baseline by default](0034-host-cpu-target.md) | accepted | 2026-10-28 |  | `recomp/check.py` |
 | 0035 | [Guest registers in local variables: tried, off](0035-register-caching.md) | rejected | 2026-10-28 |  | `recomp/function.py` |
 | 0036 | [Native skeleton matrices](0036-native-bone-matrices.md) | accepted | 2026-10-28 |  | `runtime/src/bones.c`, `recomp/overrides.toml` |

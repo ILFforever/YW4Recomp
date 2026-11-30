@@ -80,6 +80,10 @@ void blur_fast_toggle(void);
 void gpu_blur_pass(void *vk_cb, void *gpu_state, const void *data, uint32_t size);
 void gpu_blur_check_end(void *vk_cb, void *gpu_state, const void *data, uint32_t size);  /* after the game's rounds */
 
+/* ---- the title screen's sides (gpu_post.c): after the title movie's draw, its black bars (left pixels wide at each
+ * side of a picture inner pixels wide) become the picture, zoomed to cover them, blurred and darkened */
+void gpu_title_sides(void *vk_cb, void *gpu_state, uint32_t left, uint32_t inner);
+
 /* All checks: results waiting to be compared; compare and log (after the GPU finished). */
 int gpu_post_pending(void);
 void gpu_post_flush(void);
