@@ -8,7 +8,8 @@ code: runtime/src/gpu.c, runtime/src/gpu_draw.c, runtime/src/gpu_query.c
 -->
 
 Status: plan, agreed with the owner 2026-11-30. Steps 0-3 built. Step 0 is on by default since 2026-12-01 (it fixes
-#31 and #36); the later switches are off. Step 3's CPU cost is open (see "Where it stands").
+#31 and #36); the later switches are off. Step 3 costs +0.35 ms a frame on the GPU worker since 2026-12-01 (it was +0.7-1.5 ms;
+see "Where it stands").
 
 ## TLDR
 
@@ -84,7 +85,7 @@ Each step is a commit (or a few) on master, behind a switch until its tests pass
 | 0 | `YW4_DRAW_COPY`: small 2D draws read copies (7e33530). Debug build 2.3.900 for #31/#36 | **#36 confirmed fixed** (2026-11-30, RTX 5070 Ti: no blank minimap, no stretched speed lines at every spot it happened); **#31 confirmed fixed** (2026-11-30, RX 9070 XT). On by default since 2026-12-01 (`YW4_DRAW_COPY=0` turns it off) |
 | 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | **Done** (table below): affordable; ring 64 MiB |
 | 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | **Done** (55f071a): no waits at 64 MiB; at 1 MiB it waits and falls back without errors |
-| 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | **Built** (0bf72ea), picture equal; **GPU worker +0.7-1.3 ms a frame** in the busy town: not accepted yet |
+| 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | **Built** (0bf72ea), picture equal; GPU worker +0.7-1.3 ms a frame in the busy town as first built, **+0.35 ms** after the changes of 2026-12-01 |
 | 4 | **Dynamic vertices/indices copied for all draws** (design 3), switch `YW4_COPY_DYNAMIC` | Same checks; bike speed lines (#36) and minimap fine |
 | 5 | **GPU-written data** (design 4) | Occlusion counts, brightness (auto-exposure) and anything with storage buffers same as before |
 | 6 | **Stop sharing** (design 5): test build for the #30 reporter first, then default on | #30 reporter's fps; `vkQueueSubmit` time in the "gpu thread" log line near 0 |
@@ -152,8 +153,47 @@ within one run, 720 measured frames a mode; GPU worker ms a frame, frames 3500-7
 - It is not the driver reading from the ring: binding the game's memory while still copying costs as much. Not
   tested yet: that the copying pushes other data out of the CPU's caches.
 - **No GPU gain seen** in this scene on this PC (5.8-6.1 ms in every mode).
-- Next, one of: profile the GPU worker with the switch off and on to find the missing ~1 ms; or go on with steps 4
-  and 6 for the #30 test build (#30 loses ~35 ms a frame, so +1.3 ms is nothing there).
+
+**Found and cut** (2026-12-01, later the same day; target: under 1 ms, then as low as possible). The part timers above
+read too early: the CPU runs past a timer while a copy's memory traffic is still on its way. So each following run
+switched one thing at a time and compared whole frames (busy town, RTX 4070 laptop, 60 frames/s, the mode changing
+every 30 frames in one run, 840-1,100 frames a mode, trimmed mean of the GPU worker's command lists; repeated
+checkpoints of a run agree within 0.03 ms, whole runs differ more, so compare within a column):
+
+| Where the first +1.04 ms went (nine modes, each adding one step) | ms |
+|---|---|
+| Looking up the 16,384-slot table, and bookkeeping | 0.51 |
+| Taking space in the ring | 0.12 |
+| Reading the game's bytes | 0.28 |
+| Writing them, and the GPU reading from the ring | ~0.13 |
+
+| Candidate | Extra over off | Taken |
+|---|---|---|
+| The code before this (e9154b1) | +0.69 to +0.74 | |
+| Table of 512 slots, one place per hash (99% of the reuse: 4,241 of 4,291 hits a frame) | 0.19 less | yes |
+| The draw's blocks prefetched before its pipeline and vertex state are translated (first 1 KiB of each) | 0.11 less | yes |
+| Prefetch of 256 bytes only | 0.06 worse than 1 KiB | no |
+| Prefetch further ahead, by a second cursor over the command list (16 or 64 records) | 0.1-0.2 worse than per draw | no |
+| Streaming (non-temporal) stores into the ring | 0.06 less | yes |
+| Ring offsets without divisions | no gain | no |
+| No reuse table at all; or one entry per stage and slot | 0.03 worse than 512 slots | no |
+| Leaving out the log line's counting | no gain | kept |
+
+**The result**, the changed code switched off and on within one run, 3,840 frames each:
+
+| | Off | On | Difference |
+|---|---|---|---|
+| GPU worker, command lists | 6.97 ms | 7.32 ms | **+0.35 ms** |
+| GPU busy | 6.45 ms | 6.35 ms | -0.10 ms |
+
+Checked: the streaming copy on every size to 4 KiB and steps to 64 KiB at 16 source offsets (68,192 cases);
+8.8 million copies in the game read back and equal to the game's bytes; screenshots off and on differ no more than two
+runs with it off (0.11% and 0.27% of pixels, against 0.11% and 0.80%); other scenes and a ring in system memory ran
+with no fallbacks; a 1 MiB ring waits and falls back as before. The recorded bike ride with it on: +0.0 to +0.2 ms,
+the minimap as with it off (the pictures differ only in the moving characters and the frame counter).
+
+- Not done, as it adds threads for a few tenths: copying on a thread of its own.
+- Next: steps 4 and 6 for the #30 test build.
 
 ## Costs and risks
 

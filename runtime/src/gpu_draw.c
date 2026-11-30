@@ -26,6 +26,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __x86_64__
+#include <emmintrin.h>
+#endif
 
 #include "gbuffer.h"
 #include "post.h"
@@ -1869,11 +1872,11 @@ static int copy_constants_on(void) {
     return on;
 }
 
-/* The copies of this submission: open addressing, 1 << 14 slots. A slot is in use only if its gen is this submission's
- * (gpu_copy_submission() + 1); each new submission starts with every slot free. A block goes in the first free slot of
- * its chain and no slot is freed before the next submission, so a search can stop at the first free one. (Walking all
- * 32 slots on every miss cost ~0.35 ms a frame in the busy town, 2026-12-01.) */
-enum { CC_SEEN = 1 << 14 };
+/* The copies of this submission: one slot for each hash value, the newest block wins. A slot is in use only if its gen
+ * is this submission's (gpu_copy_submission() + 1); each new submission starts with every slot free. A block whose slot
+ * another one took is just copied again. Small on purpose, so that it stays in the CPU's closest cache: 512 slots
+ * caught 99% of the reuse a table of 16,384 did in the busy town, which cost ~0.2 ms a frame more (2026-12-01). */
+enum { CC_BITS = 9, CC_SEEN = 1 << CC_BITS };
 typedef struct { uint64_t addr, size, gen; VkBuffer buf; VkDeviceSize off; } CopyConst;
 static CopyConst cc_seen[CC_SEEN];
 
@@ -1898,34 +1901,62 @@ static void cc_count(uint64_t copied, uint64_t reused, uint64_t fallback) {
     fr_copied += copied, fr_reused += reused, fr_fallback += fallback;
 }
 
+/* memcpy into the copy ring with streaming stores, which go to memory without filling the CPU's caches: the CPU never
+ * reads the ring, which is usually video memory. dst is 16-byte aligned. submit() (gpu.c) orders the stores before
+ * the GPU reads them. */
+static void stream_copy(void *dst, const void *src, size_t n) {
+#ifdef __x86_64__
+    __m128i *d = dst;
+    const __m128i *s = src;
+    for (; n >= 64; n -= 64, d += 4, s += 4) {
+        __m128i a = _mm_loadu_si128(s), b = _mm_loadu_si128(s + 1), c = _mm_loadu_si128(s + 2), e = _mm_loadu_si128(s + 3);
+        _mm_stream_si128(d, a);
+        _mm_stream_si128(d + 1, b);
+        _mm_stream_si128(d + 2, c);
+        _mm_stream_si128(d + 3, e);
+    }
+    for (; n >= 16; n -= 16) _mm_stream_si128(d++, _mm_loadu_si128(s++));
+    if (n) memcpy(d, s, n);
+#else
+    memcpy(dst, src, n);
+#endif
+}
+
+/* YW4_COPY_CONSTANTS: the draw's constant blocks are asked for before its pipeline and vertex state are translated, so
+ * they are in the CPU's cache when const_copy reads them (~0.1 ms a frame less in the busy town, 2026-12-01; asking
+ * further ahead, while reading the command list, was worse). The first 1 KiB: almost every block is that small. */
+static void prefetch_constants(const GpuState *s, const Program *g) {
+    for (int st = 0; st < NSETS; st++) {
+        const Shader *sh = g->sh[st];
+        for (int i = 0; sh && i < sh->nb; i++) {
+            if (sh->b[i].kind != 'c' || sh->b[i].slot >= UBOS) continue;
+            GpuRange r = s->ubo[nvn_stage[st]][sh->b[i].slot];
+            uint64_t n = r.size > 1024 ? 1024 : r.size;
+            for (uint64_t o = 0; o < n; o += 64) __builtin_prefetch((const void *)(uintptr_t)(r.addr + o));
+        }
+    }
+}
+
 /* The constant block at addr (size bytes), as a copy in the copy ring for the draw being translated: the copy of this
  * submission if there is one, else a new copy. Returns 0 if the ring can't give the space: the caller then binds the
  * game's memory. */
 static int const_copy(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
     uint64_t gen = gpu_copy_submission() + 1;
     uint64_t key = addr ^ size << 48, h = key * 0x9e3779b97f4a7c15ull;
-    CopyConst *free_slot = NULL;
-    for (int n = 0; n < 32; n++) {
-        CopyConst *e = &cc_seen[(h >> 50) + (uint64_t)n & (CC_SEEN - 1)];
-        if (e->gen == gen && e->addr == addr && e->size == size) {
-            *buf = e->buf, *off = e->off;
-            cc_count(0, size, 0);
-            return 1;
-        }
-        if (e->gen != gen) {
-            free_slot = e;
-            break;
-        }
+    CopyConst *e = &cc_seen[h >> (64 - CC_BITS)];
+    if (e->gen == gen && e->addr == addr && e->size == size) {
+        *buf = e->buf, *off = e->off;
+        cc_count(0, size, 0);
+        return 1;
     }
     void *p = gpu_copy_alloc(size, vk.props.limits.minUniformBufferOffsetAlignment, buf, off);
     if (!p) {
         cc_count(0, 0, 1);
         return 0;
     }
-    memcpy(p, (const void *)(uintptr_t)addr, (size_t)size);
+    stream_copy(p, (const void *)(uintptr_t)addr, (size_t)size);
     cc_count(size, 0, 0);
-    if (free_slot) free_slot->addr = addr, free_slot->size = size, free_slot->gen = gen, free_slot->buf = *buf,
-                   free_slot->off = *off;  /* else: copied without remembering it */
+    *e = (CopyConst){addr, size, gen, *buf, *off};
     return 1;
 }
 
@@ -3083,6 +3114,7 @@ static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
                     g->sh[ST_FRAG] ? g->sh[ST_FRAG]->key : 0, s->rasterizer_discard, gpu_frames());
         return;
     }
+    if (copy_constants_on()) prefetch_constants(s, g);
     int quads = draw_pipeline_key(s, r, g, &k);
     /* (draw arrays and quads: (primitive, first, count, ...)) */
     copy_draw = draw_copy_on() && !own && r->op == CMD_DRAW_ARRAYS && r->x[2] <= 64;

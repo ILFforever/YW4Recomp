@@ -23,6 +23,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __x86_64__
+#include <emmintrin.h>
+#endif
 
 #include "bindings.h"
 #include "events.h"
@@ -482,6 +485,9 @@ static void submit(VkCommandBuffer cb) {
     host_lock(&vk.queue_lock);
     gpu_phase_set(GPU_PHASE_SUBMIT);
     int64_t tq = host_now_ns();  /* after the queue lock: the driver's time alone (issue #30) */
+#ifdef __x86_64__
+    if (cr_ptr) _mm_sfence();  /* the copy ring's streaming stores (gpu_draw.c): all written before the GPU reads */
+#endif
     VkResult r = vkQueueSubmit(vk.queue, 1, &si, VK_NULL_HANDLE);
     int64_t took = host_now_ns() - tq;
     gpu_stall_add(STALL_SUBMIT, took);
