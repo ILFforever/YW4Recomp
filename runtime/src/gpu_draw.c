@@ -1437,7 +1437,7 @@ static VkDeviceSize pcf_at;
 static uint8_t *ring_alloc(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *offset) {
     if (!pcf_buf) {
         VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PCF_RING,
-                                  .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT};
+                                  .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT};
         if (vkCreateBuffer(vk.device, &bci, NULL, &pcf_buf) != VK_SUCCESS) return NULL;
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(vk.device, pcf_buf, &mr);
@@ -1461,6 +1461,44 @@ static uint8_t *ring_alloc(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *offse
     pcf_at = at + size;
     *buf = pcf_buf, *offset = at;
     return pcf_ptr + at;
+}
+
+/* YW4_DRAW_COPY=1 (issues #31, #36: the minimap blank on the bike; a test): a small 2D draw (the minimap's, the HUD's: not indexed, 64 vertices or fewer) gets
+ * copies of its vertices and small constant blocks in the ring, taken when it is translated, in place of the game's
+ * memory read by the GPU later. The minimap on an RX 9070 XT (AMD Windows) is drawn with wrong positions in some frames
+ * while the bytes the CPU sees at translation time are the same as in good frames: with the copies, the GPU can't read
+ * other bytes than those (an RTX 5070 Ti shows the same, #36). Off by default. Measured on the owner's bike ride
+ * (RTX 4070, 2026-11-30): ~30 KiB and ~50 draws a frame, frame times the same on and off. */
+enum { COPY_VERTEX_MAX = 16384, COPY_CBUF_MAX = 4096 };
+static _Thread_local int copy_draw;
+static uint64_t copy_bytes, copy_draws, copy_peak;  /* the GPU worker's only: for the log line */
+
+/* bytes copied for YW4_DRAW_COPY; a line every 600 frames: average and largest frame (the ring is 16 MiB, shared) */
+static void draw_copy_count(uint64_t bytes) {
+    static uint64_t frame_bytes, last_frame, first_frame;
+    uint64_t f = gpu_frames();
+    if (f != last_frame) {
+        if (frame_bytes > copy_peak) copy_peak = frame_bytes;
+        frame_bytes = 0, last_frame = f;
+        if (!first_frame) first_frame = f;
+        if (f - first_frame >= 600) {
+            fprintf(stderr, "yw4: gpu: draw copies: %.1f KiB and %.0f draws a frame, largest frame %.1f KiB\n",
+                    (double)copy_bytes / 1024 / (double)(f - first_frame), (double)copy_draws / (double)(f - first_frame),
+                    (double)copy_peak / 1024);
+            copy_bytes = copy_draws = copy_peak = 0, first_frame = f;
+        }
+    }
+    frame_bytes += bytes, copy_bytes += bytes;
+}
+
+static int draw_copy_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("YW4_DRAW_COPY");
+        on = e && atoi(e) > 0;
+        if (on) fprintf(stderr, "yw4: gpu: small 2D draws read copies of their vertices and constants (YW4_DRAW_COPY)\n");
+    }
+    return on;
 }
 
 /* The same for the screen-sized targets (YW4_RES, F4): cbuf 8 row 32 (tap offsets in them, 0..1
@@ -1778,6 +1816,10 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                     if (range > sh->cb8_bytes) range = sh->cb8_bytes;
                 } else if (!r.size || !gpu_buffer_at(r.addr, range, &bi[i].buffer, &bi[i].offset)) {
                     bi[i].buffer = dummy_buffer(), bi[i].offset = 0, range = 65536;
+                } else if (copy_draw && b->kind == 'c' && range <= COPY_CBUF_MAX &&
+                           (p6 = ring_alloc(range, &bi[i].buffer, &bi[i].offset)) != NULL) {
+                    memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);  /* YW4_DRAW_COPY */
+                    draw_copy_count(range);
                 } else {
                     VkDeviceSize align = b->kind == 'c' ? vk.props.limits.minUniformBufferOffsetAlignment
                                                         : vk.props.limits.minStorageBufferOffsetAlignment;
@@ -2490,7 +2532,7 @@ static inline int draw_pipeline_key(GpuState *s, const CmdRec *r, Program *g, Pi
 }
 
 /* draw(): the pipeline key's vertex input, and the vertex buffers bound */
-static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, Program *g, PipeKey *k) {
+static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, const CmdRec *r, Program *g, PipeKey *k) {
     /* Vertex input: the shader's inputs, from the bound attribute and stream state. */
     const Shader *vs = g->sh[ST_VERT];
     uint32_t streams_used = 0;
@@ -2520,7 +2562,14 @@ static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, Program *g
         VkBuffer buf;
         VkDeviceSize off;
         GpuRange vr = own ? (GpuRange){own->vertices, own->vertex_bytes} : s->vbuf[i];  /* ours: every stream */
-        if (!vr.size || !gpu_geometry_at(vr.addr, vr.size, &buf, &off)) buf = dummy_buffer(), off = 0;
+        /* YW4_DRAW_COPY: the bytes up to this draw's last vertex, copied now (draw_copy_on) */
+        uint64_t end = (r->x[1] + r->x[2]) * (uint64_t)stride;
+        uint8_t *copy = copy_draw && !divisor && vr.size && stride && end <= vr.size && end <= COPY_VERTEX_MAX &&
+                                gpu_buffer_at(vr.addr, end, &buf, &off)
+                            ? ring_alloc(end, &buf, &off)
+                            : NULL;
+        if (copy) memcpy(copy, (const void *)(uintptr_t)vr.addr, (size_t)end), draw_copy_count(end);
+        else if (!vr.size || !gpu_geometry_at(vr.addr, vr.size, &buf, &off)) buf = dummy_buffer(), off = 0;
         vkCmdBindVertexBuffers(cb, i, 1, &buf, &off);
     }
 }
@@ -2813,13 +2862,20 @@ static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
         return;
     }
     int quads = draw_pipeline_key(s, r, g, &k);
-    draw_vertex_input(cb, s, g, &k);
+    /* (draw arrays and quads: (primitive, first, count, ...)) */
+    copy_draw = draw_copy_on() && !own && r->op == CMD_DRAW_ARRAYS && r->x[2] <= 64;
+    copy_draws += copy_draw;
+    draw_vertex_input(cb, s, r, g, &k);
 
     VkPipeline pl = pipeline(g, &k);
-    if (!pl) return;  /* a 3D object whose new pipeline is being built in the background: drawn from the next frame */
+    if (!pl) {  /* a 3D object whose new pipeline is being built in the background: drawn from the next frame */
+        copy_draw = 0;
+        return;
+    }
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
     bind_unjitter = !(g->sh[ST_VERT] && g->sh[ST_VERT]->model) && !s->after_composite;
     bind_sets(cb, s, g);
+    copy_draw = 0;  /* this draw's only (bind_stage_set also binds dispatches) */
 
     draw_movie_log(s, g);
     draw_trace(s, r, g, w, h);
