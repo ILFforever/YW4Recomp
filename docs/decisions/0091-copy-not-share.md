@@ -132,8 +132,28 @@ Step 3 measured in the busy town (`save_base_lag`, RTX 4070 laptop, GPU worker "
   frame. Now once a submission.
 - The rest (+0.7-1.3 ms) is more than copying 1.85 MiB should take. Not measured: the suspect is the 16K-entry reuse
   table (640 KiB, ~6,000 lookups a frame, cache misses). Also not measured: the GPU time this saves.
-- Next, one of: time the copy step alone and try a smaller or no reuse table; measure the GPU's gain; or go on with
-  steps 4 and 6 for the #30 test build (#30 loses ~35 ms a frame, so +1 ms is nothing there).
+
+**Timed by part** (2026-12-01, same scene and PC, 60 frames/s, a temporary patch that changed mode every 100 frames
+within one run, 720 measured frames a mode; GPU worker ms a frame, frames 3500-7500):
+
+| Mode | Command lists | Over off | Table search | Ring space | memcpy | GPU busy |
+|---|---|---|---|---|---|---|
+| Off | 8.18 | | | | | 5.88 |
+| On, as built | 9.66 | +1.48 | 0.55 | 0.08 | 0.10 | 5.83 |
+| On, search stops at a free slot | 9.52 | +1.34 | 0.18 | 0.07 | 0.19 | 5.89 |
+| On, no reuse table (3.8 MiB copied) | 9.65 | +1.47 | 0.10 | 0.10 | 0.13 | 5.89 |
+| Copies made, draws bind the game's memory | 9.81 | +1.63 | 0.18 | 0.19 | 0.10 | 6.10 |
+
+- Two halves of the run differ by up to 0.4 ms for one mode, so the four "on" rows can't be told apart.
+- **A bug in the search:** it walked all 32 slots on every miss (18 slots read a call). Fixed (it stops at the first
+  free slot: 1 a call).
+- **The three timed parts don't add up to the cost:** at most 0.73 of 1.48 ms, 0.4 of 1.34 ms after the fix. About
+  1 ms is outside them.
+- It is not the driver reading from the ring: binding the game's memory while still copying costs as much. Not
+  tested yet: that the copying pushes other data out of the CPU's caches.
+- **No GPU gain seen** in this scene on this PC (5.8-6.1 ms in every mode).
+- Next, one of: profile the GPU worker with the switch off and on to find the missing ~1 ms; or go on with steps 4
+  and 6 for the #30 test build (#30 loses ~35 ms a frame, so +1.3 ms is nothing there).
 
 ## Costs and risks
 

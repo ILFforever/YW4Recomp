@@ -1868,7 +1868,9 @@ static int copy_constants_on(void) {
 }
 
 /* The copies of this submission: open addressing, 1 << 14 slots. A slot is in use only if its gen is this submission's
- * (gpu_copy_submission() + 1); each new submission starts with every slot free. */
+ * (gpu_copy_submission() + 1); each new submission starts with every slot free. A block goes in the first free slot of
+ * its chain and no slot is freed before the next submission, so a search can stop at the first free one. (Walking all
+ * 32 slots on every miss cost ~0.35 ms a frame in the busy town, 2026-12-01.) */
 enum { CC_SEEN = 1 << 14 };
 typedef struct { uint64_t addr, size, gen; VkBuffer buf; VkDeviceSize off; } CopyConst;
 static CopyConst cc_seen[CC_SEEN];
@@ -1908,7 +1910,10 @@ static int const_copy(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize 
             cc_count(0, size, 0);
             return 1;
         }
-        if (!free_slot && e->gen != gen) free_slot = e;
+        if (e->gen != gen) {
+            free_slot = e;
+            break;
+        }
     }
     void *p = gpu_copy_alloc(size, vk.props.limits.minUniformBufferOffsetAlignment, buf, off);
     if (!p) {
