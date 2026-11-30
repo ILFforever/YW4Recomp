@@ -1851,6 +1851,76 @@ static _Thread_local const GBufferDraw *own;
 /* ... and a takeover draw (decision 0030): also its constant blocks and samplers */
 static _Thread_local const TakeoverDraw *own_t;
 
+/* YW4_COPY_CONSTANTS=1 (decision 0091 step 3): every constant block a draw or dispatch reads from the game's memory
+ * pools is copied, when the draw is translated, into the copy ring (gpu.c) and bound from there. Off by default. A
+ * block that many draws of ONE submission bind is copied once and the copy reused. That is safe: no NVN command in a
+ * command list writes a buffer (the CMD_ list in nvn.h), and the game's memory is read once per submission at
+ * translation time, the same as YW4_DRAW_COPY. */
+static int copy_constants_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("YW4_COPY_CONSTANTS");
+        on = e && atoi(e) > 0;
+        if (on) fprintf(stderr, "yw4: gpu: constant buffers read from copies (YW4_COPY_CONSTANTS, decision 0091 step 3)\n");
+    }
+    return on;
+}
+
+/* The copies of this submission: open addressing, 1 << 14 slots. A slot is in use only if its gen is this submission's
+ * (gpu_copy_submission() + 1); each new submission starts with every slot free. */
+enum { CC_SEEN = 1 << 14 };
+typedef struct { uint64_t addr, size, gen; VkBuffer buf; VkDeviceSize off; } CopyConst;
+static CopyConst cc_seen[CC_SEEN];
+
+/* bytes copied, reused and fallen back on, a frame; a line every 600 frames: averages per frame */
+static void cc_count(uint64_t copied, uint64_t reused, uint64_t fallback) {
+    static uint64_t fr_copied, fr_reused, fr_fallback;  /* this frame so far */
+    static uint64_t sum_copied, sum_reused, sum_fallback;  /* the closed frames since the last line */
+    static uint64_t last_frame, first_frame;
+    static int started;
+    uint64_t f = gpu_frames();
+    if (!started) started = 1, first_frame = last_frame = f;
+    if (f != last_frame) {
+        sum_copied += fr_copied, sum_reused += fr_reused, sum_fallback += fr_fallback;
+        fr_copied = fr_reused = fr_fallback = 0, last_frame = f;
+        if (f - first_frame >= 600) {
+            double n = (double)(f - first_frame), k = 1024.0 * n;
+            fprintf(stderr, "yw4: gpu: constant copies: %.0f KiB copied and %.0f KiB reused a frame, %.0f fallbacks a frame\n",
+                    (double)sum_copied / k, (double)sum_reused / k, (double)sum_fallback / n);
+            sum_copied = sum_reused = sum_fallback = 0, first_frame = f;
+        }
+    }
+    fr_copied += copied, fr_reused += reused, fr_fallback += fallback;
+}
+
+/* The constant block at addr (size bytes), as a copy in the copy ring for the draw being translated: the copy of this
+ * submission if there is one, else a new copy. Returns 0 if the ring can't give the space: the caller then binds the
+ * game's memory. */
+static int const_copy(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+    uint64_t gen = gpu_copy_submission() + 1;
+    uint64_t key = addr ^ size << 48, h = key * 0x9e3779b97f4a7c15ull;
+    CopyConst *free_slot = NULL;
+    for (int n = 0; n < 32; n++) {
+        CopyConst *e = &cc_seen[(h >> 50) + (uint64_t)n & (CC_SEEN - 1)];
+        if (e->gen == gen && e->addr == addr && e->size == size) {
+            *buf = e->buf, *off = e->off;
+            cc_count(0, size, 0);
+            return 1;
+        }
+        if (!free_slot && e->gen != gen) free_slot = e;
+    }
+    void *p = gpu_copy_alloc(size, vk.props.limits.minUniformBufferOffsetAlignment, buf, off);
+    if (!p) {
+        cc_count(0, 0, 1);
+        return 0;
+    }
+    memcpy(p, (const void *)(uintptr_t)addr, (size_t)size);
+    cc_count(size, 0, 0);
+    if (free_slot) free_slot->addr = addr, free_slot->size = size, free_slot->gen = gen, free_slot->buf = *buf,
+                   free_slot->off = *off;  /* else: copied without remembering it */
+    return 1;
+}
+
 static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *sh, int ns, VkPipelineBindPoint bp,
                           VkPipelineLayout layout, uint32_t setno) {
     {
@@ -1902,6 +1972,9 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                     memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);  /* YW4_DRAW_COPY (copy ring) */
                     draw_copy_count(range);
                     if (measure_draw) cm_constants(r.addr, range);  /* (read from game memory, all the same) */
+                } else if (b->kind == 'c' && copy_constants_on() && const_copy(r.addr, range, &bi[i].buffer, &bi[i].offset)) {
+                    /* YW4_COPY_CONSTANTS: a copy in the copy ring (or the one this submission already made) */
+                    if (measure_draw) cm_constants(r.addr, range);  /* counted as before: the game memory it came from */
                 } else {
                     if (measure_draw) {  /* YW4_COPY_MEASURE: game memory the GPU reads directly */
                         if (b->kind == 'c') cm_constants(r.addr, range);

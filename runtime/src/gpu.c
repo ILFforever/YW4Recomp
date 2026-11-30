@@ -315,7 +315,9 @@ static int cr_make(void) {
     if (r == VK_SUCCESS) {
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(vk.device, buf, &mr);
-        uint32_t type = cr_video_type(mr.memoryTypeBits);
+        /* YW4_COPY_RING_VIDEO=0: system memory even where video memory is offered (tests) */
+        const char *v = getenv("YW4_COPY_RING_VIDEO");
+        uint32_t type = v && *v == '0' ? UINT32_MAX : cr_video_type(mr.memoryTypeBits);
         if (type == UINT32_MAX) {
             where = "system";
             type = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -369,9 +371,21 @@ static int cr_make_room(VkDeviceSize end) {
     return 1;
 }
 
-/* A submission with copies in it has been sent (submit, after vkQueueSubmit): give it a mark. gpu_lock held. */
+/* How many submissions have been sent (decision 0091 step 3: a copy made in one submission can be reused in it). */
+static uint64_t cr_submissions;
+
+uint64_t gpu_copy_submission(void) { return cr_submissions; }
+
+/* A submission has been sent (submit, after vkQueueSubmit): count it, and give it a mark if it has copies in it.
+ * gpu_lock held. */
 void gpu_copy_ring_submitted(uint64_t seq) {
+    cr_submissions++;
     if (!cr_ptr || cr_head == cr_marked) return;
+    /* the finished ones go first (one question to the driver a submission, not one a copy: gpu_copy_alloc) */
+    if (cr_mark_n) {
+        uint64_t done = completed();
+        while (cr_mark_n && done >= cr_marks[cr_mark_at].seq) cr_pop();
+    }
     if (cr_mark_n == CR_MARKS) cr_wait_oldest();  /* the queue is full: this one must wait (it never happens in practice) */
     cr_marks[(cr_mark_at + cr_mark_n) % CR_MARKS] = (CrMark){seq, cr_head};
     cr_mark_n++;
@@ -387,11 +401,17 @@ void *gpu_copy_alloc(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDev
     if (align < 16) align = 16;
     VkDeviceSize at = (cr_head + align - 1) / align * align;
     if (at % cr_size + size > cr_size) at = (at / cr_size + 1) * cr_size;  /* no wrap across the end: start again at 0 */
-    while (cr_mark_n && completed() >= cr_marks[cr_mark_at].seq) cr_pop();  /* finished ones: free without waiting */
+    /* Short of room: first free what has finished, without waiting. Only then: completed() asks the driver, and asking
+     * at every copy (thousands a frame) cost ~1.5 ms a frame on the GPU worker (2026-11-30, step 3). */
+    if (at + size - cr_tail > cr_size) {
+        uint64_t done = cr_mark_n ? completed() : 0;
+        while (cr_mark_n && done >= cr_marks[cr_mark_at].seq) cr_pop();
+    }
     if (at + size - cr_tail > cr_size && !cr_make_room(at + size)) {
         if (!cr_full_logged) {
             cr_full_logged = 1;
-            fprintf(stderr, "yw4: gpu: copy ring full within one submission (%u MiB): grow it\n", (unsigned)(cr_size >> 20));
+            fprintf(stderr, "yw4: gpu: copy ring full within one submission (%u MiB): copies fall back to the game's "
+                            "memory (a bigger YW4_COPY_RING_MB)\n", (unsigned)(cr_size >> 20));
         }
         return NULL;
     }
