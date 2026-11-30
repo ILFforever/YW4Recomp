@@ -81,7 +81,7 @@ Each step is a commit (or a few) on master, behind a switch until its tests pass
 
 | Step | What | Done when |
 |---|---|---|
-| 0 | `YW4_DRAW_COPY`: small 2D draws read copies (7e33530). Debug build 2.3.900 for #31/#36 | Reporters say whether the minimap is fixed. **Waiting.** |
+| 0 | `YW4_DRAW_COPY`: small 2D draws read copies (7e33530). Debug build 2.3.900 for #31/#36 | **#36 confirmed fixed** (2026-11-30, RTX 5070 Ti: no blank minimap, no stretched speed lines at every spot it happened); #31 (AMD) not answered yet |
 | 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | **Done** (table below): affordable; ring 64 MiB |
 | 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | **Done** (55f071a): no waits at 64 MiB; at 1 MiB it waits and falls back without errors |
 | 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | **Built** (0bf72ea), picture equal; **GPU worker +0.7-1.3 ms a frame** in the busy town: not accepted yet |
@@ -109,6 +109,13 @@ Steps 3-6 also go ahead if 2.3.900 shows nothing, since #30 needs them anyway; o
 would then need another explanation.
 
 ## Where it stands (2026-11-30)
+
+**Step 0 answered the main question for #36:** with small 2D draws reading copies taken at translation, the minimap
+and the bike's speed lines are fine on the reporter's RTX 5070 Ti. So the game's bytes change between our translation
+and the GPU's read: the GPU read data the game had already rewritten. Copying is therefore a correctness fix, not only
+a speed-up, and larger draws may be hit too, less visibly. Why the game rewrites them that early (its fence waits look
+honest) is still open.
+
 
 Step 3 measured in the busy town (`save_base_lag`, RTX 4070 laptop, GPU worker "command lists" per frame, three
 600-frame windows):
