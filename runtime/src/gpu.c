@@ -335,7 +335,7 @@ static int cr_make(void) {
         why = "creating the buffer failed";
     }
     if (why) {
-        fprintf(stderr, "yw4: gpu: copy ring not made (%s, VkResult %d): copies use the old ring\n", why, (int)r);
+        fprintf(stderr, "yw4: gpu: copy ring not made (%s, VkResult %d): the GPU reads the game's memory\n", why, (int)r);
         if (mem) vkFreeMemory(vk.device, mem, NULL);
         if (buf) vkDestroyBuffer(vk.device, buf, NULL);
         cr_failed = 1;

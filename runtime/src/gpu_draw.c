@@ -1463,11 +1463,12 @@ static uint8_t *ring_alloc(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *offse
     return pcf_ptr + at;
 }
 
-/* YW4_DRAW_COPY=1 (issues #31, #36: the minimap blank on the bike; a test): a small 2D draw (the minimap's, the HUD's: not indexed, 64 vertices or fewer) gets
+/* Small 2D draw copies (issues #31, #36: the minimap blank on the bike; YW4_DRAW_COPY=0 turns them off): a small 2D draw (the minimap's, the HUD's: not indexed, 64 vertices or fewer) gets
  * copies of its vertices and small constant blocks in the ring, taken when it is translated, in place of the game's
  * memory read by the GPU later. The copies go to the copy ring (gpu.c, decision 0091). The minimap on an RX 9070 XT (AMD Windows) is drawn with wrong positions in some frames
  * while the bytes the CPU sees at translation time are the same as in good frames: with the copies, the GPU can't read
- * other bytes than those (an RTX 5070 Ti shows the same, #36). Off by default. Measured on the owner's bike ride
+ * other bytes than those (an RTX 5070 Ti shows the same, #36). On by default: both reporters confirmed the fix
+ * (2026-11-30, test build 2.3.900). Measured on the owner's bike ride
  * (RTX 4070, 2026-11-30): ~30 KiB and ~50 draws a frame, frame times the same on and off. */
 enum { COPY_VERTEX_MAX = 16384, COPY_CBUF_MAX = 4096 };
 static _Thread_local int copy_draw;
@@ -1495,7 +1496,7 @@ static int draw_copy_on(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("YW4_DRAW_COPY");
-        on = e && atoi(e) > 0;
+        on = !e || atoi(e) > 0;
         if (on) fprintf(stderr, "yw4: gpu: small 2D draws read copies of their vertices and constants (YW4_DRAW_COPY)\n");
     }
     return on;
