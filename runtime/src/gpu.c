@@ -64,6 +64,12 @@ typedef struct {
     uint8_t *ptr;
     VkDeviceSize size, used;
 } StagingBlock;
+/* Blocks of the default size that a finished submission gave back, for the next uploads: making a block (allocating,
+ * mapping, and the page faults of its first use) was most of a loading burst's time when the CPU copies geometry
+ * (decision 0091, on 2026-12-02). STAGING_KEPT blocks at most: 128 MiB. */
+enum { STAGING_KEPT = 32 };
+static StagingBlock block_free[STAGING_KEPT];
+static int nblock_free;
 typedef struct {
     VkCommandBuffer cb;
     uint64_t seq;  /* the submission that last used it */
@@ -443,8 +449,14 @@ static VkCommandBuffer begin(void) {
     }
     s->nchecks = 0;
     for (int i = 0; i < s->nblocks; i++) {
-        vkDestroyBuffer(vk.device, s->blocks[i].buf, NULL);
-        vkFreeMemory(vk.device, s->blocks[i].mem, NULL);
+        StagingBlock *k = &s->blocks[i];
+        if (k->size == STAGING_BLOCK && nblock_free < STAGING_KEPT) {  /* kept for the next upload: new memory is slow */
+            k->used = 0;
+            block_free[nblock_free++] = *k;
+            continue;
+        }
+        vkDestroyBuffer(vk.device, k->buf, NULL);
+        vkFreeMemory(vk.device, k->mem, NULL);
     }
     s->nblocks = 0;
     CHECK(vkResetCommandBuffer(s->cb, 0));
@@ -568,10 +580,20 @@ static void *staging(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *base) {
             cur->blocks = grown, cur->blocks_cap = cap;
         }
         k = &cur->blocks[cur->nblocks];
+        if (size <= STAGING_BLOCK && nblock_free) {  /* one given back */
+            *k = block_free[--nblock_free];
+            cur->nblocks++;
+            k->used = size;
+            *buf = k->buf, *base = 0;
+            return k->ptr;
+        }
         memset(k, 0, sizeof *k);
         k->size = size > STAGING_BLOCK ? size : STAGING_BLOCK;
         VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = k->size,
-                                  .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+                                  /* also what copies of the game's memory are used for (gpu_copy_or_stage) */
+                                  .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT};
         CHECK(vkCreateBuffer(vk.device, &bci, NULL, &k->buf));
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(vk.device, k->buf, &mr);
@@ -590,6 +612,33 @@ static void *staging(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *base) {
     k->used = at + size;
     *buf = k->buf, *base = at;
     return k->ptr + at;
+}
+
+void *gpu_stage(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *off) { return staging(size, buf, off); }
+
+void *gpu_copy_or_stage(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+    void *p = gpu_copy_alloc(size, align, buf, off);
+    return p ? p : staging(size, buf, off);  /* a block starts at 0 and each upload at a multiple of 768 */
+}
+
+/* memcpy into the copy ring (usually video memory) with streaming stores, which go to memory without filling the CPU's
+ * caches: the CPU never reads the ring. dst is 16-byte aligned. submit() orders the stores before the GPU reads them. */
+void gpu_stream_copy(void *dst, const void *src, size_t n) {
+#ifdef __x86_64__
+    __m128i *d = dst;
+    const __m128i *s = src;
+    for (; n >= 64; n -= 64, d += 4, s += 4) {
+        __m128i a = _mm_loadu_si128(s), b = _mm_loadu_si128(s + 1), c = _mm_loadu_si128(s + 2), e = _mm_loadu_si128(s + 3);
+        _mm_stream_si128(d, a);
+        _mm_stream_si128(d + 1, b);
+        _mm_stream_si128(d + 2, c);
+        _mm_stream_si128(d + 3, e);
+    }
+    for (; n >= 16; n -= 16) _mm_stream_si128(d++, _mm_loadu_si128(s++));
+    if (n) memcpy(d, s, n);
+#else
+    memcpy(dst, src, n);
+#endif
 }
 
 /* ================================================================== memory pools */
@@ -759,29 +808,56 @@ void gpu_pool_init(NvnPool *p) {
     if (ready) pool_import(p);
 }
 
-static void pool_import(NvnPool *p) {
-    void *host = (void *)(uintptr_t)p->storage;
-    if (p->storage % vk.host_import_align || p->size % vk.host_import_align) {
-        fprintf(stderr, "yw4: gpu: pool %#" PRIx64 " + %#" PRIx64 " is not aligned for import\n", p->storage, p->size);
-        yw4_exit(3, __FILE__, __LINE__);
+/* YW4_POOL_IMPORT=0 (decision 0091): the game's memory pools are not imported into Vulkan. Every read the GPU makes
+ * of them goes through a copy (constants, vertices and indices the game rewrites, textures, static geometry) or, for
+ * data the GPU writes or that is read in place (storage buffers, occlusion counts), a small import of just those
+ * pages (gpu_buffer_at). amdgpu re-checks every page of every imported buffer at each vkQueueSubmit: 1.4 GB of pools
+ * was ~11.6 ms a submit on a RX 9060 XT (issue #30). */
+int gpu_pool_import(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("YW4_POOL_IMPORT");
+        on = !e || atoi(e) > 0;
+        if (!on)
+            fprintf(stderr, "yw4: gpu: the game's memory is not imported (YW4_POOL_IMPORT=0): copies and small imports\n");
     }
+    return on;
+}
+
+/* A path that reads the game's memory on the GPU, or a copy of it: on by its own switch, and always when the pools
+ * are not imported. */
+static int copy_path_on(int *cache, const char *name) {
+    if (*cache < 0) {
+        const char *e = getenv(name);
+        *cache = !gpu_pool_import() || (e && atoi(e) > 0);
+        if (*cache) fprintf(stderr, "yw4: gpu: %s on\n", name);
+    }
+    return *cache;
+}
+static int copy_geometry_on(void) { static int on = -1; return copy_path_on(&on, "YW4_COPY_GEOMETRY"); }
+static int copy_dynamic_on(void) { static int on = -1; return copy_path_on(&on, "YW4_COPY_DYNAMIC"); }
+static int copy_detile_on(void) { static int on = -1; return copy_path_on(&on, "YW4_COPY_DETILE"); }
+
+/* The game's memory at [host_addr, host_addr + size), aligned for import, as a buffer: every use the GPU makes of it. */
+static void host_range_import(uint64_t host_addr, uint64_t size, VkBuffer *out_buf, VkDeviceMemory *out_mem) {
+    void *host = (void *)(uintptr_t)host_addr;
     VkMemoryHostPointerPropertiesEXT hp = {.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     CHECK(vkGetMemoryHostPointerPropertiesEXT(vk.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, host,
                                               &hp));
     VkExternalMemoryBufferCreateInfo ext = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
                                             .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
     VkBufferCreateInfo bci = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &ext, .size = p->size,
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &ext, .size = size,
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                  /* the game's conditional draws read its counters where they lie (gpu_query.c) */
                  (vk.conditional_rendering ? VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT : 0)};
-    GpuPool *g = calloc(1, sizeof *g);
-    if (!g) gpu_stop("out of host memory for a memory pool");
-    CHECK(vkCreateBuffer(vk.device, &bci, NULL, &g->buf));
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    CHECK(vkCreateBuffer(vk.device, &bci, NULL, &buf));
     VkMemoryRequirements mr;
-    vkGetBufferMemoryRequirements(vk.device, g->buf, &mr);
+    vkGetBufferMemoryRequirements(vk.device, buf, &mr);
     /* A HOST_CACHED type first (issue #25). The game's memory is ordinary cached CPU memory, written through the
      * CPU's caches. AMD's Windows driver lists an uncached system type (HOST_VISIBLE | HOST_COHERENT, write-combined)
      * before its cached one, and allows both for an imported pointer; the GPU's reads of the uncached one don't look
@@ -793,7 +869,7 @@ static void pool_import(NvnPool *p) {
     if (cached < 0) cached = !getenv("YW4_POOL_CACHED") || atoi(getenv("YW4_POOL_CACHED"));
     if (cached) type = vk_memory_type(bits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
     if (type == UINT32_MAX) type = vk_memory_type(bits, 0);
-    if (type == UINT32_MAX) gpu_stop("no memory type to import pool %#" PRIx64, p->storage);
+    if (type == UINT32_MAX) gpu_stop("no memory type to import %#" PRIx64, host_addr);
     static int logged;
     if (!logged) {
         VkPhysicalDeviceMemoryProperties mp;
@@ -806,9 +882,20 @@ static void pool_import(NvnPool *p) {
                                             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
                                             .pHostPointer = host};
     VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &imp,
-                                .allocationSize = p->size, .memoryTypeIndex = type};
-    CHECK(vkAllocateMemory(vk.device, &mai, NULL, &g->mem));
-    CHECK(vkBindBufferMemory(vk.device, g->buf, g->mem, 0));
+                                .allocationSize = size, .memoryTypeIndex = type};
+    CHECK(vkAllocateMemory(vk.device, &mai, NULL, &mem));
+    CHECK(vkBindBufferMemory(vk.device, buf, mem, 0));
+    *out_buf = buf, *out_mem = mem;
+}
+
+static void pool_import(NvnPool *p) {
+    if (p->storage % vk.host_import_align || p->size % vk.host_import_align) {
+        fprintf(stderr, "yw4: gpu: pool %#" PRIx64 " + %#" PRIx64 " is not aligned for import\n", p->storage, p->size);
+        yw4_exit(3, __FILE__, __LINE__);
+    }
+    GpuPool *g = calloc(1, sizeof *g);
+    if (!g) gpu_stop("out of host memory for a memory pool");
+    if (gpu_pool_import()) host_range_import(p->storage, p->size, &g->buf, &g->mem);
     g->page_gen = calloc(p->size >> 12, sizeof *g->page_gen);
     g->flush_seq = calloc(p->size >> 12, sizeof *g->flush_seq);
     if (!g->page_gen || !g->flush_seq) gpu_stop("no memory for write tracking");
@@ -828,6 +915,56 @@ static void pool_import(NvnPool *p) {
     host_unlock(&gpu_lock);
 }
 
+/* ---- small imports (YW4_POOL_IMPORT=0): the game's memory the GPU writes or reads in place, a few pages at a time.
+ * A request is served by an import that holds it, else by a new one of its pages rounded out to SMALL_EXT (so
+ * neighbours share it). Under gpu_lock. Freed with their pool. */
+enum { SMALL_MAX = 1024, SMALL_EXT = 64 << 10 };
+typedef struct {
+    uint64_t lo, hi;
+    VkBuffer buf;
+    VkDeviceMemory mem;
+} SmallImport;
+static SmallImport small_imp[SMALL_MAX];
+static int nsmall;
+
+static int small_at(const NvnPool *p, uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+    for (int i = 0; i < nsmall; i++)
+        if (addr >= small_imp[i].lo && addr + size <= small_imp[i].hi) {
+            *buf = small_imp[i].buf, *off = addr - small_imp[i].lo;
+            return 1;
+        }
+    if (nsmall == SMALL_MAX) {
+        static int logged;
+        if (!logged++) fprintf(stderr, "yw4: gpu: %d small imports of the game's memory: no more (logged once)\n", SMALL_MAX);
+        return 0;
+    }
+    uint64_t lo = addr & ~(uint64_t)(SMALL_EXT - 1), hi = (addr + size + SMALL_EXT - 1) & ~(uint64_t)(SMALL_EXT - 1);
+    if (lo < p->storage) lo = p->storage;
+    if (hi > p->storage + p->size) hi = p->storage + p->size;
+    SmallImport *s = &small_imp[nsmall];
+    host_range_import(lo, hi - lo, &s->buf, &s->mem);
+    s->lo = lo, s->hi = hi;
+    nsmall++;
+    static uint64_t total;
+    total += hi - lo;
+    if (nsmall <= 8 || nsmall % 100 == 0)
+        fprintf(stderr, "yw4: gpu: small import %d of the game's memory: %#" PRIx64 " + %" PRIu64 " KiB (%" PRIu64 " KiB in all)\n",
+                nsmall, lo, (hi - lo) >> 10, total >> 10);
+    *buf = s->buf, *off = addr - lo;
+    return 1;
+}
+
+static void small_forget(const NvnPool *p) {
+    for (int i = 0; i < nsmall;)
+        if (small_imp[i].lo >= p->storage && small_imp[i].hi <= p->storage + p->size) {
+            vkDestroyBuffer(vk.device, small_imp[i].buf, NULL);
+            vkFreeMemory(vk.device, small_imp[i].mem, NULL);
+            small_imp[i] = small_imp[--nsmall];
+        } else {
+            i++;
+        }
+}
+
 void gpu_pool_finalize(NvnPool *p) {
     GpuPool *g = p->gpu;
     if (!g) return;
@@ -836,10 +973,11 @@ void gpu_pool_finalize(NvnPool *p) {
     host_lock(&pool_lock);  /* after this no game thread's note can still be using g (or p, which nvn_objects frees) */
     for (int i = 0; i < npools; i++)
         if (pools[i] == p) pools[i] = pools[--npools];
+    small_forget(p);  /* the GPU has run everything that used them (gpu_wait above) */
     host_unlock(&pool_lock);
     host_unlock(&gpu_lock);
-    vkDestroyBuffer(vk.device, g->buf, NULL);
-    vkFreeMemory(vk.device, g->mem, NULL);
+    if (g->buf) vkDestroyBuffer(vk.device, g->buf, NULL);
+    if (g->mem) vkFreeMemory(vk.device, g->mem, NULL);
     free(g->page_gen);
     free(g->flush_seq);
     free(g);
@@ -1024,7 +1162,25 @@ void gpu_geometry_copy(VkCommandBuffer cb, uint64_t addr, uint64_t size) {
     VkBufferCopy bc = {.srcOffset = addr - p->storage, .dstOffset = c->at, .size = size};
     uint32_t flushes = __atomic_load_n(&flush_count, __ATOMIC_RELAXED);  /* before the copy's reading is recorded */
     host_crumb("geometry copy", addr, size);
-    vkCmdCopyBuffer(cb, ((GpuPool *)p->gpu)->buf, geo_buf, 1, &bc);
+    VkBuffer src = ((GpuPool *)p->gpu)->buf;
+    if (copy_geometry_on() || !src) {  /* through staging memory: the GPU doesn't read the game's memory (0091) */
+        VkBuffer sb;
+        VkDeviceSize so;
+        int64_t t0 = host_now_ns();
+        memcpy(gpu_stage(size, &sb, &so), (const void *)(uintptr_t)addr, (size_t)size);
+        src = sb, bc.srcOffset = so;
+        /* a frame that copied a lot: how much, and how long it took (loading bursts: the world, a new area) */
+        static uint64_t frame, bytes, ranges;
+        static int64_t ns;
+        if (frame != present_count) {
+            if (bytes >= 8u << 20)
+                fprintf(stderr, "yw4: gpu: frame %" PRIu64 ": %.1f MiB of geometry copied in %" PRIu64 " ranges, %.1f ms\n", frame,
+                        (double)bytes / 1048576, ranges, (double)ns / 1e6);
+            frame = present_count, bytes = ranges = 0, ns = 0;
+        }
+        bytes += size, ranges++, ns += host_now_ns() - t0;
+    }
+    vkCmdCopyBuffer(cb, src, geo_buf, 1, &bc);
     if (reupload_log()) {  /* a copy made again: did the content change, and did the game flush it? */
         uint64_t print = geo_print(addr, size);
         if (c->made)
@@ -1057,8 +1213,32 @@ static int geometry_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize
     return 1;
 }
 
+int gpu_geometry_arena_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+    return geometry_at(addr, size, buf, off);
+}
+
+/* A range with no current copy in video memory (what the game rewrites every frame: UI quads, effects): with
+ * YW4_COPY_DYNAMIC the bytes the draw reads are copied into the copy ring when it is translated, so the GPU never
+ * reads the game's memory and can't see it half rewritten (decision 0091 step 4). */
+int gpu_geometry_other(uint64_t addr, uint64_t size, uint64_t needed, VkBuffer *buf, VkDeviceSize *off) {
+    if (needed > size) needed = size;
+    if (!copy_dynamic_on()) return gpu_buffer_at(addr, size, buf, off);
+    if (!needed || !gpu_pool_has(addr, needed)) return 0;
+    void *p = gpu_copy_or_stage(needed, 16, buf, off);
+    gpu_stream_copy(p, (const void *)(uintptr_t)addr, (size_t)needed);
+    static uint64_t bytes, ranges, first;
+    bytes += needed, ranges++;
+    if (!first) first = present_count;
+    if (present_count - first >= 600) {
+        fprintf(stderr, "yw4: gpu: vertex and index data copied: %.1f KiB in %.0f ranges a frame\n",
+                (double)bytes / 1024 / (double)(present_count - first), (double)ranges / (double)(present_count - first));
+        bytes = ranges = 0, first = present_count;
+    }
+    return 1;
+}
+
 int gpu_geometry_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
-    return geometry_at(addr, size, buf, off) || gpu_buffer_at(addr, size, buf, off);
+    return geometry_at(addr, size, buf, off) || gpu_geometry_other(addr, size, size, buf, off);
 }
 
 /* 1 if gpu_geometry_at would use the range's copy in video memory (YW4_COPY_MEASURE; nothing changes) */
@@ -1072,11 +1252,19 @@ int gpu_buffer_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off
     for (int i = 0; i < npools; i++) {
         const NvnPool *p = pools[i];
         if (addr >= p->storage && addr + size <= p->storage + p->size) {
-            *buf = ((GpuPool *)p->gpu)->buf;
+            const GpuPool *gp = p->gpu;
+            if (!gp->buf) return small_at(p, addr, size, buf, off);
+            *buf = gp->buf;
             *off = addr - p->storage;
             return 1;
         }
     }
+    return 0;
+}
+
+int gpu_pool_has(uint64_t addr, uint64_t size) {
+    for (int i = 0; i < npools; i++)
+        if (addr >= pools[i]->storage && addr + size <= pools[i]->storage + pools[i]->size) return 1;
     return 0;
 }
 
@@ -1302,6 +1490,12 @@ static uint32_t detile(VkCommandBuffer cb, NvnTexture *t, GpuImage *g) {
     VkDescriptorSet set = gpu_alloc_set(detile_set_layout);
     VkDescriptorBufferInfo bi[2] = {{((GpuPool *)p->gpu)->buf, bound, start + span - bound},
                                     {detile_ring, 0, DETILE_RING}};
+    if (copy_detile_on() || !bi[0].buffer) {  /* the texture's bytes through staging memory (decision 0091) */
+        VkDeviceSize so;
+        memcpy(gpu_stage(bi[0].range, &bi[0].buffer, &so), (const void *)(uintptr_t)(p->storage + bound),
+               (size_t)bi[0].range);
+        bi[0].offset = so;  /* a multiple of 768, so of the storage buffer offset alignment (at most 256) */
+    }
     VkWriteDescriptorSet w[2];
     for (int i = 0; i < 2; i++)
         w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = (uint32_t)i,
@@ -2924,12 +3118,12 @@ static void thread_report(uint64_t frame) {
         fprintf(stderr, "yw4: gpu thread: frames %" PRIu64 "-%" PRIu64 ", per frame: command lists %.2f ms (recording %.2f, "
                 "of it images %.2f pipelines %.2f uploads %.2f GPU waits %.2f; end %.2f, vkQueueSubmit %.2f in %.1f submits, "
                 "slowest %.2f), present %.2f, window present %.2f; CPU %.0f%% of %.0f ms: user %.2f ms, kernel %.2f ms; "
-                "%d memory pools imported, %.0f MiB",
+                "%d memory pools %s, %.0f MiB",
                 frame - 600, frame, ns[STALL_EXEC] / 1e6 / f, ns[STALL_RECORD] / 1e6 / f, ns[STALL_IMAGE] / 1e6 / f,
                 ns[STALL_PIPE] / 1e6 / f, ns[STALL_UPLOAD] / 1e6 / f, ns[STALL_WAIT] / 1e6 / f, ns[STALL_END] / 1e6 / f,
                 ns[STALL_SUBMIT] / 1e6 / f, nsub / f, submit_max_thread / 1e6, ns[STALL_PRESENT] / 1e6 / f,
                 ns[STALL_WINDOW] / 1e6 / f, wall > 0 ? (user + sys) * 100 / wall : 0, wall, user / f, sys / f, np,
-                pool_mib);
+                gpu_pool_import() ? "imported" : "NOT imported (copies)", pool_mib);
         if (u.minflt >= 0)
             fprintf(stderr, "; page faults %.1f (+%.2f from disk), context switches %.1f waited + %.1f preempted",
                     (u.minflt - last.minflt) / f, (u.majflt - last.majflt) / f, (u.nvcsw - last.nvcsw) / f,

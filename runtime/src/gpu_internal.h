@@ -82,14 +82,32 @@ uint64_t gpu_copy_submission(void);  /* how many submissions have been sent so f
 int gpu_vertex_format_ok(VkFormat f, const char *where, uint32_t loc);
 uint64_t gpu_frames(void);  /* frames presented so far */
 
-/* The imported pool buffer holding [addr, addr + size); 0 if no pool does. */
+/* Is [addr, addr + size) inside one of the game's memory pools? (Reads on the CPU only.) */
+int gpu_pool_has(uint64_t addr, uint64_t size);
+/* A buffer the GPU can read and write that is the game's memory at [addr, addr + size): the imported pool buffer, or,
+ * with YW4_POOL_IMPORT=0, a small import of just those pages (decision 0091). 0 if no pool holds it. Only for data
+ * the GPU writes or that is read in place (storage buffers, occlusion counts): the hot readers copy instead. */
 int gpu_buffer_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
+/* Does the game's memory go to the GPU as imported pools (YW4_POOL_IMPORT, default 1)? 0: only copies and small imports. */
+int gpu_pool_import(void);
+/* `size` bytes the CPU writes and the GPU reads, alive until the current submission has run: the copy ring, else a
+ * staging block. Never fails. align at most 256. */
+void *gpu_copy_or_stage(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off);
+/* Staging memory (host visible) alive until the current submission has run; never fails. */
+void *gpu_stage(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *off);
+/* memcpy with streaming stores into the copy ring or a staging block (dst 16-byte aligned) */
+void gpu_stream_copy(void *dst, const void *src, size_t n);
 /* Geometry in video memory (YW4_VRAM_GEOMETRY): whether a vertex or index range needs copying,
  * the copy (outside rendering), and the range's copy if current, else the pool as gpu_buffer_at. */
 int gpu_vram_geometry(void);
 int gpu_geometry_needs_copy(uint64_t addr, uint64_t size);
 void gpu_geometry_copy(VkCommandBuffer cb, uint64_t addr, uint64_t size);
 int gpu_geometry_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
+/* The range's copy in video memory if it has a current one. */
+int gpu_geometry_arena_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
+/* A range with no current copy in video memory, of which the draw reads the first `needed` bytes: a copy of those in
+ * the copy ring (YW4_COPY_DYNAMIC), else the pool as gpu_buffer_at. */
+int gpu_geometry_other(uint64_t addr, uint64_t size, uint64_t needed, VkBuffer *buf, VkDeviceSize *off);
 int gpu_geometry_in_vram(uint64_t addr, uint64_t size);  /* 1 if that range has a current copy in video memory */
 
 /* Per submission, freed when it completes: descriptor sets. */

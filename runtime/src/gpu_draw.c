@@ -26,9 +26,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __x86_64__
-#include <emmintrin.h>
-#endif
 
 #include "gbuffer.h"
 #include "post.h"
@@ -1866,7 +1863,7 @@ static int copy_constants_on(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("YW4_COPY_CONSTANTS");
-        on = e && atoi(e) > 0;
+        on = !gpu_pool_import() || (e && atoi(e) > 0);  /* always, when the pools are not imported (decision 0091) */
         if (on) fprintf(stderr, "yw4: gpu: constant buffers read from copies (YW4_COPY_CONSTANTS, decision 0091 step 3)\n");
     }
     return on;
@@ -1901,27 +1898,6 @@ static void cc_count(uint64_t copied, uint64_t reused, uint64_t fallback) {
     fr_copied += copied, fr_reused += reused, fr_fallback += fallback;
 }
 
-/* memcpy into the copy ring with streaming stores, which go to memory without filling the CPU's caches: the CPU never
- * reads the ring, which is usually video memory. dst is 16-byte aligned. submit() (gpu.c) orders the stores before
- * the GPU reads them. */
-static void stream_copy(void *dst, const void *src, size_t n) {
-#ifdef __x86_64__
-    __m128i *d = dst;
-    const __m128i *s = src;
-    for (; n >= 64; n -= 64, d += 4, s += 4) {
-        __m128i a = _mm_loadu_si128(s), b = _mm_loadu_si128(s + 1), c = _mm_loadu_si128(s + 2), e = _mm_loadu_si128(s + 3);
-        _mm_stream_si128(d, a);
-        _mm_stream_si128(d + 1, b);
-        _mm_stream_si128(d + 2, c);
-        _mm_stream_si128(d + 3, e);
-    }
-    for (; n >= 16; n -= 16) _mm_stream_si128(d++, _mm_loadu_si128(s++));
-    if (n) memcpy(d, s, n);
-#else
-    memcpy(dst, src, n);
-#endif
-}
-
 /* YW4_COPY_CONSTANTS: the draw's constant blocks are asked for before its pipeline and vertex state are translated, so
  * they are in the CPU's cache when const_copy reads them (~0.1 ms a frame less in the busy town, 2026-12-01; asking
  * further ahead, while reading the command list, was worse). The first 1 KiB: almost every block is that small. */
@@ -1938,8 +1914,7 @@ static void prefetch_constants(const GpuState *s, const Program *g) {
 }
 
 /* The constant block at addr (size bytes), as a copy in the copy ring for the draw being translated: the copy of this
- * submission if there is one, else a new copy. Returns 0 if the ring can't give the space: the caller then binds the
- * game's memory. */
+ * submission if there is one, else a new copy (in a staging block when the ring has no room). Always 1. */
 static int const_copy(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
     uint64_t gen = gpu_copy_submission() + 1;
     uint64_t key = addr ^ size << 48, h = key * 0x9e3779b97f4a7c15ull;
@@ -1950,11 +1925,11 @@ static int const_copy(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize 
         return 1;
     }
     void *p = gpu_copy_alloc(size, vk.props.limits.minUniformBufferOffsetAlignment, buf, off);
-    if (!p) {
+    if (!p) {  /* the ring is full within this submission: a staging block of its own */
         cc_count(0, 0, 1);
-        return 0;
+        p = gpu_stage(size, buf, off);
     }
-    stream_copy(p, (const void *)(uintptr_t)addr, (size_t)size);
+    gpu_stream_copy(p, (const void *)(uintptr_t)addr, (size_t)size);
     cc_count(size, 0, 0);
     *e = (CopyConst){addr, size, gen, *buf, *off};
     return 1;
@@ -2003,7 +1978,9 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                                     &bi[i].offset)) {
                     /* a copy with the shadow filter spread and the screen tap offsets scaled to the targets' sizes */
                     if (range > sh->cb8_bytes) range = sh->cb8_bytes;
-                } else if (!r.size || !gpu_buffer_at(r.addr, range, &bi[i].buffer, &bi[i].offset)) {
+                } else if (!r.size || !(b->kind == 'c' && copy_constants_on()
+                                            ? gpu_pool_has(r.addr, range)  /* a copy follows: the GPU never reads it */
+                                            : gpu_buffer_at(r.addr, range, &bi[i].buffer, &bi[i].offset))) {
                     bi[i].buffer = dummy_buffer(), bi[i].offset = 0, range = 65536;
                 } else if (copy_draw && b->kind == 'c' && range <= COPY_CBUF_MAX &&
                            (p6 = gpu_copy_alloc(range, vk.props.limits.minUniformBufferOffsetAlignment, &bi[i].buffer,
@@ -2014,10 +1991,18 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                 } else if (b->kind == 'c' && copy_constants_on() && const_copy(r.addr, range, &bi[i].buffer, &bi[i].offset)) {
                     /* YW4_COPY_CONSTANTS: a copy in the copy ring (or the one this submission already made) */
                     if (measure_draw) cm_constants(r.addr, range);  /* counted as before: the game memory it came from */
+                } else if (b->kind == 'c' && copy_constants_on()) {  /* (const_copy always answers: not reached) */
+                    bi[i].buffer = dummy_buffer(), bi[i].offset = 0, range = 65536;
                 } else {
                     if (measure_draw) {  /* YW4_COPY_MEASURE: game memory the GPU reads directly */
                         if (b->kind == 'c') cm_constants(r.addr, range);
                         else mt.storage += r.size;
+                    }
+                    if (b->kind == 's') {  /* the first few: which shaders read or write the game's memory in place */
+                        static int logged;
+                        if (logged++ < 12)
+                            fprintf(stderr, "yw4: gpu: storage buffer %u of shader %016" PRIx64 " (%s) at %#" PRIx64 ", %" PRIu64 " bytes\n",
+                                    b->slot, sh->key, stage_names[sh->stage], r.addr, (uint64_t)r.size);
                     }
                     VkDeviceSize align = b->kind == 'c' ? vk.props.limits.minUniformBufferOffsetAlignment
                                                         : vk.props.limits.minStorageBufferOffsetAlignment;
@@ -2389,8 +2374,6 @@ static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32
     if (!vs || !(vs->pos_cbuf || vs->pos_input) || !s->nattribs || !(s->attribs[0] & 0xFF)) return 0;
     uint32_t count = (uint32_t)r->x[2];
     if (count < 3 || count > max) return 0;
-    VkBuffer pb;
-    VkDeviceSize po;
     static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static const uint32_t identity_rows[4] = {0, 1, 2, 3};
     const float *m = identity;
@@ -2399,7 +2382,7 @@ static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32
         GpuRange ub = s->ubo[0][vs->pos_cbuf - 1];
         uint32_t top = 0;
         for (int i = 0; i < 4; i++) top = vs->pos_rows[i] > top ? vs->pos_rows[i] : top;
-        if (!ub.size || ub.size < (top + 1) * 16ull || !gpu_buffer_at(ub.addr, (top + 1) * 16ull, &pb, &po)) return 0;
+        if (!ub.size || ub.size < (top + 1) * 16ull || !gpu_pool_has(ub.addr, (top + 1) * 16ull)) return 0;
         m = (const float *)(uintptr_t)ub.addr, rows = vs->pos_rows;
     }
     uint32_t a = s->attribs[0], stream = a >> 8 & 0x1F, offset = a >> 13, n;
@@ -2419,12 +2402,12 @@ static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32
             v = (uint64_t)r->x[1] + i;
         } else {  /* (primitive, index type, count, index address, base vertex, ...) */
             uint32_t size = r->x[1] == 1 ? 2 : 4;
-            if (!gpu_buffer_at(r->x[3] + (uint64_t)i * size, size, &pb, &po)) return 0;
+            if (!gpu_pool_has(r->x[3] + (uint64_t)i * size, size)) return 0;
             const uint8_t *ix = (const uint8_t *)(uintptr_t)(r->x[3] + (uint64_t)i * size);
             v = (size == 2 ? *(const uint16_t *)ix : *(const uint32_t *)ix) + (uint64_t)r->x[4];
         }
         uint64_t at = v * stride + offset;
-        if (at + n * 4 > vb.size || !gpu_buffer_at(vb.addr + at, n * 4, &pb, &po)) return 0;
+        if (at + n * 4 > vb.size || !gpu_pool_has(vb.addr + at, n * 4)) return 0;
         const float *p = (const float *)(uintptr_t)(vb.addr + at);
         float in[4] = {p[0], p[1], n > 2 ? p[2] : 0, n > 3 ? p[3] : 1}, out[4];
         for (int c = 0; c < 4; c++) {
@@ -2733,9 +2716,7 @@ static inline int draw_pipeline_key(GpuState *s, const CmdRec *r, Program *g, Pi
 static int64_t measure_max_index(const CmdRec *r) {
     if (r->x[1] != 1 && r->x[1] != 2) return -1;
     uint32_t size = r->x[1] == 1 ? 2 : 4;
-    VkBuffer b;
-    VkDeviceSize o;
-    if (!r->x[2] || !gpu_buffer_at(r->x[3], r->x[2] * size, &b, &o)) return -1;
+    if (!r->x[2] || !gpu_pool_has(r->x[3], r->x[2] * size)) return -1;
     const uint8_t *p = (const uint8_t *)(uintptr_t)r->x[3];
     uint32_t max = 0;
     for (uint64_t i = 0; i < r->x[2]; i++) {
@@ -2770,6 +2751,26 @@ static void measure_stream(const CmdRec *r, GpuRange vr, uint32_t stride, uint32
     if (bytes > vr.size) bytes = vr.size;
     if (gpu_geometry_in_vram(vr.addr, bytes)) mt.static_bytes += bytes;
     else mt.dyn_vtx += bytes;
+}
+
+/* The bytes of a vertex stream a game draw reads, capped at its buffer (the copy of a range the game rewrites needs no
+ * more): per vertex up to the last vertex (arrays) or the highest index plus the base vertex (indexed); per instance
+ * up to the last instance. All of the buffer if that can't be told. */
+static uint64_t stream_bytes(const CmdRec *r, GpuRange vr, uint32_t stride, uint32_t divisor) {
+    int indexed = r->op != CMD_DRAW_ARRAYS;
+    uint64_t bytes = vr.size;
+    if (!stride) return bytes;
+    if (divisor) {  /* (base instance, instances): arrays x[3] x[4], indexed x[5] x[6] */
+        uint64_t base = indexed ? r->x[5] : r->x[3], inst = indexed ? r->x[6] : r->x[4];
+        bytes = (base + (inst ? inst : 1)) * stride;
+    } else if (!indexed) {  /* (first, count) */
+        bytes = (r->x[1] + r->x[2]) * (uint64_t)stride;
+    } else {
+        int64_t max = measure_max_index(r);
+        int64_t last = max + (int32_t)r->x[4];  /* the base vertex */
+        if (max >= 0 && last >= 0) bytes = (uint64_t)(last + 1) * stride;
+    }
+    return bytes < vr.size ? bytes : vr.size;
 }
 
 /* draw(): the pipeline key's vertex input, and the vertex buffers bound */
@@ -2807,11 +2808,14 @@ static inline void draw_vertex_input(VkCommandBuffer cb, GpuState *s, const CmdR
         /* YW4_DRAW_COPY: the bytes up to this draw's last vertex, copied now (draw_copy_on) */
         uint64_t end = (r->x[1] + r->x[2]) * (uint64_t)stride;
         uint8_t *copy = copy_draw && !divisor && vr.size && stride && end <= vr.size && end <= COPY_VERTEX_MAX &&
-                                gpu_buffer_at(vr.addr, end, &buf, &off)
+                                gpu_pool_has(vr.addr, end)
                             ? gpu_copy_alloc(end, vk.props.limits.minUniformBufferOffsetAlignment, &buf, &off)
                             : NULL;
         if (copy) memcpy(copy, (const void *)(uintptr_t)vr.addr, (size_t)end), draw_copy_count(end);
-        else if (!vr.size || !gpu_geometry_at(vr.addr, vr.size, &buf, &off)) buf = dummy_buffer(), off = 0;
+        else if (!vr.size) buf = dummy_buffer(), off = 0;
+        else if (!gpu_geometry_arena_at(vr.addr, vr.size, &buf, &off) &&
+                 !gpu_geometry_other(vr.addr, vr.size, own ? vr.size : stream_bytes(r, vr, stride, divisor), &buf, &off))
+            buf = dummy_buffer(), off = 0;
         vkCmdBindVertexBuffers(cb, i, 1, &buf, &off);
     }
 }

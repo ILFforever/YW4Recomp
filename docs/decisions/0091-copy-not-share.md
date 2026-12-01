@@ -7,7 +7,7 @@ replaces: 0021 (part)
 code: runtime/src/gpu.c, runtime/src/gpu_draw.c, runtime/src/gpu_query.c
 -->
 
-Status: plan, agreed with the owner 2026-11-30. Steps 0-3 built. Step 0 is on by default since 2026-12-01 (it fixes
+Status: built 2026-12-02 (steps 0-6), the default still imports: `YW4_POOL_IMPORT=0` turns the import off. Agreed with the owner 2026-11-30. Steps 0-3 built. Step 0 is on by default since 2026-12-01 (it fixes
 #31 and #36); the later switches are off. Step 3 costs +0.35 ms a frame on the GPU worker since 2026-12-01 (it was +0.7-1.5 ms;
 see "Where it stands").
 
@@ -86,9 +86,9 @@ Each step is a commit (or a few) on master, behind a switch until its tests pass
 | 1 | **Measure.** `YW4_COPY_MEASURE=1`: per frame, the bytes every draw *would* copy, by kind (constants, dynamic vertices, indices, storage). Owner's bike ride, busy town (`save_base_lag`), a battle, a menu, a cutscene | **Done** (table below): affordable; ring 64 MiB |
 | 2 | **The safe ring** (design 1), replacing the wrap-around rings for the copies | **Done** (55f071a): no waits at 64 MiB; at 1 MiB it waits and falls back without errors |
 | 3 | **Constants copied for all draws** (design 2), switch `YW4_COPY_CONSTANTS` | **Built** (0bf72ea), picture equal; GPU worker +0.7-1.3 ms a frame in the busy town as first built, **+0.35 ms** after the changes of 2026-12-01 |
-| 4 | **Dynamic vertices/indices copied for all draws** (design 3), switch `YW4_COPY_DYNAMIC` | Same checks; bike speed lines (#36) and minimap fine |
-| 5 | **GPU-written data** (design 4) | Occlusion counts, brightness (auto-exposure) and anything with storage buffers same as before |
-| 6 | **Stop sharing** (design 5): test build for the #30 reporter first, then default on | #30 reporter's fps; `vkQueueSubmit` time in the "gpu thread" log line near 0 |
+| 4 | **Dynamic vertices/indices copied for all draws** (design 3), switch `YW4_COPY_DYNAMIC` | **Built** (2026-12-02): +0.06 ms a frame on top of step 3; busy town 115-355 KiB in 10-80 ranges a frame |
+| 5 | **GPU-written data** (design 4) | **Built** (2026-12-02), differently from the design: small imports (below). Occlusion counts equal to the imported run in 9 scenes |
+| 6 | **Stop sharing** (design 5): test build for the #30 reporter first, then default on | **Built** (2026-12-02): `YW4_POOL_IMPORT=0`. **Not yet run on the #30 reporter's PC or any Linux amdgpu.** Their fps and the "gpu thread" line's `vkQueueSubmit` time decide the default |
 
 **Step 1 measured** (2026-11-30, RTX 4070 laptop, `YW4_COPY_MEASURE=1`, steady windows of 600 frames):
 
@@ -194,6 +194,39 @@ the minimap as with it off (the pictures differ only in the moving characters an
 
 - Not done, as it adds threads for a few tenths: copying on a thread of its own.
 - Next: steps 4 and 6 for the #30 test build.
+
+## What steps 4-6 became (2026-12-02)
+
+The code showed the plan missed two readers and had one reader (storage buffers) better served another way.
+
+- **Missing from the plan: two GPU reads of the pools.** The static geometry's copy into the video memory arena was a
+  `vkCmdCopyBuffer` from the pool buffer, and the GPU texture de-tiling shader read its source straight from the pool.
+  Both now go through a staging buffer the CPU fills (`YW4_COPY_GEOMETRY`, `YW4_COPY_DETILE`).
+- **Storage buffers and occlusion counts: small imports, no mirror and no read-back.** Mirroring a storage buffer
+  means copying it back for the game's CPU to read, at the right moment, and the game binds 4 bytes where its shaders
+  use more. Instead `gpu_buffer_at` imports just the pages: 64 KiB around the request, with the same semantics as the
+  pool import (the GPU writes the game's memory), a handful of pages for amdgpu to check. Measured in 9 scenes: 3-8
+  imports, 40-488 KiB in all, the same all run. The storage buffers are three 4-byte ones near the end of a pool
+  (the brightness shaders: `22d01556d2366ea7` frag; `1e0bf61b4e56fd83`, `ae88fe8213008954`, `085b92a1439f1a54` comp);
+  the occlusion counts are a ring of 64 KiB blocks. Logged when made (`yw4: gpu: small import ...`) and the first 12
+  storage buffer binds. At 1,024 imports it stops with a log line.
+- **Staging memory is kept.** A staging block was made and freed for every submission; the CPU copies of geometry made
+  that the loading hitch (a camera turn in the busy street: worst frame 49-77 ms, 22 spikes). Finished blocks of the
+  default size are kept for the next uploads (32 at most, 128 MiB): worst frame back to 34 ms, as with the import.
+  Geometry copies seen: 11-15 MiB in a frame, 1.2-2.7 ms.
+- `gpu_pool_has` is the question "is this in a pool" for readers that read on the CPU; they no longer ask
+  `gpu_buffer_at`, which would make an import.
+
+**Measured** (busy town, one run, off, constants copied, constants and vertices copied; the machine was in a slower
+state than for the step 3 tables, so compare within the run): +0.43 and +0.49 ms a frame on the GPU worker, GPU time
+-0.16 ms. So the whole chain costs ~0.5 ms a frame there, against ~0.35 for step 3.
+
+**Checked with `YW4_POOL_IMPORT=0`, against the default** (2026-12-02, RTX 4070 laptop): the busy town, 8 more scenes,
+the recorded bike ride and the camera-turn scenes ran without an error or a Vulkan message; the pictures differ no
+more than two default runs of a scene do (0.04-1.2%; the diary scene, 4-12%, differs 4-10% between two default runs
+too); the occlusion tallies are equal or off by 1-2 in 9 scenes; the minimap is right on the bike; frame spikes in the
+busy-street camera turn are 10-18 in both modes over three runs each. **Not checked:** a battle (the replays reach
+none), Linux, AMD, a card with little video memory, hours of play.
 
 ## Costs and risks
 
