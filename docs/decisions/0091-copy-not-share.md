@@ -7,7 +7,7 @@ replaces: 0021 (part)
 code: runtime/src/gpu.c, runtime/src/gpu_draw.c, runtime/src/gpu_query.c
 -->
 
-Status: built 2026-12-02 (steps 0-6), the default still imports: `YW4_POOL_IMPORT=0` turns the import off. Agreed with the owner 2026-11-30. Steps 0-3 built. Step 0 is on by default since 2026-12-01 (it fixes
+Status: built 2026-12-02 (steps 0-6). Since 2.4.0 the default no longer imports (owner 2026-12-02, before the #30 reporter tested it): `YW4_POOL_IMPORT=1` brings the import back. Agreed with the owner 2026-11-30. Steps 0-3 built. Step 0 is on by default since 2026-12-01 (it fixes
 #31 and #36); the later switches are off. Step 3 costs +0.35 ms a frame on the GPU worker since 2026-12-01 (it was +0.7-1.5 ms;
 see "Where it stands").
 

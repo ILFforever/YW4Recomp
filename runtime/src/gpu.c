@@ -815,14 +815,17 @@ void gpu_pool_init(NvnPool *p) {
  * of them goes through a copy (constants, vertices and indices the game rewrites, textures, static geometry) or, for
  * data the GPU writes or that is read in place (storage buffers, occlusion counts), a small import of just those
  * pages (gpu_buffer_at). amdgpu re-checks every page of every imported buffer at each vkQueueSubmit: 1.4 GB of pools
- * was ~11.6 ms a submit on a RX 9060 XT (issue #30). */
+ * was ~11.6 ms a submit on a RX 9060 XT (issue #30). Default since 2.4.0 (owner 2026-12-02): not imported;
+ * YW4_POOL_IMPORT=1 brings back the old import as a fallback. */
 int gpu_pool_import(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("YW4_POOL_IMPORT");
-        on = !e || atoi(e) > 0;
-        if (!on)
-            fprintf(stderr, "yw4: gpu: the game's memory is not imported (YW4_POOL_IMPORT=0): copies and small imports\n");
+        on = e && atoi(e) > 0;
+        if (on)
+            fprintf(stderr, "yw4: gpu: the game's memory pools are imported (YW4_POOL_IMPORT=1, the old way)\n");
+        else
+            fprintf(stderr, "yw4: gpu: the game's memory is not imported: copies and small imports (YW4_POOL_IMPORT=1 = old way)\n");
     }
     return on;
 }

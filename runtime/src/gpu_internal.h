@@ -89,7 +89,7 @@ int gpu_pool_has(uint64_t addr, uint64_t size);
  * with YW4_POOL_IMPORT=0, a small import of just those pages (decision 0091). 0 if no pool holds it. Only for data
  * the GPU writes or that is read in place (storage buffers, occlusion counts): the hot readers copy instead. */
 int gpu_buffer_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
-/* Does the game's memory go to the GPU as imported pools (YW4_POOL_IMPORT, default 1)? 0: only copies and small imports. */
+/* Does the game's memory go to the GPU as imported pools (YW4_POOL_IMPORT=1)? Default 0 since 2.4.0: only copies and small imports. */
 int gpu_pool_import(void);
 /* `size` bytes the CPU writes and the GPU reads, alive until the current submission has run: the copy ring, else a
  * staging block. Never fails. align at most 256. */
