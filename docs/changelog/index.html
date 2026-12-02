@@ -243,6 +243,7 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
     <h2>Releases</h2>
     <ol>
       <li><a href="#download"><span class="n">↓</span>Download</a></li>
+      <li><a href="#v2.4.0"><span class="n">12/02</span>Game 2.4.0</a></li>
       <li><a href="#v2.3.1"><span class="n">11/28</span>Game 2.3.1</a></li>
       <li><a href="#launcher-v1.7.1"><span class="n">11/26</span>Launcher 1.7.1</a></li>
       <li><a href="#launcher-v1.7.0"><span class="n">11/26</span>Launcher 1.7.0</a></li>
@@ -299,6 +300,27 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
           <p>Every file and its checksum: <a href="https://github.com/ILFforever/YW4Recomp/releases">all releases on
             GitHub</a>. The "Game update" releases there are for the launcher; don't download those.</p>
         </div>
+      </div>
+    </article>
+
+    <article id="v2.4.0">
+      <div class="bar"><h2>Game 2.4.0</h2><span class="cat">Game · 2026-12-02</span></div>
+      <div class="body prose notes">
+<p class="how">The launcher gets it for you: <b>Update</b> on the Play screen rebuilds the game in a few minutes, and the version before stays playable if anything goes wrong.</p>
+<h4>Smoother on Linux with AMD</h4>
+<p>The game no longer shares its memory with the graphics card. It copies over only what each frame needs. On Linux with an AMD card, the driver used to check all 1.4 GB of the game's memory several times every frame, which could hold the game at about 20 fps even in menus (<a href="https://github.com/ILFforever/YW4Recomp/issues/30">#30</a>).</p>
+<h4>Minimap on the bike</h4>
+<p>On some systems the minimap went blank while you rode the bike. This has been fixed (<a href="https://github.com/ILFforever/YW4Recomp/issues/31">#31</a>, <a href="https://github.com/ILFforever/YW4Recomp/issues/36">#36</a>). Thanks to the testers who contributed.</p>
+<h4>Changes</h4>
+<ul><li>
+<b>Title screen on wide screens.</b> On screens wider than 16:9, the sides behind the title menu are now a soft blur.
+</li><li>
+<b>Fuller crash log.</b> When the game closes on an error, its log now shows where it happened and the last graphics steps, so crash reports are easier to fix.
+</li></ul>
+<h4>Other bug fixes</h4>
+<ul><li>
+<b>HUD at the screen's edges: title screen and Diary.</b> With HUD LAYOUT at the edges, the title screen and the Diary no longer split apart (<a href="https://github.com/ILFforever/YW4Recomp/issues/39">#39</a>).
+</li></ul>
       </div>
     </article>
 
