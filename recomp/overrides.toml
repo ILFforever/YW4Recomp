@@ -335,7 +335,16 @@ native = "yw4_hook_menu_layer_closed"
 why = "OnCloseEndLayer of every menu: a Yo-kai Pad page closed; back on the grid when the count is back (runtime/src/mousemenu.c)"
 
 # A hook with `at` runs just before that instruction inside the function, also when a branch lands
-# there; its result is ignored (decision 0042).
+# there; its result is ignored (decision 0042), unless the hook has `skip_to`: then a nonzero result
+# jumps to that instruction of the same function (a guard that takes one of the function's own exits).
+[[hook]]
+module = "main"
+offset = "0x5aefa0"
+at = "0x5af424"
+skip_to = "0x5af538"
+native = "yw4_hook_model_cbuf_null"
+why = "a model's per-draw constants: the block the frame's constant buffer hands back (f_977550, x20) is used unchecked and is null when the buffer is full and no extra piece is left: the game closed (#38). A null takes the function's own \"nothing set up\" exit, logged (runtime/src/shadow.c)"
+
 [[hook]]
 module = "main"
 offset = "0x846260"

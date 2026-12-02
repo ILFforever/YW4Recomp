@@ -1293,6 +1293,39 @@ static void trace_layer_start(const CPUState *ctx) {
 
 /* ---- hooks */
 
+/* Issue #38 (a game bug our PC can reach): f_5aefa0 sets up a model's per-draw constants. It takes 128 bytes
+ * from the device's frame constant buffer with f_977550 and uses the block it gets back without a check. That
+ * block is null when the frame's buffer is full and the game's GPU memory manager (f_967ae0 -> f_963150) has no
+ * piece for an extra one: the game then read address 8 and closed (exit 3, thread 20). This runs at main+0x5af424
+ * with the block in x20 (also reached by a branch that skips the upload; x20 is never null there in a working
+ * run). A null block takes the function's own early exit instead (main+0x5af538 with w8 = 0, the "nothing set up"
+ * answer its flag check near the start gives too): that model's constants are not bound this once. Logged with
+ * the device's buffer fields to find out what fills the buffer (not reproduced here: the reporter's save, standing,
+ * never even used the overflow path). YW4_TEST_38=<n> takes the exit on every n-th call too (test runs: the
+ * game must go on with an odd model missing). */
+int yw4_hook_model_cbuf_null(CPUState *ctx) {
+    static long test_every = -1, calls;
+    if (test_every < 0) {
+        const char *e = getenv("YW4_TEST_38");
+        test_every = e ? atol(e) : 0;
+    }
+    int forced = test_every > 0 && __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) % test_every == 0;
+    if (ctx->x[20] && !forced) return 0;
+    extern uint64_t yw4_frames_presented;
+    static long nulls;
+    long n = __atomic_add_fetch(&nulls, 1, __ATOMIC_RELAXED);
+    if (n <= 5 || n % 1000 == 0) {
+        uint64_t dev = ctx->x[19];
+        fprintf(stderr, "yw4: game fix #38: a model's constant block was null (%ld so far, frame %" PRIu64
+                        "): its constants are skipped this once instead of the game closing; device %#" PRIx64
+                        ": frame block %#" PRIx64 ", +0x31c8 %#x, overflow block %#" PRIx64 "\n",
+                n, __atomic_load_n(&yw4_frames_presented, __ATOMIC_RELAXED), dev, U64(dev + 0x31c0),
+                *(const uint32_t *)(uintptr_t)(dev + 0x31c8), U64(dev + 0x3228));
+    }
+    ctx->x[8] = 0;
+    return 1;
+}
+
 int yw4_hook_model_renderer(CPUState *ctx) {
     trace_layer_start(ctx);
     if (__atomic_load_n(&mode, __ATOMIC_ACQUIRE) < 0) init_mode();

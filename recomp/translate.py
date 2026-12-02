@@ -106,18 +106,21 @@ def load_overrides(modules: list[Module]) -> dict[str, dict[int, str]]:
     return out
 
 
-def load_hooks(modules: list[Module]) -> tuple[dict[str, dict[int, str]], dict[str, dict[int, dict[int, str]]]]:
+def load_hooks(modules: list[Module]) -> tuple[dict[str, dict[int, str]],
+                                                dict[str, dict[int, dict[int, tuple[str, int | None]]]]]:
     """Per module: function offset -> the native hook that runs before its body (decision 0024),
-    and function offset -> {instruction offset -> hook} for hooks with an `at` inside the body
-    (decision 0042). Hooks name game functions by offset (game code has no symbols)."""
+    and function offset -> {instruction offset -> (hook, skip_to)} for hooks with an `at` inside
+    the body (decision 0042; skip_to: where a nonzero result jumps, or None). Hooks name game
+    functions by offset (game code has no symbols)."""
     entry: dict[str, dict[int, str]] = {m.name: {} for m in modules}
-    inside: dict[str, dict[int, dict[int, str]]] = {m.name: {} for m in modules}
+    inside: dict[str, dict[int, dict[int, tuple[str, int | None]]]] = {m.name: {} for m in modules}
     for h in tomllib.loads(OVERRIDES.read_text()).get("hook", []):
         if h["module"] not in entry:
             raise RuntimeError(f"overrides.toml: no module {h['module']!r}")
         fn = int(h["offset"], 16)
         if "at" in h:
-            inside[h["module"]].setdefault(fn, {})[int(h["at"], 16)] = h["native"]
+            skip = int(h["skip_to"], 16) if "skip_to" in h else None
+            inside[h["module"]].setdefault(fn, {})[int(h["at"], 16)] = (h["native"], skip)
         else:
             entry[h["module"]][fn] = h["native"]
     return entry, inside

@@ -103,10 +103,12 @@ class OverrideTest(Patched):
     def test_hooks_entry_and_inside(self):
         self.toml('[[hook]]\nmodule="main"\noffset="0x1000"\nnative="h1"\n'
                   '[[hook]]\nmodule="main"\noffset="0x1000"\nat="0x1010"\nnative="h2"\n'
-                  '[[hook]]\nmodule="sdk"\noffset="0x20"\nat="0x24"\nnative="h3"\n')
+                  '[[hook]]\nmodule="sdk"\noffset="0x20"\nat="0x24"\nnative="h3"\n'
+                  '[[hook]]\nmodule="sdk"\noffset="0x40"\nat="0x44"\nskip_to="0x50"\nnative="h4"\n')
         entry, inside = translate.load_hooks(self.mods)
         self.assertEqual(entry, {"main": {0x1000: "h1"}, "sdk": {}})
-        self.assertEqual(inside, {"main": {0x1000: {0x1010: "h2"}}, "sdk": {0x20: {0x24: "h3"}}})
+        self.assertEqual(inside, {"main": {0x1000: {0x1010: ("h2", None)}},
+                                  "sdk": {0x20: {0x24: ("h3", None)}, 0x40: {0x44: ("h4", 0x50)}}})
 
     def test_hook_unknown_module(self):
         self.toml('[[hook]]\nmodule="x"\noffset="0x1"\nnative="h"\n')

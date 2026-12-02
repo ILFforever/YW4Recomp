@@ -478,9 +478,11 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
     function's work and set its results, so the body is skipped (decision 0024).
     at_hooks: instruction offset -> a native `int hook(CPUState *)` that runs just before that
     instruction, also when a branch lands there; it may change registers and memory, its
-    result is ignored (decision 0042)."""
-    at_hooks = at_hooks or {}
-    missing = set(at_hooks) - set(fn.body)
+    result is ignored (decision 0042). The value may also be (hook, skip_to): then a nonzero
+    result jumps to the instruction at skip_to in the same function instead (a guard that
+    takes one of the function's own exits, e.g. #38)."""
+    at_hooks = {off: h if isinstance(h, tuple) else (h, None) for off, h in (at_hooks or {}).items()}
+    missing = (set(at_hooks) | {s for _, s in at_hooks.values() if s is not None}) - set(fn.body)
     if missing:
         raise ValueError(f"{fname(fn.entry, code.prefix)}: hook offsets outside the function: "
                          f"{sorted(map(hex, missing))}")
@@ -551,7 +553,12 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
         else:
             stmt, falls_through = f"yw4_guest_trap(ctx, {pc}, {enc:#010x}u);", False
         if off in at_hooks:
-            stmt = f"{at_hooks[off]}(ctx); {stmt}"
+            h, skip = at_hooks[off]
+            if skip is None:
+                stmt = f"{h}(ctx); {stmt}"
+            else:
+                labels.add(skip)
+                stmt = f"if ({h}(ctx)) {{ goto {label(skip)}; }} {stmt}"
         lines.append((off, stmt))
         if falls_through:
             nxt = off + 4
@@ -570,7 +577,7 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
     if hook:
         out.insert(0, f"int {hook}(CPUState *ctx);  /* hook (recomp/overrides.toml) */")
         out.append(f"    if ({hook}(ctx)) return;")
-    for h in sorted(set(at_hooks.values())):
+    for h in sorted({h for h, _ in at_hooks.values()}):
         out.insert(0, f"int {h}(CPUState *ctx);  /* hook (recomp/overrides.toml) */")
     # registers in locals (decision 0035); not with setjmp (a longjmp back would find stale locals)
     # and not with a hook inside the body (it reads and writes ctx)

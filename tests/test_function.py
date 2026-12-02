@@ -87,6 +87,22 @@ class DiscoverTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             function.emit_function(c, fn, {0}, at_hooks={4: "my_hook"})
 
+    def test_hook_with_skip_to_jumps_there_when_it_returns_nonzero(self):
+        # 0: cbz x0, 8 ; 4: ret ; 8: ret. The hook at 4 may leave for 8 instead.
+        c = code(0xB4000040, 0xD65F03C0, 0xD65F03C0)
+        fn = function.discover(c, 0, {0})
+        out = function.emit_function(c, fn, {0}, at_hooks={4: ("my_guard", 8)})
+        lines = [l.strip() for l in out.split("\n")]
+        self.assertEqual(lines[0], "int my_guard(CPUState *ctx);  /* hook (recomp/overrides.toml) */")
+        self.assertIn("if (my_guard(ctx)) { goto L_8; } return;", lines)
+        self.assertIn("L_8:", lines)
+
+    def test_skip_to_outside_the_body_is_an_error(self):
+        c = code(0xD65F03C0, 0xD65F03C0)
+        fn = function.discover(c, 0, {0})
+        with self.assertRaises(ValueError):
+            function.emit_function(c, fn, {0}, at_hooks={0: ("my_guard", 0x40)})
+
 
 if __name__ == "__main__":
     unittest.main()
