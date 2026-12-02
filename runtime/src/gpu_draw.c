@@ -1879,23 +1879,17 @@ static CopyConst cc_seen[CC_SEEN];
 
 /* bytes copied, reused and fallen back on, a frame; a line every 600 frames: averages per frame */
 static void cc_count(uint64_t copied, uint64_t reused, uint64_t fallback) {
-    static uint64_t fr_copied, fr_reused, fr_fallback;  /* this frame so far */
-    static uint64_t sum_copied, sum_reused, sum_fallback;  /* the closed frames since the last line */
-    static uint64_t last_frame, first_frame;
-    static int started;
+    static uint64_t sum_copied, sum_reused, sum_fallback, calls, first_frame;
+    sum_copied += copied, sum_reused += reused, sum_fallback += fallback;
+    if (++calls == 1) first_frame = gpu_frames();
+    if (calls & 4095) return;  /* the frame is asked about every 4096 calls (a call is a constant block) */
     uint64_t f = gpu_frames();
-    if (!started) started = 1, first_frame = last_frame = f;
-    if (f != last_frame) {
-        sum_copied += fr_copied, sum_reused += fr_reused, sum_fallback += fr_fallback;
-        fr_copied = fr_reused = fr_fallback = 0, last_frame = f;
-        if (f - first_frame >= 600) {
-            double n = (double)(f - first_frame), k = 1024.0 * n;
-            fprintf(stderr, "yw4: gpu: constant copies: %.0f KiB copied and %.0f KiB reused a frame, %.0f fallbacks a frame\n",
-                    (double)sum_copied / k, (double)sum_reused / k, (double)sum_fallback / n);
-            sum_copied = sum_reused = sum_fallback = 0, first_frame = f;
-        }
+    if (f - first_frame >= 600) {
+        double n = (double)(f - first_frame), k = 1024.0 * n;
+        fprintf(stderr, "yw4: gpu: constant copies: %.0f KiB copied and %.0f KiB reused a frame, %.0f fallbacks a frame\n",
+                (double)sum_copied / k, (double)sum_reused / k, (double)sum_fallback / n);
+        sum_copied = sum_reused = sum_fallback = 0, first_frame = f;
     }
-    fr_copied += copied, fr_reused += reused, fr_fallback += fallback;
 }
 
 /* YW4_COPY_CONSTANTS: the draw's constant blocks are asked for before its pipeline and vertex state are translated, so
@@ -1916,14 +1910,15 @@ static void prefetch_constants(const GpuState *s, const Program *g) {
 /* The constant block at addr (size bytes), as a copy in the copy ring for the draw being translated: the copy of this
  * submission if there is one, else a new copy (in a staging block when the ring has no room). Always 1. */
 static int const_copy(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
-    uint64_t gen = gpu_copy_submission() + 1;
+    uint64_t gen = gpu_copy_gen + 1;
     uint64_t key = addr ^ size << 48, h = key * 0x9e3779b97f4a7c15ull;
     CopyConst *e = &cc_seen[h >> (64 - CC_BITS)];
-    if (e->gen == gen && e->addr == addr && e->size == size) {
+    if (e->gen == gen && e->addr == addr && e->size == size) {  /* made earlier in this submission: it was checked then */
         *buf = e->buf, *off = e->off;
         cc_count(0, size, 0);
         return 1;
     }
+    if (!gpu_pool_has(addr, size)) return 0;  /* not the game's memory: the caller binds nothing real */
     void *p = gpu_copy_alloc(size, vk.props.limits.minUniformBufferOffsetAlignment, buf, off);
     if (!p) {  /* the ring is full within this submission: a staging block of its own */
         cc_count(0, 0, 1);
@@ -1978,6 +1973,11 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                                     &bi[i].offset)) {
                     /* a copy with the shadow filter spread and the screen tap offsets scaled to the targets' sizes */
                     if (range > sh->cb8_bytes) range = sh->cb8_bytes;
+                } else if (b->kind == 'c' && r.size && !copy_draw && copy_constants_on() &&
+                           const_copy(r.addr, range, &bi[i].buffer, &bi[i].offset)) {
+                    /* YW4_COPY_CONSTANTS: a copy (a block copied earlier in this submission is found first, without
+                     * asking the pools: most blocks are) */
+                    if (measure_draw) cm_constants(r.addr, range);  /* counted as before: the game memory it came from */
                 } else if (!r.size || !(b->kind == 'c' && copy_constants_on()
                                             ? gpu_pool_has(r.addr, range)  /* a copy follows: the GPU never reads it */
                                             : gpu_buffer_at(r.addr, range, &bi[i].buffer, &bi[i].offset))) {

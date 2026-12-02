@@ -217,6 +217,14 @@ The code showed the plan missed two readers and had one reader (storage buffers)
 - `gpu_pool_has` is the question "is this in a pool" for readers that read on the CPU; they no longer ask
   `gpu_buffer_at`, which would make an import.
 
+**A cheap round on step 3** (2026-12-02, one run switching the old and the new code every 30 frames, 2,568 frames
+each, a slow state of the machine: off 10.01 ms, before 10.44, after 10.34 ms, so +0.43 became +0.33): a block copied
+earlier in the submission is found in the reuse table before the pools are asked about it, the pool that answered last is
+remembered, the submission count is a variable and not a call, and the log's counting asks for the frame every 4,096
+blocks, not every block. What is left, from the earlier timings: reading the game's bytes ~0.15 ms, the ring's space
+~0.1, the table ~0.05, the write ~0.05. More would take a copy on a thread of its own or copying only what a shader
+reads: not done, for a few tenths of a millisecond.
+
 **Measured** (busy town, one run, off, constants copied, constants and vertices copied; the machine was in a slower
 state than for the step 3 tables, so compare within the run): +0.43 and +0.49 ms a frame on the GPU worker, GPU time
 -0.16 ms. So the whole chain costs ~0.5 ms a frame there, against ~0.35 for step 3.

@@ -381,14 +381,14 @@ static int cr_make_room(VkDeviceSize end) {
 }
 
 /* How many submissions have been sent (decision 0091 step 3: a copy made in one submission can be reused in it). */
-static uint64_t cr_submissions;
+uint64_t gpu_copy_gen;
 
-uint64_t gpu_copy_submission(void) { return cr_submissions; }
+uint64_t gpu_copy_submission(void) { return gpu_copy_gen; }
 
 /* A submission has been sent (submit, after vkQueueSubmit): count it, and give it a mark if it has copies in it.
  * gpu_lock held. */
 void gpu_copy_ring_submitted(uint64_t seq) {
-    cr_submissions++;
+    gpu_copy_gen++;
     if (!cr_ptr || cr_head == cr_marked) return;
     /* the finished ones go first (one question to the driver a submission, not one a copy: gpu_copy_alloc) */
     if (cr_mark_n) {
@@ -676,6 +676,9 @@ static void mark_written(uint64_t page, void *arg) {
 enum { MAX_POOLS = 64 };
 static NvnPool *pools[MAX_POOLS];
 static int npools;
+/* The pool that gpu_pool_has answered for last (every constant block asks, and a block is nearly always in the pool of
+ * the one before). Cleared when a pool goes (gpu_pool_finalize), under gpu_lock like every caller. */
+static uint64_t pool_hit_lo, pool_hit_hi;
 /* pools[] and npools change under gpu_lock AND pool_lock (pool_import, gpu_pool_finalize), so the GPU worker reads
  * them under gpu_lock alone, and game threads (gpu_note_written, gpu_note_flushed: NVN calls) under pool_lock alone:
  * not gpu_lock, which the worker holds for a whole command list. Order: gpu_lock, then pool_lock. */
@@ -974,6 +977,7 @@ void gpu_pool_finalize(NvnPool *p) {
     for (int i = 0; i < npools; i++)
         if (pools[i] == p) pools[i] = pools[--npools];
     small_forget(p);  /* the GPU has run everything that used them (gpu_wait above) */
+    pool_hit_lo = pool_hit_hi = 0;
     host_unlock(&pool_lock);
     host_unlock(&gpu_lock);
     if (g->buf) vkDestroyBuffer(vk.device, g->buf, NULL);
@@ -1263,8 +1267,12 @@ int gpu_buffer_at(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off
 }
 
 int gpu_pool_has(uint64_t addr, uint64_t size) {
+    if (addr >= pool_hit_lo && addr + size <= pool_hit_hi) return 1;
     for (int i = 0; i < npools; i++)
-        if (addr >= pools[i]->storage && addr + size <= pools[i]->storage + pools[i]->size) return 1;
+        if (addr >= pools[i]->storage && addr + size <= pools[i]->storage + pools[i]->size) {
+            pool_hit_lo = pools[i]->storage, pool_hit_hi = pools[i]->storage + pools[i]->size;
+            return 1;
+        }
     return 0;
 }
 
