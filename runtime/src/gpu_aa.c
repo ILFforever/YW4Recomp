@@ -28,6 +28,7 @@
 #include "gpu_fsr.h"
 #include "gpu_internal.h"
 #include "gpu_xess.h"
+#include "loading.h"
 #include "../../third_party/smaa/AreaTex.h"
 #include "../../third_party/smaa/SearchTex.h"
 
@@ -491,7 +492,8 @@ void gpu_note_model_draw(void) { __atomic_store_n(&scene_frame, gpu_frames(), __
  * loading screen's odd 3D frame. */
 int gpu_scene_recent(void) {
     uint64_t f = __atomic_load_n(&scene_frame, __ATOMIC_RELAXED);
-    return f && gpu_frames() - f < 30;
+    /* the game's loading screen draws a 3D character: not a scene for these (loading.c) */
+    return f && gpu_frames() - f < 30 && !loading_active();
 }
 
 /* A full-screen video (CRI Sofdec: the title menu's background, the opening movie) is on screen: the movie program
@@ -1120,6 +1122,21 @@ void gpu_aa_apply(VkCommandBuffer cb, GpuState *s) {
      * FSR are made again for every size (~33 ms each, a stutter at every battle's start), so during those ~1 s our
      * TAA stands in; it only resizes its images. The settled battle view is DLSS's / FSR's again. */
     int zoom = g && gpu_zoom_step(g->key.width, g->key.height);
+    /* No 3D object in the last 30 frames (the title menu, videos) or the game's loading screen up (its running
+     * character is 3D and DLSS smeared it: loading.c), as gpu_scene_recent says: DLSS, XeSS and FSR step aside for
+     * TAA and the plain stretch below. They would spend GPU time on a still 2D picture.
+     * Their contexts stay made, so the first 3D frame has no remake stutter; it starts their history over
+     * (`reset`: the last run wasn't the frame before). The 30-frame margin keeps one odd 3D frame in a loading
+     * screen from switching them on and off. */
+    int no3d = !gpu_scene_recent();
+    {
+        static int was = -1;
+        if (no3d != was && mode >= 4)
+            fprintf(stderr, "yw4: aa: frame %llu: %s\n", (unsigned long long)gpu_frames(),
+                    no3d ? "no 3D on screen: upscaler paused (TAA)" : "3D on screen: upscaler back");
+        was = no3d;
+    }
+    zoom |= no3d;
     if (mode == 6 && !debug && !zoom && depth && xess(cb, depth, depth_in, out, fmt, w, h, ow, oh)) {
         /* done: XeSS wrote the output's size */
     } else if (mode == 5 && !debug && !zoom && depth && dlss(cb, depth, depth_in, out, fmt, w, h, ow, oh)) {

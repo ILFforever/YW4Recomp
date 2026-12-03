@@ -1026,3 +1026,9 @@ module = "sdk"
 symbol = "_ZN2nn3ssl7Context7DestroyEv"
 native = "yw4_ssl_ContextDestroy"
 why = "nothing was made"
+
+[[hook]]
+module = "main"
+offset = "0x6c3920"
+native = "yw4_hook_loading_frame"
+why = "yw::CMenuLoading's own vtable function (slot 3) that runs every frame and keeps whether the loading screen shows at +0x220: DLSS, FSR, XeSS and frame generation step aside while it does (its running character is 3D and smeared) (runtime/src/loading.c)"

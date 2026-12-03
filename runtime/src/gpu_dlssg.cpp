@@ -34,6 +34,7 @@ extern "C" {
 #include "gpu_dlssg.h"
 #include "gpu_fg.h"
 #include "host.h"
+#include "loading.h"
 #include "vk.h"
 int gamemenu_open(void);        /* gamemenu.h */
 int gamemenu_previewing(void);
@@ -433,7 +434,8 @@ extern "C" void dlssg_present_begin(int32_t x, int32_t y, uint32_t w, uint32_t h
      * and buttons (owner, 2026-11-28); F2's quick look too (its blurred picture isn't in the UI layer); and while the
      * battles' blur runs as a battle starts (dof.c: ghosting and flicker) */
     int want = chosen && tagged && (!gamemenu_open() || (gamemenu_previewing() && !battle_active())) &&
-               !gamemenu_peeking() && !battle_blur_running();  /* Preview in a battle: no UI layer there, off */
+               !gamemenu_peeking() && !battle_blur_running() &&  /* Preview in a battle: no UI layer there, off */
+               !loading_active();  /* the loading screen's running character is 3D: tagged, and smeared (loading.c) */
     if ((want != mode_on || (retained && !chosen)) && (avail || mode_on == 1)) {
         sl::DLSSGOptions o{};
         o.mode = want ? sl::DLSSGMode::eOn : sl::DLSSGMode::eOff;
