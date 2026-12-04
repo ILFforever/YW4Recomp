@@ -976,7 +976,15 @@ static int hud_slider_row(const Setting *s) { return s->get == hud_scale_get || 
 /* Online play and Profile are the overlay's Online tab (owner, 2026-11-19: "move online stuff out of settings"),
  * settings_online_* below; they stay in player[] for the settings file and the old panel */
 static int online_row(const Setting *s) { return !strcmp(s->category, "ONLINE PLAY") || !strcmp(s->category, "PROFILE"); }
-static int overlay_row(const Setting *s) { return !hud_slider_row(s) && !(s->hidden && s->hidden()) && !online_row(s); }
+/* A row whose feature isn't in the program (NOT_BUILT: a build without DLSS / FSR / XeSS / Streamline, or Linux for
+ * DLSS frame generation and Reflex) is left out, not greyed out (owner, 2026-12-05); the old panel still greys it */
+static int not_built_row(const Setting *s) {
+    const char *why = s->disabled ? s->disabled() : NULL;
+    return why && !strcmp(why, NOT_BUILT);
+}
+static int overlay_row(const Setting *s) {
+    return !hud_slider_row(s) && !(s->hidden && s->hidden()) && !online_row(s) && !not_built_row(s);
+}
 
 /* The HUD's sliders live on the overlay's Overlay page, next to their preview, so its Settings page leaves them out
  * (the old panel keeps them). */
