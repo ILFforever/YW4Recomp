@@ -96,7 +96,7 @@ static void slider_step(const Setting *s, int dir) {
 
 static int res_index(void) {
     int h = gpu_res_choice();  /* the choice (the images follow it a few frames later) */
-    return h == 1080 ? 1 : h == 1440 ? 2 : h == 2160 ? 3 : 0;
+    return h == 540 ? 0 : h == 720 ? 1 : h == 1080 ? 3 : h == 1440 ? 4 : h == 2160 ? 5 : 2;
 }
 static int aniso_index(void) {
     int a = gpu_aniso();
@@ -424,9 +424,10 @@ static const Setting player[] = {
     {"DISPLAY", "RESOLUTION",
      "THE RESOLUTION THE WORLD IS DRAWN AT. HIGHER IS SHARPER AND COSTS GPU TIME. MENUS AND TEXT ARE DRAWN AT THE "
      "SAME SIZE.",
-     {"1600X900", "1920X1080", "2560X1440", "3840X2160"},
-     {"THE SWITCH'S DEFAULT", "FULL HD", "SHARP, A LITTLE GPU TIME", "SHARPEST, THE MOST GPU TIME"}, 4,
-     res_index, gpu_res_cycle, "YW4_RES", {"900", "1080", "1440", "2160"}},
+     {"960X540", "1280X720", "1600X900", "1920X1080", "2560X1440", "3840X2160"},
+     {"FOR VERY WEAK PCS: THE LEAST GPU TIME, BLURRY TEXT", "FOR WEAK PCS: LESS GPU TIME, SOFTER TEXT",
+      "THE SWITCH'S DEFAULT", "FULL HD", "SHARP, A LITTLE GPU TIME", "SHARPEST, THE MOST GPU TIME"}, 6,
+     res_index, gpu_res_cycle, "YW4_RES", {"540", "720", "900", "1080", "1440", "2160"}},
     {"DISPLAY", "ASPECT RATIO",
      "WIDER THAN THE SWITCH'S 16:9 FOR WIDE MONITORS AND PHONES (STREAMING): THE WORLD SHOWS MORE AT THE SIDES, THE "
      "MENUS STAY 16:9 IN THE MIDDLE.",

@@ -1725,7 +1725,9 @@ void gpu_shadow_res_cycle(void) {
 /* Resolution of the 3D view (docs/frame.md, "What depends on the screen size"): the game renders the
  * scene, and the UI over it, into 1600x900 targets and smaller copies (1/2, 1/3, 1/4, 1/8, ~1/13),
  * then copies the result into the 1920x1080 window image by sampling. These targets are made
- * height / 900 times larger: 900 (the game's), 1080, 1440 or 2160. The shaders read them in 0..1
+ * height / 900 times the size: 540 or 720 (smaller, for weak PCs: the UI too, so text gets soft; #40, 2026-12-05:
+ * on a 780M in town 720 took 14% less GPU time and 540 34%, about 4.3 ms of the 9.3 not depending on the size),
+ * 900 (the game's), 1080, 1440 or 2160. The shaders read them in 0..1
  * coordinates, so they follow; draws into them get their viewport and scissor scaled
  * (gpu_dynamic_state). YW4_RES=<height> at start, the settings panel (F1) while playing. */
 static int res_height = -1, res_used = -1;  /* the choice, and what the images are made at (gpu_sizes_settle) */
@@ -1735,7 +1737,7 @@ int gpu_res_choice(void) {
     if (r < 0) {
         const char *e = getenv("YW4_RES");
         int v = e ? atoi(e) : 900;
-        r = v == 1080 || v == 1440 || v == 2160 ? v : 900;
+        r = v == 540 || v == 720 || v == 1080 || v == 1440 || v == 2160 ? v : 900;
         __atomic_store_n(&res_height, r, __ATOMIC_RELEASE);
     }
     return r;
@@ -1749,7 +1751,7 @@ int gpu_res_height(void) {
 
 void gpu_res_cycle(void) {
     int r = gpu_res_choice();
-    r = r == 900 ? 1080 : r == 1080 ? 1440 : r == 1440 ? 2160 : 900;
+    r = r == 540 ? 720 : r == 720 ? 900 : r == 900 ? 1080 : r == 1080 ? 1440 : r == 1440 ? 2160 : 540;
     __atomic_store_n(&res_height, r, __ATOMIC_RELEASE);
     fprintf(stderr, "yw4: gpu: 3D view %dx%d\n", r * 16 / 9, r);
 }
