@@ -3685,6 +3685,32 @@ static void window_size_track(void) {  /* the window's thread, each time it poll
     settings_save();
 }
 
+/* ---- the controller while the window has no keyboard focus. SDL drops every controller press (and stick move)
+ * while none of the app's windows has the keyboard focus, before it even updates the state we read
+ * (SDL_PrivateJoystickShouldIgnoreEvent in SDL_joystick.c). On the Steam Deck's Gaming Mode (gamescope) a full
+ * screen window can show and play without SDL ever seeing the focus: players reported a dead controller in full
+ * screen there, and windowed mode working (Discord, 2026-11-27..30). Gamescope shows one app at a time, so the
+ * controller is the game's whatever SDL thinks of the focus: there SDL's filter is turned off. On a desktop it
+ * stays on (a pad must not play the game behind another window). YW4_PAD_BACKGROUND=1 turns it off anywhere
+ * (a Steam launch option, to test Desktop mode), =0 keeps it on even in gamescope. */
+static int pad_background;  /* 1: SDL's no-focus filter is off */
+
+static int under_gamescope(void) {
+    const char *d = getenv("XDG_CURRENT_DESKTOP"), *g = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+    return (g && *g) || (d && strstr(d, "gamescope"));
+}
+
+static void pad_background_hint(void) {  /* before SDL_Init */
+    const char *e = getenv("YW4_PAD_BACKGROUND");
+    int gs = under_gamescope();
+    pad_background = e && *e ? *e != '0' : gs;
+    if (pad_background) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    const char *sd = getenv("SteamDeck"), *xd = getenv("XDG_CURRENT_DESKTOP");
+    fprintf(stderr, "yw4: window: gamescope %s (XDG_CURRENT_DESKTOP=%s, SteamDeck=%s); controller without focus: %s%s\n",
+            gs ? "yes" : "no", xd ? xd : "-", sd ? sd : "-", pad_background ? "kept" : "dropped (SDL's default)",
+            e && *e ? " (YW4_PAD_BACKGROUND)" : "");
+}
+
 /* Initialize SDL, create the window, start Vulkan/GPU, and start the guest on parallel boot (window thread). */
 static void window_startup(void (*guest)(void *), void *arg) {
     const char *dir = getenv("YW4_SCREENSHOT_DIR");
@@ -3697,6 +3723,7 @@ static void window_startup(void (*guest)(void *), void *arg) {
         SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1");
         SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
+        pad_background_hint();
         int win_w = 1280, win_h = 720;
         yw4_boot_mark("save folder ready; starting SDL");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -3706,6 +3733,8 @@ static void window_startup(void (*guest)(void *), void *arg) {
                                                (window_fullscreen_index() ? SDL_WINDOW_FULLSCREEN : 0)))) {
             fprintf(stderr, "yw4: window: SDL_CreateWindow: %s; running headless\n", SDL_GetError());
         } else {
+            fprintf(stderr, "yw4: window: video driver %s, %s\n", SDL_GetCurrentVideoDriver(),
+                    window_fullscreen_index() ? "full screen" : "windowed");
             if (boot_parallel()) start_guest_thread(guest, arg);  /* it boots while Vulkan starts */
             if (vk_init()) {
                 fprintf(stderr, "yw4: window: no Vulkan; the window stays empty\n");
@@ -4017,6 +4046,14 @@ static void handle_sdl_event(SDL_Event e) {
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if (gamepad && SDL_GetGamepadID(gamepad) == e.gbutton.which) used_pad(1), panel_pad_button(e.gbutton.button);
+        {  /* the Steam Deck check: a press that SDL would have dropped (pad_background_hint) */
+            static int told;
+            if (!told && window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
+                told = 1;
+                fprintf(stderr, "yw4: window: a controller press while the window has no keyboard focus (%s)\n",
+                        pad_background ? "kept" : "SDL drops these");
+            }
+        }
         break;
     case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
     case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
@@ -4103,7 +4140,11 @@ static void handle_sdl_event(SDL_Event e) {
             host_unlock(&mouse_lock);
         }
         break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        fprintf(stderr, "yw4: window: keyboard focus gained\n");
+        break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+        fprintf(stderr, "yw4: window: keyboard focus lost\n");
         if (window && SDL_GetWindowRelativeMouseMode(window)) {
             SDL_SetWindowRelativeMouseMode(window, false);
         }
