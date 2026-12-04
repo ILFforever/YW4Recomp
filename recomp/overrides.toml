@@ -337,6 +337,22 @@ why = "OnCloseEndLayer of every menu: a Yo-kai Pad page closed; back on the grid
 # A hook with `at` runs just before that instruction inside the function, also when a branch lands
 # there; its result is ignored (decision 0042), unless the hook has `skip_to`: then a nonzero result
 # jumps to that instruction of the same function (a guard that takes one of the function's own exits).
+# Issue #38's cause: the frame constant blocks and their shared chunk pool, YW4_CBUF_SCALE times (default 2) the
+# game's size: larger zeroed arrays swapped in right after the game's setup (runtime/src/shadow.c, "the cause").
+[[hook]]
+module = "main"
+offset = "0x97b510"
+at = "0x97b5dc"
+native = "yw4_hook_cbuf_block_cap"
+why = "a frame constant block's setup stored its cap 0x2800 at +0x20 (x19 = the block): larger lists (+0x10, +0x18) and cap (#38)"
+
+[[hook]]
+module = "main"
+offset = "0x94a560"
+at = "0x94acd0"
+native = "yw4_hook_cbuf_pool"
+why = "the device setup cleared the chunk pool's flags (x23 = the pool): larger descriptors (+0x8, +0x10), flags (+0x18) and count (+0x24) (#38)"
+
 [[hook]]
 module = "main"
 offset = "0x5aefa0"

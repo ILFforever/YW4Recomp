@@ -226,6 +226,10 @@ NVN(nvnQueuePresentTexture) {  /* (queue, window, texture index) */
     uint64_t draws = nvn_take_draw_count();
     yw4_perf_frame(frames, perf_enter, perf_shown, host_now_ns(), draws);
     nvn_stats_frame(frames);
+    {
+        void yw4_cbuf_frame(uint64_t frames);  /* shadow.c: YW4_CBUF_LOG, #38 */
+        yw4_cbuf_frame(frames);
+    }
     if (frames <= 3 || frames % 300 == 0) {
         int64_t now = host_now_ns();
         double fps = last_log ? (double)(frames - last_frames) * 1e9 / (double)(now - last_log) : 0;
