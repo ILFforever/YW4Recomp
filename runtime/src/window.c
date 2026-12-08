@@ -2662,6 +2662,22 @@ static int tp_game_click;                   /* a touchpad click begun in a game 
  * and counted as the mouse (the overlay's on-screen keyboard went off and on, 2026-11-14) */
 static uint64_t tp_moved_ms;
 
+/* The D-pad hides the cursor (the disc or the arrow) until the mouse or the touchpad is used again (owner,
+ * 2026-12-08). SDL moves the pointer itself when a menu takes or gives back the mouse, so motion just after that
+ * doesn't count, and the mouse has to travel a few pixels: a nudged desk doesn't bring it back. */
+static int cursor_hidden;
+static float cursor_travel;
+static uint64_t cursor_warped_ms;
+
+static void cursor_hide_for_dpad(void) {
+    cursor_travel = 0;
+    if (!cursor_hidden) SDL_HideCursor(), cursor_hidden = 1;
+}
+
+static void cursor_bring_back(void) {
+    if (cursor_hidden) SDL_ShowCursor(), cursor_hidden = 0;
+}
+
 /* YW4_MOUSE=0: the game never takes the mouse (no capture, no camera, no clicks or wheel): for test runs, so the
  * person at the PC can go on using it (tools.dev.run sets it). */
 static int mouse_off(void) {
@@ -3015,9 +3031,10 @@ static void input_mouse_menus(float mx, float my, uint64_t *b) {
         last_mm = mm;
     }
     *b |= mm;
-    if (want && SDL_GetWindowRelativeMouseMode(window)) SDL_SetWindowRelativeMouseMode(window, false), freed = 1;
+    if (want && SDL_GetWindowRelativeMouseMode(window))
+        SDL_SetWindowRelativeMouseMode(window, false), freed = 1, cursor_warped_ms = SDL_GetTicks();
     else if (!want && freed) {
-        freed = 0;
+        freed = 0, cursor_warped_ms = SDL_GetTicks();
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) SDL_SetWindowRelativeMouseMode(window, true);
     }
 }
@@ -3452,6 +3469,7 @@ static void tp_touch(Uint32 type, float fx, float fy) {
     x = x < px ? px : x > px + pw - 1 ? px + pw - 1 : x;
     y = y < py ? py : y > py + ph - 1 ? py + ph - 1 : y;
     tp_moved_ms = SDL_GetTicks();
+    if (dx != 0 || dy != 0) cursor_bring_back();
     tp_cursor_show(wh);
     SDL_WarpMouseInWindow(window, x, y);
     used_pad(1);
@@ -3460,6 +3478,7 @@ static void tp_touch(Uint32 type, float fx, float fy) {
 /* the touchpad clicked: 1 when it chose in a menu (then it isn't the overlay button) */
 static int tp_click(void) {
     if (!tp_pointer_here()) return 0;
+    cursor_bring_back();
     if (gamemenu_open()) {
         float mx, my, x, y;
         SDL_GetMouseState(&mx, &my);
@@ -4045,7 +4064,11 @@ static void handle_sdl_event(SDL_Event e) {
         host_unlock(&input_lock);
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        if (gamepad && SDL_GetGamepadID(gamepad) == e.gbutton.which) used_pad(1), panel_pad_button(e.gbutton.button);
+        if (gamepad && SDL_GetGamepadID(gamepad) == e.gbutton.which) {
+            if (e.gbutton.button >= SDL_GAMEPAD_BUTTON_DPAD_UP && e.gbutton.button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT)
+                cursor_hide_for_dpad();
+            used_pad(1), panel_pad_button(e.gbutton.button);
+        }
         {  /* the Steam Deck check: a press that SDL would have dropped (pad_background_hint) */
             static int told;
             if (!told && window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
@@ -4075,6 +4098,10 @@ static void handle_sdl_event(SDL_Event e) {
         /* the touchpad's own cursor move (tp_touch) is the controller's, not the mouse's; the mouse itself
          * moving brings the usual arrow back */
         int pad_move = tp_moved_ms && SDL_GetTicks() - tp_moved_ms < 150;
+        if (cursor_hidden && !pad_move && !(cursor_warped_ms && SDL_GetTicks() - cursor_warped_ms < 150)) {
+            cursor_travel += fabsf(e.motion.xrel) + fabsf(e.motion.yrel);
+            if (cursor_travel >= 4) cursor_bring_back();
+        }
         /* in the game's menus with a cursor (the Yo-kai Pad and its pages: mousemenu.c) the mouse gets the
          * touchpad's disc too, the console look (owner, 2026-11-15: "much cleaner"); elsewhere the arrow */
         if (!pad_move && window && mousemenu_open() && !gamemenu_open() && !settings_legacy_open() &&
@@ -4107,6 +4134,7 @@ static void handle_sdl_event(SDL_Event e) {
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        cursor_bring_back();
         if (settings_legacy_open() || gamemenu_open()) {  /* not the game's: the panel's or the overlay's */
             float x, y;
             if (bindings_capturing()) bindings_capture_mouse(e.button.button);
