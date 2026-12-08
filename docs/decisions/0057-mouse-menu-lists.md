@@ -115,3 +115,10 @@ Full screen map with the vtables, hashes and screenshots: [docs/mouse-menu-map.m
   `screens[]`.
 - Found on the way: "isn't available right now" message boxes (Diary, Lambert Mail, Ark Swap) take all clicks until A
   is pressed, and a right click does not close them.
+
+### Watch skills left without the mouse (owner, 2026-12-08)
+The page reports no focus move for its character row, so the mouse counted the presses itself (`wsk_index`). The
+count drifted: after backing out of a skill tree, and with keys mixed in (the row wraps). Memory snapshots after
+each press showed a screen position that follows the highlight but no index to read and no dependable path to it.
+Counting every press the game reads, wrapping, and waiting for the return animation made it better, not good
+enough. Hover and click are now off there; right click still goes back.

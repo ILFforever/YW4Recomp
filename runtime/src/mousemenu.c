@@ -106,9 +106,10 @@ static const Screen screens[] = {
     {"treasure",         0x14c9488u, 0x14cc3aa3u, 0,           5, 3, 176.0f, 180.0f, 229.0f, 128.0f, 108.0f,  60.0f, SCR_HOVER | SCR_CLICK},
     /* Soulmate 8-row scrolling list (yw::CMenuKonkatsuList) */
     {"soulmate",         0x14c0498u, 0x933f4e58u, 0x596edf43u, 1, 8, 288.5f, 191.5f,   0.0f, 58.65f, 222.0f,  27.5f, SCR_HOVER | SCR_CLICK | SCR_WHEEL},
-    /* Watch Skills 6-character row (its own class, vt main+0x14c6b78, focus hash 0x5b8ae332; the old row had the
-     * News notice's class and hash). Characters measured 2026-11-16 at x about 144, 264, 384, 504, 640, 744, y 200 .. 640. */
-    {"watch_skills",     0x14c6b78u, 0x5b8ae332u, 0,           6, 1, 144.0f, 420.0f, 120.0f,   0.0f,  60.0f, 220.0f, SCR_HOVER | SCR_CLICK},
+    /* Watch Skills (its own class, vt main+0x14c6b78): no mouse hover or click (owner, 2026-12-08). The game reports
+     * no highlight move there, and counting the presses instead drifted. The row stays so the page is known: right
+     * click still goes back. */
+    {"watch_skills",     0x14c6b78u, 0x5b8ae332u, 0,           6, 1, 144.0f, 420.0f, 120.0f,   0.0f,  60.0f, 220.0f, 0},
     /* Organize Members "What will you do?" 6-row action popup (yw::CMenuSubWindow) */
     {"members_action",   0x14c7b78u, 0xb2869aecu, 0,           1, 6, 519.6f, 268.0f,   0.0f,  48.0f, 103.6f,  20.0f, SCR_HOVER | SCR_CLICK},
     /* Ark Swap (the trade menu, vt main+0x14c8de8; Online and Local are the same screens, decision 0082). Measured
@@ -145,10 +146,6 @@ static const Screen screens[] = {
 };
 enum { NSCREENS = sizeof screens / sizeof *screens };
 
-/* Watch Skills (vt main+0x14c6b78): LEFT and RIGHT move the character highlight, but the game does not report that move
- * through OnChangeFocus (control 0x5b8ae332 keeps focus index 0; replay runs Q and R on 2026-11-16: screenshots show the
- * highlight move Cole -> Summer -> Hammy -> ...). So the mouse keeps its own count: 0 when the screen opens from the Pad,
- * +1 for each RIGHT and -1 for each LEFT the mouse sends. Presses by the player's keys are not counted. */
 /* Ark Swap's room list is two controls: Recruit by myself and the hosts' list. The mouse takes them as one list,
  * slot 0 Recruit and slot 1 + n the host n, so moving between them is a D-pad step like any other (owner, 2026-11-20:
  * the mouse read Player2's focus as Recruit's, so it pressed down on Player2 and did nothing on Recruit). */
@@ -169,9 +166,6 @@ static int standalone;
 static void standalone_close(const char *why);  /* below, after the state it resets */
 static uint64_t under_menu, under_ctrl, under_lv;
 static int is_trade_rooms(const Screen *s) { return s && s->vtable == TRADE_VTABLE && s->hash == TRADE_ROOMS_HASH; }
-
-#define WATCH_SKILLS_VTABLE 0x14c6b78u
-static int wsk_index;        /* the character highlighted on Watch Skills, by the mouse's count */
 
 /* Written by the hooks (the game's threads), read by the window's thread. */
 static int pad_open;          /* the Pad (or a page it opened) is on screen */
@@ -528,7 +522,6 @@ int yw4_hook_menu_focus(CPUState *ctx) {
         __atomic_store_n(&active_idx, idx, __ATOMIC_RELEASE);
         if (menu != prev_menu || idx != prev_idx) {
             if (menu != prev_menu) __atomic_store_n(&layers_open, 0, __ATOMIC_RELEASE);
-            if (menu != prev_menu && vt == WATCH_SKILLS_VTABLE) __atomic_store_n(&wsk_index, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&page, PAGE_NONE, __ATOMIC_RELEASE);
             __atomic_store_n(&wheel_steps, 0, __ATOMIC_RELEASE);
         } else if (hash == screens[idx].hash && __atomic_load_n(&page, __ATOMIC_ACQUIRE) == PAGE_OPEN) {
@@ -710,7 +703,6 @@ int mousemenu_wheel(int dir) {
 
 /* The currently focused visible slot (0 .. cols*rows - 1) on screen s, or -1. */
 static int screen_focus(const Screen *s, uint64_t ctrl, uint64_t lv) {
-    if (s->vtable == WATCH_SKILLS_VTABLE) return __atomic_load_n(&wsk_index, __ATOMIC_ACQUIRE);
     if (s->lv_hash) {
         if (!lv) return -1;
         int32_t top = (int32_t)ld32(lv + 0x114) + (int32_t)ld32(lv + 0xb0);
@@ -1005,10 +997,6 @@ static uint64_t mousemenu_step_press(MouseMenuState *st, const MouseMenuFrame *f
         if (dr) st->press = dr > 0 ? BTN_DOWN : BTN_UP;
         else if (dc) {
             st->press = dc > 0 ? BTN_RIGHT : BTN_LEFT;
-            if (s->vtable == WATCH_SKILLS_VTABLE) {  /* the press moves the highlight: count it (see wsk_index) */
-                int n = __atomic_load_n(&wsk_index, __ATOMIC_ACQUIRE) + (dc > 0 ? 1 : -1);
-                __atomic_store_n(&wsk_index, n < 0 ? 0 : n > 5 ? 5 : n, __ATOMIC_RELEASE);
-            }
         } else if (st->click_target >= 0) {
             if (s->vtable == 0x14c60f8u) {
                 MenuRect b = menu_16x9_bounds(w, h);

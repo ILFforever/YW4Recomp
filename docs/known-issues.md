@@ -46,7 +46,7 @@ move to [progress.md](progress.md).
   window's thread; until then, use the USB cable.
 - **Yo-kai Pad mouse support ([decision 0057](decisions/0057-mouse-menu-lists.md))**: open issues from real-mouse
   testing (owner, 2026-11-08; the rest of the Pad works):
-  - **Watch skills**: characters cannot be clicked.
+  - **Watch skills**: no mouse hover or click, on purpose (owner, 2026-12-08); right click goes back.
   - **Organize Members → Switch moves**: not working.
 - **An empty Diary slot 1 can show a character** in the Diary's list (Continue, and saving in the game) when the save
   is in another slot (owner, 2026-11-20: only slot 5 used). Row 1 is the game's own row; its row code puts the loaded
