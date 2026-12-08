@@ -162,24 +162,22 @@ First built by [Quandiy](https://github.com/Quandiy) in their fork. [How to play
 ## Goals
 
 <details>
-<summary><b>Planned</b> (4)</summary>
+<summary><b>Planned</b> (2)</summary>
 
 | Goal | What it will be |
 |---|---|
 | **More cheats** | More switches on the overlay's Cheats page, next to unlimited Crank-a-kai and unlimited coins |
-| **Easier Soultimates on the keyboard** | A little leeway for the two keys pressed together (Q + E by default), so it works whichever of them goes down first |
 | **Yo-kai Arks** | Ark Scan on PC: the Switch reads the Ark toys over NFC, so the game gets a virtual Ark instead (or a USB NFC reader for real ones) |
 
 </details>
 
 <details>
-<summary><b>Ongoing</b> (6)</summary>
+<summary><b>Ongoing</b> (5)</summary>
 
 | Goal | Where it stands |
 |---|---|
 | **Performance (CPU)** | Less work per frame on the CPU, so busy places hold their frame rate on slower PCs: the renderer's GPU commands are being made cheaper to build (in testing) |
 | **Our own renderer** | Ours: shadows, surfaces, bloom, distance blur, lighting, sky, tone mapping. **Left:** choosing what to draw, two screen passes, the UI and menus |
-| **Steadier shadows** | Shadows still shimmer a little as the camera moves; steadier cascades next |
 | **Better anti-aliasing** | FXAA, SMAA and TAA (steady thin edges: fences, nets, leaves) on the 3D scene before the UI is drawn, so text stays crisp; the player, Whisper and other things the game moves now carry their own motion, not just the camera's |
 | **Clean moving characters with frame generation** | DLSS's red trail behind characters in the rain is gone with the new DLSS MODEL: HIGH QUALITY setting, and FSR's trail behind the walking player with each object's own motion. Still open: with frame generation on (DLSS or FSR), a fine noisy outline around characters while the camera turns |
 | **Mouse in the game's menus** | Pointing, clicking and wheel scrolling work on the Yo-kai Pad and the pages opened from it, such as the item and quest lists, Ukiukipedia and Members ([decision 0057](docs/decisions/0057-mouse-menu-lists.md)). Clicks and the wheel also work on the title screen, in conversations and shops, on the map, in the battle's Stopwatching menu and on Naviwoof Guide (see [Keyboard, mouse and controllers](#features)). Two Pad pages are still open: Watch skills and Switch moves |
