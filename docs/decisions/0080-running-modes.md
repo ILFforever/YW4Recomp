@@ -43,7 +43,7 @@ With `YW4_PROBE_DUMP` (walking against running in one replay), `YW4_WATCHW` writ
    hold time), the hook stays out, so a tap still jumps.
 3. **Stopping is immediate:** when running is switched off, the carry-on timer the game set at the end of the last
    faked frame is cleared (else about 0.55 s more running). A real B hold still carries on as the game does.
-4. **Four modes** (Controls page, RUNNING; `YW4_RUN_MODE`): DEFAULT (the game's; the Run key does nothing and is
+4. **Four modes** (Controls page, RUNNING; `YW4_RUN_MODE`; a fifth below): DEFAULT (the game's; the Run key does nothing and is
    greyed out), ALWAYS (hold Run to walk), TOGGLE (Run switches running; off when a battle starts), HOLD (hold Run to
    run). Nothing changes in battles.
 5. **One Run input of ours** (`INPUT_OURS`: read, never sent to the game): Left Shift; on a pad the left stick press,
@@ -84,3 +84,14 @@ the player's speed from `YW4_PROBE_MEM` on `main+0x1bcd70`.
 - A pad button of its own for Run (none is free); the player can rebind it.
 - An enemy-only target switch in battles (the game has allies only, Tab, and everyone, D-pad left / right): a
   separate feature, not started.
+
+## Change 2026-12-08: a fifth mode, UNTIL STOP (owner)
+
+Press Run while moving and you run until you let go of the left stick: the next push walks again, as in many
+pad games. Run again also stops it, and so does a battle. A press while standing does nothing.
+
+- The stick has to rest for 0.15 s before the run ends, so a flick to turn round doesn't drop it.
+- "Moving" is the left stick past a quarter of its range **as the game gets it** (`svc_hid.c`), so the keyboard's
+  movement keys and replays count too.
+- A separate mode, not a change to TOGGLE: TOGGLE players keep what they have. Its value is 4, added at the end
+  because the numbers are saved in settings.ini.

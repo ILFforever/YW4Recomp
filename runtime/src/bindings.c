@@ -1719,9 +1719,10 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
     if (row == RUN_ROW) {
         static const char *const what[RUN_MODES] = {
             "THE GAME'S: HOLD B TO RUN, TAP B TO JUMP. THE RUN KEY DOES NOTHING.",
-            "YOU ALWAYS RUN. HOLD RUN TO WALK. B STILL JUMPS.",
-            "RUN TURNS RUNNING ON AND OFF. IT TURNS OFF WHEN A BATTLE STARTS. B STILL JUMPS.",
-            "HOLD RUN TO RUN. B STILL JUMPS, AND STILL RUNS WHEN HELD."};
+            "YOU ALWAYS RUN. HOLD RUN TO WALK.",
+            "RUN TURNS RUNNING ON AND OFF. IT TURNS OFF WHEN A BATTLE STARTS.",
+            "HOLD RUN TO RUN. B STILL RUNS WHEN HELD.",
+            "PRESS RUN TO START RUNNING. LET GO OF THE STICK AND YOU WALK AGAIN."};
         snprintf(help, (size_t)help_size, "%s|LEFT/RIGHT: CHANGE. DELETE OR X: BACK TO DEFAULT.", what[run_mode()]);
         return n;
     }
@@ -1743,7 +1744,7 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
     if (in == RUN_INPUT) {  /* by the RUNNING mode below it */
         static const char *const by_mode[RUN_MODES] = {
             "OFF IN THE DEFAULT RUNNING MODE, WHERE B HOLDS TO RUN. PICK ANOTHER MODE ABOVE TO USE IT.", "HOLD TO WALK.",
-            "PRESS TO START OR STOP RUNNING.", "HOLD TO RUN."};
+            "PRESS TO START OR STOP RUNNING.", "HOLD TO RUN.", "PRESS TO RUN UNTIL YOU STOP."};
         if (run_mode() == RUN_DEFAULT) snprintf(what, sizeof what, "%s", by_mode[RUN_DEFAULT]);  /* names it already */
         else snprintf(what, sizeof what, "%s (RUNNING MODE: %s.)", by_mode[run_mode()], run_mode_name(run_mode()));
     }

@@ -337,6 +337,9 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
     return 1;
 }
 
+static int left_stick_pushed;
+int yw4_hid_left_stick_pushed(void) { return __atomic_load_n(&left_stick_pushed, __ATOMIC_ACQUIRE); }
+
 void yw4_hid_update(uint64_t tick) {
     KSharedMemory *m = __atomic_load_n(&shared_memory, __ATOMIC_ACQUIRE);
     if (!m || !__atomic_load_n(&m->guest_addr, __ATOMIC_ACQUIRE)) return;
@@ -364,6 +367,10 @@ void yw4_hid_update(uint64_t tick) {
         }
     }
     buttons |= scripted(tick);
+    /* the left stick as the game gets it (live or replayed), pushed past a quarter: run.c's UNTIL STOP */
+    __atomic_store_n(&left_stick_pushed,
+                     (int64_t)sticks[0] * sticks[0] + (int64_t)sticks[1] * sticks[1] > (int64_t)8192 * 8192,
+                     __ATOMIC_RELEASE);
     /* the sticks' direction bits, as the hardware sets them past about half way */
     static const int dir[4][2] = {{16, 18}, {19, 17}, {20, 22}, {23, 21}};  /* (negative, positive) bits */
     for (int i = 0; i < 4; i++) {
