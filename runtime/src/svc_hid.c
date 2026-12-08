@@ -93,7 +93,9 @@ static uint64_t scripted(uint64_t tick) {
  *     k <tick> <F9|F10|F11|F12|F6|F1|UP|DOWN|LEFT|RIGHT>  (the last four: the settings panel's keys)
  * A replay feeds the same states back at the same ticks (instead of the keyboard and gamepad)
  * and presses the same capture keys, so a route a person played can be run again by a script.
- * The game's loading times vary a little from run to run, so long routes can drift.
+ * The game's loading times vary a little from run to run, so long routes can drift. A route played live drifts
+ * unless it was recorded on the frame clock (YW4_FRAME_CLOCK, tools.dev.run --record): ticks are then presented
+ * frames, and the file is a whole replay (rec_open).
  *     w <tick>   (written by hand) at that tick the replay waits for the 3D world: it presses A every 40 frames
  *                until the world has drawn for 60 frames in a row, then goes on, its later ticks moved by the wait.
  *                Loading a save runs on real time, so at an uncapped frame rate a fixed press can come too early
@@ -115,6 +117,8 @@ void shadow_toggle(void);
 static FILE *rec_file;
 static uint64_t rec_tick;  /* the tick of the latest update, for key notes from the window thread */
 static HostLock rec_lock = HOST_LOCK_INIT;
+static uint64_t replay_shift;  /* how far the replay's "w" waits moved its ticks (replay_state) */
+int yw4_frame_clock_kept(void);  /* kernel.c: YW4_FRAME_CLOCK */
 
 static void rec_open(void) {
     static int tried;
@@ -136,6 +140,23 @@ static void rec_open(void) {
     snprintf(path, sizeof path, "work/inputs/rec_%s.txt", when);
     rec_file = fopen(path, "w");
     if (rec_file) fprintf(stderr, "yw4: recording input in %s\n", path);
+    /* On the frame clock (YW4_FRAME_CLOCK) the recording is a replay of its own: the clock's step, then the replay this
+     * run started with (it took the game to where the player took over), then the player's input, all in the
+     * replay's ticks. tools.dev.run reads the step back from the first line. */
+    if (rec_file && yw4_frame_clock_kept()) {
+        const char *hz = getenv("YW4_REPLAY_HZ");
+        fprintf(rec_file, "# frame clock hz %d\n", hz && atoi(hz) > 0 ? atoi(hz) : 60);
+        const char *rp = getenv("YW4_REPLAY");
+        FILE *in = rp && *rp ? fopen(rp, "r") : NULL;
+        char line[2048];
+        while (in && fgets(line, sizeof line, in)) {
+            if (line[0] == '#') continue;
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0]) fprintf(rec_file, "%s\n", line);
+        }
+        if (in) fclose(in);
+        fflush(rec_file);
+    }
 }
 
 void yw4_hid_note_key(const char *name) {
@@ -244,12 +265,13 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
     static int handed_over;
     if (handed_over) return 0;
     /* a "w" line: hold the replay's ticks there, pressing A, until the world is up (at most 10 minutes of frames) */
-    static uint64_t shift, wait_from;
+    static uint64_t wait_from;
     static size_t next_wait;
+    uint64_t shift = replay_shift;
     if (next_wait < n_waits && tick - shift >= replay_waits[next_wait]) {
         if (!wait_from) wait_from = tick;
         if (__atomic_load_n(&yw4_world_frames, __ATOMIC_RELAXED) < 60 && tick - wait_from < 36000) {
-            shift = tick - replay_waits[next_wait];
+            replay_shift = shift = tick - replay_waits[next_wait];
             /* A, but not once the world draws (it would talk to whoever stands there) */
             *buttons = !__atomic_load_n(&yw4_world_frames, __ATOMIC_RELAXED) && (tick - wait_from) % 40 >= 20 &&
                        (tick - wait_from) % 40 < 26;
@@ -345,8 +367,10 @@ void yw4_hid_update(uint64_t tick) {
     if (!m || !__atomic_load_n(&m->guest_addr, __ATOMIC_ACQUIRE)) return;
     uint64_t buttons;
     int32_t sticks[4];
-    rec_tick = tick;
-    if (replay_state(tick, &buttons, sticks)) {
+    int replayed = replay_state(tick, &buttons, sticks);
+    /* on the frame clock, in the replay's ticks (after its waits), so the recording replays as it was played */
+    rec_tick = yw4_frame_clock_kept() ? tick - replay_shift : tick;
+    if (replayed) {
         window_input_read_replayed();  /* presses made for the player (pause, mouse menus) end after two reads */
     } else {
         window_input(&buttons, sticks);
@@ -357,7 +381,7 @@ void yw4_hid_update(uint64_t tick) {
             host_lock(&rec_lock);
             rec_open();
             if (rec_file) {
-                fprintf(rec_file, "s %llu %llx %d %d %d %d\n", (unsigned long long)tick, (unsigned long long)buttons,
+                fprintf(rec_file, "s %llu %llx %d %d %d %d\n", (unsigned long long)rec_tick, (unsigned long long)buttons,
                         sticks[0], sticks[1], sticks[2], sticks[3]);
                 fflush(rec_file);
             }

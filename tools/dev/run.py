@@ -12,6 +12,10 @@ Use that path to read the log later: `ls -t work/logs` in Git Bash does not list
 Examples:
     python -m tools.dev.run --save work/testsaves/save_school --exit YW4_GBUFFER=check
     python -m tools.dev.run --replay work/inputs/walk.txt --exit YW4_SHADOWS=native --shots 1400,1440
+    python -m tools.dev.run --save work/testsaves/save_base_lategame --seconds 0 --record 60   (play a route)
+    python -m tools.dev.run --save work/testsaves/save_base_lategame --replay work/inputs/rec_<time>.txt --exit
+
+A recording made without --record ran on the wall clock once the replay handed over: it drifts when replayed.
 """
 
 from __future__ import annotations
@@ -37,11 +41,24 @@ def game_running() -> bool:
     return "yw4.exe" in r.stdout
 
 
+def recorded_hz(replay: Path) -> int | None:
+    """The frame clock step of a recording made with --record (its first line, "# frame clock hz N"), else None."""
+    try:
+        with open(replay, encoding="utf-8", errors="ignore") as f:
+            first = f.readline().split()
+    except OSError:
+        return None
+    if first[:4] == ["#", "frame", "clock", "hz"] and len(first) == 5 and first[4].isdigit():
+        return int(first[4])
+    return None
+
+
 def run(cfg: config.Config, save: Path | None, replay: Path | None, seconds: int, exit_at_end: bool,
         env_pairs: list[str], shots: str | None = None, shot_dir: Path | None = None,
-        log: Path | None = None, outcome: dict | None = None) -> Path:
+        log: Path | None = None, outcome: dict | None = None, record_hz: int | None = None) -> Path:
     """One run; returns the path of the log it wrote (stdout and stderr of the game). `outcome`, when given, gets
-    "returncode" (None when the time limit stopped the game) and "timed_out"."""
+    "returncode" (None when the time limit stopped the game) and "timed_out". `record_hz`: a recording that replays
+    exactly (--record): the game on the frame clock for the whole run, live play too, each frame 1/record_hz s."""
     if game_running():
         sys.exit("yw4.exe is running: close it first")
     run_save = cfg.work_dir / "testsaves" / "save_run"
@@ -58,6 +75,14 @@ def run(cfg: config.Config, save: Path | None, replay: Path | None, seconds: int
         env.setdefault(k, v)
     if replay:
         env["YW4_REPLAY"] = str(replay)
+        # a recording made with --record: replayed with the frame clock step it was played at
+        hz = recorded_hz(replay)
+        if hz:
+            env.setdefault("YW4_REPLAY_HZ", str(hz))
+    if record_hz:
+        env["YW4_FRAME_CLOCK"] = "1"
+        env["YW4_REPLAY_HZ"] = str(record_hz)
+        env["YW4_FPS"] = str(record_hz)  # the game's limit at that rate: it then plays at normal speed
     if exit_at_end:
         env["YW4_REPLAY_EXIT"] = "1"
     if shots:
@@ -95,10 +120,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shots", help="screenshot frames, comma separated")
     ap.add_argument("--shot-dir", type=Path)
     ap.add_argument("--grep", action="append", help="log lines to print (repeatable)")
+    ap.add_argument("--record", type=int, nargs="?", const=60, metavar="HZ",
+                    help="play a route to replay exactly: the game steps 1/HZ s a frame (default 60; set the game's "
+                         "frame rate limit to HZ so it plays at normal speed); the recording is "
+                         "work/inputs/rec_<time>.txt, a whole replay (title presses included) for --replay")
     ap.add_argument("env", nargs="*", help="ENV=value for the game")
     a = ap.parse_args(argv)
     cfg = config.load()
-    log = run(cfg, a.save, a.replay, a.seconds, a.exit, a.env, a.shots, a.shot_dir)
+    log = run(cfg, a.save, a.replay, a.seconds, a.exit, a.env, a.shots, a.shot_dir, record_hz=a.record)
     print(log)
     want = tuple(a.grep) if a.grep else DEFAULT_GREP
     for line in log.read_text(errors="ignore").splitlines():

@@ -1493,10 +1493,20 @@ extern int yw4_replay_done;  /* svc_hid.c */
  * longer shifts what happens after it: the town walk ended in the same place 3 runs of 3 (2026-10-31), against 3
  * different places on the wall clock. The game's time then follows its frames, not the wall: right for tests, not
  * for timing. When the replay hands over (its last line), real time again, never going back.
- * YW4_REPLAY_CLOCK=real: the replay on the wall clock as before. */
+ * YW4_REPLAY_CLOCK=real: the replay on the wall clock as before.
+ * YW4_FRAME_CLOCK=1 (recording a route: tools.dev.run --record): the frame clock from the start and for good, live
+ * play too, so the recording is stepped exactly as its replay will be. Live play on the wall clock stepped the game by
+ * each frame's real time while the replay steps it by 1/60: a recorded bike ride ended somewhere else (2026-11-30). */
+int yw4_frame_clock_kept(void) {
+    static int keep = -1;
+    if (keep < 0) keep = getenv("YW4_FRAME_CLOCK") && atoi(getenv("YW4_FRAME_CLOCK")) > 0;
+    return keep;
+}
+
 int yw4_replay_frame_clock(void) {
     static int on = -1;
     if (on < 0) on = getenv("YW4_REPLAY") && !(getenv("YW4_REPLAY_CLOCK") && !strcmp(getenv("YW4_REPLAY_CLOCK"), "real"));
+    if (yw4_frame_clock_kept()) return 1;
     /* from the start (the boot logos too, or the title comes up on a different frame each run) to the hand-over */
     return on && !__atomic_load_n(&yw4_replay_done, __ATOMIC_ACQUIRE);
 }

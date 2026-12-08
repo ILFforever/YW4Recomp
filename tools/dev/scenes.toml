@@ -146,3 +146,10 @@ save = "save_owner_diary_20261117"
 replay = "load_save.txt"
 seconds = 115
 about = "The owner's progress save of 2026-11-17"
+
+# Issue #38 reporter's save (crash twice in the same spot, RTX 4050, 2.3.1). Local only.
+[issue38]
+save = "save_issue38"
+replay = "load_save.txt"
+seconds = 600
+about = "Issue #38: the reporter's autosave, where the game closed twice"
