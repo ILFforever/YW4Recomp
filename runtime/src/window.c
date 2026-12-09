@@ -485,7 +485,7 @@ typedef struct {
     uint32_t ndexts;
     const char **dlss_exts;
     unsigned ndlss;
-    int bda_ext, has_present_id, has_derivatives, has_conditional;
+    int bda_ext, has_present_id, has_derivatives, has_conditional, has_eds;
 } VkDevicePlan;
 
 /* Phase 3a of vk_init: probe supported device extensions and populate plan->dexts; returns 0 or -1 on OOM. */
@@ -502,7 +502,7 @@ static int vk_init_extensions(VkDevicePlan *plan) {
     int core_bda = q12.bufferDeviceAddress;
     /* DLSS lists the old VK_EXT_buffer_device_address, but allocates with the core feature's flag (validation,
      * 2026-10-29): the core feature is kept where the GPU has it (Vulkan 1.2), the EXT only without it */
-    int bda_ext = 0, has_present_id = 0, has_derivatives = 0, has_conditional = 0, has_push = 0;
+    int bda_ext = 0, has_present_id = 0, has_derivatives = 0, has_conditional = 0, has_push = 0, has_eds = 0;
     {
         uint32_t n = 0;
         vkEnumerateDeviceExtensionProperties(vk.gpu, NULL, &n, NULL);
@@ -519,6 +519,7 @@ static int vk_init_extensions(VkDevicePlan *plan) {
             if (!strcmp(e[i].extensionName, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)) has_derivatives = 1;
             if (!strcmp(e[i].extensionName, VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME)) has_conditional = 1;
             if (!strcmp(e[i].extensionName, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) has_push = 1;
+            if (!strcmp(e[i].extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME)) has_eds = 1;
         }
         for (unsigned k = 0; k < ndlss && ndexts < 20; k++)
             for (uint32_t i = 0; i < n; i++)
@@ -558,7 +559,7 @@ static int vk_init_extensions(VkDevicePlan *plan) {
             vk.max_push_descriptors);
     plan->ndexts = ndexts, plan->dlss_exts = dlss_exts, plan->ndlss = ndlss;
     plan->bda_ext = bda_ext, plan->has_present_id = has_present_id;
-    plan->has_derivatives = has_derivatives, plan->has_conditional = has_conditional;
+    plan->has_derivatives = has_derivatives, plan->has_conditional = has_conditional, plan->has_eds = has_eds;
     return 0;
 }
 
@@ -569,7 +570,7 @@ static int vk_init_device(int sl, VkDevicePlan *plan) {
     const char **dlss_exts = plan->dlss_exts;
     unsigned ndlss = plan->ndlss;
     int bda_ext = plan->bda_ext, has_present_id = plan->has_present_id;
-    int has_derivatives = plan->has_derivatives, has_conditional = plan->has_conditional;
+    int has_derivatives = plan->has_derivatives, has_conditional = plan->has_conditional, has_eds = plan->has_eds;
 
     /* Features: what the translated shaders (0020) and NVN's state use, where the GPU has it. */
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -582,6 +583,9 @@ static int vk_init_device(int sl, VkDevicePlan *plan) {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
     VkPhysicalDeviceConditionalRenderingFeaturesEXT fcond = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT feds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    if (has_eds) feds.pNext = have.pNext, have.pNext = &feds;
     if (has_conditional) fcond.pNext = have.pNext, have.pNext = &fcond;
     if (has_present_id) fpid.pNext = have.pNext, have.pNext = &fpid;
     if (has_derivatives) fder.pNext = have.pNext, have.pNext = &fder;
@@ -629,6 +633,24 @@ static int vk_init_device(int sl, VkDevicePlan *plan) {
         dexts[ndexts++] = VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME;
         econd.pNext = (void *)enable.pNext, enable.pNext = &econd;
         vk.conditional_rendering = 1;
+    }
+    /* Extended dynamic state (issue #26): our pipelines make depth test, stencil test, cull mode and more dynamic (the
+     * Vulkan 1.3 core state, which needs no feature). Mesa 26.3 RADV then gives a fragment shader that writes depth a
+     * "PS epilog" at draw time, but creates the table it looks that up in only when this feature is enabled: without
+     * it the first draw called a null pointer (gdb: *cache all zeros, RX 6600, Mesa 26.3.1). Enabling it is harmless
+     * elsewhere. YW4_EDS=0: as before, to test it. */
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eeds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE};
+    {
+        const char *off = getenv("YW4_EDS");
+        if (has_eds && feds.extendedDynamicState && ndexts < 24 && !(off && off[0] == '0')) {
+            dexts[ndexts++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+            eeds.pNext = (void *)enable.pNext, enable.pNext = &eeds;
+            fprintf(stderr, "yw4: window: extended dynamic state enabled (the driver sets up its epilog tables, issue #26)\n");
+        } else {
+            fprintf(stderr, "yw4: window: extended dynamic state not enabled (%s)\n",
+                    off && off[0] == '0' ? "YW4_EDS=0" : !has_eds ? "the GPU lacks the extension" : "no room or no feature");
+        }
     }
     /* NVIDIA's libraries, not our shaders (validation, 2026-11-14). Streamline adds the extensions it lists itself
      * while it wraps vkCreateDevice, but not VK_KHR_present_id, which its VK_NV_low_latency2 (Reflex) requires; it
