@@ -2684,14 +2684,14 @@ static int tp_game_click;                   /* a touchpad click begun in a game 
  * and counted as the mouse (the overlay's on-screen keyboard went off and on, 2026-11-14) */
 static uint64_t tp_moved_ms;
 
-/* The D-pad hides the cursor (the disc or the arrow) until the mouse or the touchpad is used again (owner,
- * 2026-12-08). SDL moves the pointer itself when a menu takes or gives back the mouse, so motion just after that
+/* The controller (D-pad, buttons, sticks, triggers) hides the cursor (the disc or the arrow) until the mouse or the
+ * touchpad is used again (owner, 2026-12-08; all of the controller, 2026-12-10). SDL moves the pointer itself when a menu takes or gives back the mouse, so motion just after that
  * doesn't count, and the mouse has to travel a few pixels: a nudged desk doesn't bring it back. */
 static int cursor_hidden;
 static float cursor_travel;
 static uint64_t cursor_warped_ms;
 
-static void cursor_hide_for_dpad(void) {
+static void cursor_hide_for_pad(void) {
     cursor_travel = 0;
     if (!cursor_hidden) SDL_HideCursor(), cursor_hidden = 1;
 }
@@ -4087,8 +4087,9 @@ static void handle_sdl_event(SDL_Event e) {
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if (gamepad && SDL_GetGamepadID(gamepad) == e.gbutton.which) {
-            if (e.gbutton.button >= SDL_GAMEPAD_BUTTON_DPAD_UP && e.gbutton.button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT)
-                cursor_hide_for_dpad();
+            /* any button hides it (owner, 2026-12-10: the D-pad alone was not enough, #34); the touchpad's own click
+             * is the pointer, so it doesn't */
+            if (e.gbutton.button != SDL_GAMEPAD_BUTTON_TOUCHPAD) cursor_hide_for_pad();
             used_pad(1), panel_pad_button(e.gbutton.button);
         }
         {  /* the Steam Deck check: a press that SDL would have dropped (pad_background_hint) */
@@ -4107,6 +4108,10 @@ static void handle_sdl_event(SDL_Event e) {
             tp_touch(e.type, e.gtouchpad.x, e.gtouchpad.y);
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        /* a stick pushed past half or a trigger pulled past half hides the cursor too (a resting stick's drift stays
+         * well under that) */
+        if (gamepad && SDL_GetGamepadID(gamepad) == e.gaxis.which && (e.gaxis.value > 16000 || e.gaxis.value < -16000))
+            cursor_hide_for_pad();
         if (gamepad && SDL_GetGamepadID(gamepad) == e.gaxis.which && (settings_legacy_open() || gamemenu_open()) &&
             !bindings_capture_axis(e.gaxis.axis, e.gaxis.value)) {
             if (e.gaxis.value > 16000 || e.gaxis.value < -16000) used_pad(1);
