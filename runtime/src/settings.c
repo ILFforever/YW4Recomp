@@ -699,7 +699,7 @@ static int first_run;
  * memory of its own, none sharing a block (the same report: two images overlapping in memory). YW4_POOL_CACHED=0:
  * the game's memory imported as before decision 0086 (the uncached type on AMD), to test that fix both ways. */
 static const char *const by_hand[] = {"YW4_PERF", "YW4_RELAY", "YW4_ROOM", "YW4_VRAM_GEOMETRY", "YW4_IMAGE_BLOCKS",
-                                      "YW4_POOL_CACHED"};
+                                      "YW4_POOL_CACHED", "YW4_BENCH", "YW4_BENCH_DRAWS", "YW4_DRAW_COPY"};
 enum { BY_HAND = sizeof by_hand / sizeof *by_hand };
 static char by_hand_value[BY_HAND][64];
 

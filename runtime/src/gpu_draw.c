@@ -480,6 +480,44 @@ typedef struct {
     uint32_t nbind;
 } PipeKey;
 
+/* YW4_BENCH=1 (issue #26 test bench, 2026-12-09): a log line for every pipeline built and for every draw just before
+ * it is issued, so the last line printed before a driver crash names the draw that crashed it. YW4_BENCH_DRAWS=<n> caps
+ * the draw lines (default 200000; the pipelines are always all logged). stderr is unbuffered: nothing is lost in a crash. */
+static int bench_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("YW4_BENCH");
+        on = e && *e && *e != '0';
+        if (on) fprintf(stderr, "yw4: bench: logging every pipeline and draw (YW4_BENCH)\n");
+    }
+    return on;
+}
+
+static void bench_key(const char *what, const PipeKey *k, uint64_t vs, uint64_t fs, uint32_t nst) {
+    fprintf(stderr, "yw4: bench: %s vs %016" PRIx64 " fs %016" PRIx64 " stages %u ncolor %u depth %d topo %u poly %u clamp %u"
+                    " ours %u mask %08x colour_state %u,%u,%u,%u\n",
+            what, vs, fs, nst, (unsigned)k->ncolor, (int)k->depth, (unsigned)k->topology, (unsigned)k->polygon_mode,
+            (unsigned)k->depth_clamp, (unsigned)k->ours, k->channel_mask, k->color_state[0], k->color_state[1],
+            k->color_state[2], k->color_state[3]);
+    for (uint32_t i = 0; i < 8 && i < k->ncolor; i++) {
+        fprintf(stderr, "yw4: bench:   colour %u format %d%s blend %u,%u,%u,%u,%u,%u,%u,%u write %x\n", i, (int)k->color[i],
+                k->color[i] ? "" : " (UNDEFINED: an empty slot)", k->blend[i][0], k->blend[i][1], k->blend[i][2],
+                k->blend[i][3], k->blend[i][4], k->blend[i][5], k->blend[i][6], k->blend[i][7],
+                (k->channel_mask >> (4 * i)) & 0xF);
+    }
+    int defined = 0;
+    for (uint32_t i = 0; i < 8 && i < k->ncolor; i++) defined += k->color[i] != 0;
+    if (k->ncolor && !defined) fprintf(stderr, "yw4: bench:   WARNING: %u colour slots, every format UNDEFINED\n", (unsigned)k->ncolor);
+    if (k->ncolor > 8) fprintf(stderr, "yw4: bench:   WARNING: ncolor %u is over 8\n", (unsigned)k->ncolor);
+    for (uint32_t i = 0; i < k->nbind && i < 16; i++)
+        fprintf(stderr, "yw4: bench:   binding %u stride %u rate %d\n", k->bind[i].binding, k->bind[i].stride,
+                (int)k->bind[i].inputRate);
+    for (uint32_t i = 0; i < k->nattr && i < 16; i++)
+        fprintf(stderr, "yw4: bench:   attribute location %u binding %u format %d offset %u\n", k->attr[i].location,
+                k->attr[i].binding, (int)k->attr[i].format, k->attr[i].offset);
+    if (k->nattr > 16 || k->nbind > 16) fprintf(stderr, "yw4: bench:   WARNING: %u attributes, %u bindings (over 16)\n", k->nattr, k->nbind);
+}
+
 typedef struct Pipe {
     struct Pipe *next;
     PipeKey key;
@@ -800,9 +838,12 @@ static VkPipeline build_pipeline(Program *g, const PipeKey *k, int64_t *took) {
         .pMultisampleState = &ms, .pDepthStencilState = &ds, .pColorBlendState = &cbs, .pDynamicState = &dy,
         .layout = g->layout};
     VkPipeline pl;
+    if (bench_on())
+        bench_key("pipeline creating", k, g->sh[ST_VERT] ? g->sh[ST_VERT]->key : 0, g->sh[ST_FRAG] ? g->sh[ST_FRAG]->key : 0, nst);
     int64_t t0 = host_now_ns();
     CHECK(vkCreateGraphicsPipelines(vk.device, gpu_pcache(), 1, &pci, NULL, &pl));
     *took = host_now_ns() - t0;
+    if (bench_on()) fprintf(stderr, "yw4: bench: pipeline %#" PRIx64 " built in %lld us\n", (uint64_t)pl, (long long)(*took / 1000));
     gpu_pcache_built();
     return pl;
 }
@@ -3146,6 +3187,22 @@ static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
     vkCmdPushConstants(cb, g->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_GEOMETRY_BIT, 0, 4, &pos_fix);
 
     gpu_query_before_draw(cb, s);  /* the game's occlusion query or condition around this draw, if any */
+    if (bench_on()) {  /* YW4_BENCH: this line is the last one printed if the driver crashes in the draw */
+        static unsigned long left = (unsigned long)-1;
+        static unsigned long n;
+        if (left == (unsigned long)-1) left = getenv("YW4_BENCH_DRAWS") ? strtoul(getenv("YW4_BENCH_DRAWS"), NULL, 10) : 200000;
+        if (left) {
+            left--;
+            fprintf(stderr, "yw4: bench: draw #%lu frame %" PRIu64 " op %d prim %u x1..6 %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                            " %" PRIu64 " %" PRIu64 " quads %d edges %d pipeline %#" PRIx64 " vs %016" PRIx64 " fs %016" PRIx64
+                            " target %ux%u rendering %d own %d takeover %d copy_ring_draw %d\n",
+                    n++, gpu_frames(), (int)r->op, (unsigned)r->x[0], (uint64_t)r->x[1], (uint64_t)r->x[2], (uint64_t)r->x[3],
+                    (uint64_t)r->x[4], (uint64_t)r->x[5], (uint64_t)r->x[6], quads, edges, (uint64_t)pl,
+                    g->sh[ST_VERT] ? g->sh[ST_VERT]->key : 0, g->sh[ST_FRAG] ? g->sh[ST_FRAG]->key : 0, w, h, s->rendering,
+                    own != NULL, own_t != NULL, draw_copy_on() && !own && r->op == CMD_DRAW_ARRAYS && r->x[2] <= 64);
+            bench_key("  draw state", &k, g->sh[ST_VERT] ? g->sh[ST_VERT]->key : 0, g->sh[ST_FRAG] ? g->sh[ST_FRAG]->key : 0, 0);
+        }
+    }
     draw_issue(cb, s, r, k.depth, w, h, quads, edges);
     if (measure_draw) copy_measure_commit(r), measure_draw = 0;
     gpu_query_after_draw(cb);
