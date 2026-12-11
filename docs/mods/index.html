@@ -180,6 +180,18 @@ footer a { color: var(--gold); }
   .tree-arrow svg { transform: rotate(90deg); }
   .tree-arrow span { max-width: none; }
 }
+/* a closed box for detail most readers skip (Installing a mod: the folder layouts) */
+.more-box { margin: 14px 0 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.more-box summary { cursor: pointer; list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;
+  align-items: baseline; padding: 11px 14px; font: 800 .92rem/1.35 var(--display); color: var(--ink); }
+.more-box summary::-webkit-details-marker { display: none; }
+.more-box summary::before { content: "+"; grid-row: span 2; width: 22px; height: 22px; border-radius: 6px; background: var(--soft);
+  color: var(--violet); font: 900 1rem/22px var(--display); text-align: center; }
+.more-box[open] summary::before { content: "\2212"; }
+.more-box summary span { grid-column: 2; font: 500 var(--step--1)/1.4 var(--body); color: var(--ink-2); }
+.more-box summary:hover::before { background: var(--line); }
+.more-box .tbl { margin: 0 14px 4px; }
+.more-box .note { margin: 8px 14px 14px; }
 </style>
 <link rel="stylesheet" href="../site.css">
 <script>
@@ -251,7 +263,7 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
                 <b>Open folder</b>. It is the <code>mods</code> folder inside your install folder.</span></li>
               <li><span><b>Copy the mod into it without rearranging its folders.</b> If what you unzipped has a
                 <code>contents</code> folder, that <code>contents</code> folder goes straight into <code>mods</code>.
-                The table under the picture shows every layout the game finds.</span></li>
+                <a href="#layouts">Which folder layouts work?</a> under the picture lists them all.</span></li>
               <li><span><b>Check it in the Mods tab.</b> The mod shows by its folder's name with an on / off switch. If it
                 isn't there yet, press the refresh button next to Open folder.</span></li>
               <li><span><b>Press Play.</b> Mods load when the game starts, so a change while the game is open shows the
@@ -317,20 +329,23 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
             Copied into <code>mods</code> as it is, it sits next to any other mod, and each one gets its own switch.</figcaption>
         </figure>
 
-        <div class="tbl"><table>
-          <tr><th>What you unzipped</th><th>In <code>mods</code> it ends up as</th><th>Found?</th></tr>
-          <tr><td>A <code>contents</code> folder (the Switch layout, like the English patch)</td><td><code>contents/010086c00af7c000/&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
-          <tr><td>An <code>atmosphere</code> folder (a Switch SD card's)</td><td><code>atmosphere/contents/010086c00af7c000/romfs/...</code></td><td>Yes, listed as 010086c00af7c000</td></tr>
-          <tr><td>A mod folder with <code>romfs</code> inside (the emulator layout)</td><td><code>&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
-          <tr><td>The same, inside an extra folder from the download</td><td><code>&lt;download&gt;/&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
-          <tr><td>A mod folder with <code>data</code> inside (a romfs folder's contents)</td><td><code>&lt;mod&gt;/data/...</code></td><td>Yes</td></tr>
-          <tr><td>A <code>contents</code> folder inside an extra folder</td><td><code>&lt;download&gt;/contents/...</code></td><td>No: move <code>contents</code> up into <code>mods</code></td></tr>
-          <tr><td>Code patches only</td><td><code>&lt;mod&gt;/exefs/...</code></td><td>No</td></tr>
-        </table></div>
-        <p class="note">Mods load in name order. When two change the same file the <a href="#merger">YKW Mod Merger™</a>
-          combines them where it can; where it can't, the later name's copy is used and the Mods tab says which.
-          Running <code>yw4</code> without the launcher? Its mods folder is <code>work/mods</code>, or set
-          <code>YW4_MODS</code> (<a href="https://github.com/ILFforever/YW4Recomp/blob/master/docs/debugging.md">debugging.md</a>).</p>
+        <details class="more-box" id="layouts">
+          <summary>Which folder layouts work? <span>Seven ways a mod can come, whether the game finds each, and the order mods load in</span></summary>
+          <div class="tbl"><table>
+            <tr><th>What you unzipped</th><th>In <code>mods</code> it ends up as</th><th>Found?</th></tr>
+            <tr><td>A <code>contents</code> folder (the Switch layout, like the English patch)</td><td><code>contents/010086c00af7c000/&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
+            <tr><td>An <code>atmosphere</code> folder (a Switch SD card's)</td><td><code>atmosphere/contents/010086c00af7c000/romfs/...</code></td><td>Yes, listed as 010086c00af7c000</td></tr>
+            <tr><td>A mod folder with <code>romfs</code> inside (the emulator layout)</td><td><code>&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
+            <tr><td>The same, inside an extra folder from the download</td><td><code>&lt;download&gt;/&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
+            <tr><td>A mod folder with <code>data</code> inside (a romfs folder's contents)</td><td><code>&lt;mod&gt;/data/...</code></td><td>Yes</td></tr>
+            <tr><td>A <code>contents</code> folder inside an extra folder</td><td><code>&lt;download&gt;/contents/...</code></td><td>No: move <code>contents</code> up into <code>mods</code></td></tr>
+            <tr><td>Code patches only</td><td><code>&lt;mod&gt;/exefs/...</code></td><td>No</td></tr>
+          </table></div>
+          <p class="note">Mods load in name order. When two change the same file the <a href="#merger">YKW Mod Merger™</a>
+            combines them where it can; where it can't, the later name's copy is used and the Mods tab says which.
+            Running <code>yw4</code> without the launcher? Its mods folder is <code>work/mods</code>, or set
+            <code>YW4_MODS</code> (<a href="https://github.com/ILFforever/YW4Recomp/blob/master/docs/debugging.md">debugging.md</a>).</p>
+        </details>
       </div>
     </article>
 
@@ -410,6 +425,15 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
     if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(flip);
     else flip();
   });
+})();
+</script>
+<script>
+/* a link to a closed box (Installing a mod's "Which folder layouts work?") opens it */
+(() => {
+  const open = (hash) => { const d = hash && document.getElementById(hash.slice(1)); if (d && d.tagName === 'DETAILS') d.open = true; };
+  document.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]'); if (a) open(a.getAttribute('href')); });
+  addEventListener('hashchange', () => open(location.hash));
+  open(location.hash);
 })();
 </script>
 </body>
