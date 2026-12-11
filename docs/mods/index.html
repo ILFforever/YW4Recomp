@@ -263,16 +263,16 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
           </div>
           <div class="spec"><dl>
             <dt>Folder</dt><dd><code>mods</code> in your install folder</dd>
-            <dt>Opens from</dt><dd>The launcher's Mods tab, Open folder</dd>
+            <dt>Opens from</dt><dd>Open folder in the launcher's Mods tab</dd>
             <dt>Works</dt><dd><code>romfs</code> mods</dd>
             <dt>Doesn't</dt><dd><code>exefs</code> code patches</dd>
-            <dt>All off</dt><dd>Settings, Mods</dd>
+            <dt>All off</dt><dd>The Mods switch in Settings</dd>
             <dt>Record</dt><dd><a href="https://github.com/ILFforever/YW4Recomp/blob/master/docs/decisions/0043-mods-layeredfs.md">decision 0043</a></dd>
           </dl></div>
         </div>
 
         <details class="more-box" id="how">
-          <summary>Step by step, with a picture <span>Five steps from the download to Play, and where the folders go</span></summary>
+          <summary>How to install a mod <span>Five steps from the download to Play with a picture of where the folders go</span></summary>
           <div class="more-in prose">
             <ol class="steps">
               <li><span><b>Download the mod and unzip it.</b> Only <code>romfs</code> mods work; a mod that is only an
@@ -291,7 +291,7 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
           <figure class="whole tree-fig more-in">
             <div class="trees">
               <div class="tree-card">
-                <span class="tree-title">1. The English patch, unzipped</span>
+                <span class="tree-title">1. The English patch after unzipping</span>
                 <ul class="tree">
                   <li><span class="f">contents</span>
                     <ul><li><span class="f">010086c00af7c000</span>
@@ -310,17 +310,17 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
                 <ul class="tree">
                   <li><span class="f">YW4 Recomp</span> <span class="why">(the name you gave it)</span>
                     <ul>
-                      <li><span class="f dim">data</span> <span class="why">your game files, never changed</span></li>
+                      <li><span class="f dim">data</span> <span class="why">your game files stay as they are</span></li>
                       <li class="hl"><span class="f">mods</span> <span class="why">the Mods tab's Open folder</span>
                         <ul>
                           <li><span class="f">contents</span>
                             <ul><li><span class="f">010086c00af7c000</span>
-                              <ul><li><span class="f mod">English Patch</span> <span class="why">one mod: its switch in the launcher</span>
+                              <ul><li><span class="f mod">English Patch</span> <span class="why">one mod with its own switch in the launcher</span>
                                 <ul><li><span class="f">romfs</span></li></ul>
                               </li></ul>
                             </li></ul>
                           </li>
-                          <li><span class="f mod">My other mod</span> <span class="why">a second mod, side by side</span>
+                          <li><span class="f mod">My other mod</span> <span class="why">a second mod next to it</span>
                             <ul><li><span class="f">romfs</span></li></ul>
                           </li>
                         </ul>
@@ -339,11 +339,11 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
         </details>
 
         <details class="more-box" id="layouts">
-          <summary>Which folder layouts work? <span>Seven ways a mod can come, whether the game finds each, and the order mods load in</span></summary>
+          <summary>Which folder layouts work? <span>Seven ways a mod can come and whether the game finds each one</span></summary>
           <div class="tbl"><table>
             <tr><th>What you unzipped</th><th>In <code>mods</code> it ends up as</th><th>Found?</th></tr>
             <tr><td>A <code>contents</code> folder (the Switch layout, like the English patch)</td><td><code>contents/010086c00af7c000/&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
-            <tr><td>An <code>atmosphere</code> folder (a Switch SD card's)</td><td><code>atmosphere/contents/010086c00af7c000/romfs/...</code></td><td>Yes, listed as 010086c00af7c000</td></tr>
+            <tr><td>An <code>atmosphere</code> folder (a Switch SD card's)</td><td><code>atmosphere/contents/010086c00af7c000/romfs/...</code></td><td>Yes (listed as 010086c00af7c000)</td></tr>
             <tr><td>A mod folder with <code>romfs</code> inside (the emulator layout)</td><td><code>&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
             <tr><td>The same, inside an extra folder from the download</td><td><code>&lt;download&gt;/&lt;mod&gt;/romfs/...</code></td><td>Yes</td></tr>
             <tr><td>A mod folder with <code>data</code> inside (a romfs folder's contents)</td><td><code>&lt;mod&gt;/data/...</code></td><td>Yes</td></tr>
