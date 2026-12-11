@@ -192,6 +192,8 @@ footer a { color: var(--gold); }
 .more-box summary:hover::before { background: var(--line); }
 .more-box .tbl { margin: 0 14px 4px; }
 .more-box .note { margin: 8px 14px 14px; }
+.more-box .more-in { margin: 0 14px 14px; }
+.more-box + .more-box { margin-top: 10px; }
 </style>
 <link rel="stylesheet" href="../site.css">
 <script>
@@ -256,19 +258,8 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
             <p>A mod is a folder of game files. Put it in your <b>mods</b> folder and, when the game starts, it uses the
               mod's files in place of its own. Your game files are never changed, so turning a mod off brings the
               original back.</p>
-            <ol class="steps">
-              <li><span><b>Download the mod and unzip it.</b> Only <code>romfs</code> mods work; a mod that is only an
-                <code>exefs</code> folder of code patches does nothing here (<a href="#merger">why</a>).</span></li>
-              <li><span><b>Open the mods folder.</b> In the launcher, go to the <b>Mods</b> tab and press
-                <b>Open folder</b>. It is the <code>mods</code> folder inside your install folder.</span></li>
-              <li><span><b>Copy the mod into it without rearranging its folders.</b> If what you unzipped has a
-                <code>contents</code> folder, that <code>contents</code> folder goes straight into <code>mods</code>.
-                <a href="#layouts">Which folder layouts work?</a> under the picture lists them all.</span></li>
-              <li><span><b>Check it in the Mods tab.</b> The mod shows by its folder's name with an on / off switch. If it
-                isn't there yet, press the refresh button next to Open folder.</span></li>
-              <li><span><b>Press Play.</b> Mods load when the game starts, so a change while the game is open shows the
-                next time you play.</span></li>
-            </ol>
+            <p><b>In short:</b> in the launcher's <b>Mods</b> tab press <b>Open folder</b>, copy the unzipped mod in,
+              and press <b>Play</b>.</p>
           </div>
           <div class="spec"><dl>
             <dt>Folder</dt><dd><code>mods</code> in your install folder</dd>
@@ -280,54 +271,72 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
           </dl></div>
         </div>
 
-        <figure class="whole tree-fig">
-          <div class="trees">
-            <div class="tree-card">
-              <span class="tree-title">1. The English patch, unzipped</span>
-              <ul class="tree">
-                <li><span class="f">contents</span>
-                  <ul><li><span class="f">010086c00af7c000</span>
-                    <ul><li><span class="f">English Patch</span>
-                      <ul><li><span class="f">romfs</span>
-                        <ul><li><span class="f">data</span></li><li><span class="f">menu</span></li><li><span class="f">text</span></li><li><span class="more">and more</span></li></ul>
+        <details class="more-box" id="how">
+          <summary>Step by step, with a picture <span>Five steps from the download to Play, and where the folders go</span></summary>
+          <div class="more-in prose">
+            <ol class="steps">
+              <li><span><b>Download the mod and unzip it.</b> Only <code>romfs</code> mods work; a mod that is only an
+                <code>exefs</code> folder of code patches does nothing here (<a href="#merger">why</a>).</span></li>
+              <li><span><b>Open the mods folder.</b> In the launcher, go to the <b>Mods</b> tab and press
+                <b>Open folder</b>. It is the <code>mods</code> folder inside your install folder.</span></li>
+              <li><span><b>Copy the mod into it without rearranging its folders.</b> If what you unzipped has a
+                <code>contents</code> folder, that <code>contents</code> folder goes straight into <code>mods</code>.
+                <a href="#layouts">Which folder layouts work?</a> below lists them all.</span></li>
+              <li><span><b>Check it in the Mods tab.</b> The mod shows by its folder's name with an on / off switch. If it
+                isn't there yet, press the refresh button next to Open folder.</span></li>
+              <li><span><b>Press Play.</b> Mods load when the game starts, so a change while the game is open shows the
+                next time you play.</span></li>
+            </ol>
+          </div>
+          <figure class="whole tree-fig more-in">
+            <div class="trees">
+              <div class="tree-card">
+                <span class="tree-title">1. The English patch, unzipped</span>
+                <ul class="tree">
+                  <li><span class="f">contents</span>
+                    <ul><li><span class="f">010086c00af7c000</span>
+                      <ul><li><span class="f">English Patch</span>
+                        <ul><li><span class="f">romfs</span>
+                          <ul><li><span class="f">data</span></li><li><span class="f">menu</span></li><li><span class="f">text</span></li><li><span class="more">and more</span></li></ul>
+                        </li></ul>
                       </li></ul>
                     </li></ul>
-                  </li></ul>
-                </li>
-              </ul>
-            </div>
-            <div class="tree-arrow" aria-hidden="true"><svg viewBox="0 0 48 24"><path d="M2 12h40M32 4l10 8-10 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>copy into <b>mods</b></span></div>
-            <div class="tree-card">
-              <span class="tree-title">2. Your install folder</span>
-              <ul class="tree">
-                <li><span class="f">YW4 Recomp</span> <span class="why">(the name you gave it)</span>
-                  <ul>
-                    <li><span class="f dim">data</span> <span class="why">your game files, never changed</span></li>
-                    <li class="hl"><span class="f">mods</span> <span class="why">the Mods tab's Open folder</span>
-                      <ul>
-                        <li><span class="f">contents</span>
-                          <ul><li><span class="f">010086c00af7c000</span>
-                            <ul><li><span class="f mod">English Patch</span> <span class="why">one mod: its switch in the launcher</span>
-                              <ul><li><span class="f">romfs</span></li></ul>
+                  </li>
+                </ul>
+              </div>
+              <div class="tree-arrow" aria-hidden="true"><svg viewBox="0 0 48 24"><path d="M2 12h40M32 4l10 8-10 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>copy into <b>mods</b></span></div>
+              <div class="tree-card">
+                <span class="tree-title">2. Your install folder</span>
+                <ul class="tree">
+                  <li><span class="f">YW4 Recomp</span> <span class="why">(the name you gave it)</span>
+                    <ul>
+                      <li><span class="f dim">data</span> <span class="why">your game files, never changed</span></li>
+                      <li class="hl"><span class="f">mods</span> <span class="why">the Mods tab's Open folder</span>
+                        <ul>
+                          <li><span class="f">contents</span>
+                            <ul><li><span class="f">010086c00af7c000</span>
+                              <ul><li><span class="f mod">English Patch</span> <span class="why">one mod: its switch in the launcher</span>
+                                <ul><li><span class="f">romfs</span></li></ul>
+                              </li></ul>
                             </li></ul>
-                          </li></ul>
-                        </li>
-                        <li><span class="f mod">My other mod</span> <span class="why">a second mod, side by side</span>
-                          <ul><li><span class="f">romfs</span></li></ul>
-                        </li>
-                      </ul>
-                    </li>
-                    <li><span class="f dim">save</span></li>
-                    <li><span class="f dim">screenshots</span></li>
-                    <li><span class="more">and the rest</span></li>
-                  </ul>
-                </li>
-              </ul>
+                          </li>
+                          <li><span class="f mod">My other mod</span> <span class="why">a second mod, side by side</span>
+                            <ul><li><span class="f">romfs</span></li></ul>
+                          </li>
+                        </ul>
+                      </li>
+                      <li><span class="f dim">save</span></li>
+                      <li><span class="f dim">screenshots</span></li>
+                      <li><span class="more">and the rest</span></li>
+                    </ul>
+                  </li>
+                </ul>
+              </div>
             </div>
-          </div>
-          <figcaption>The English patch unzips into a <code>contents</code> folder, the way a modded Switch wants it.
-            Copied into <code>mods</code> as it is, it sits next to any other mod, and each one gets its own switch.</figcaption>
-        </figure>
+            <figcaption>The English patch unzips into a <code>contents</code> folder, the way a modded Switch wants it.
+              Copied into <code>mods</code> as it is, it sits next to any other mod, and each one gets its own switch.</figcaption>
+          </figure>
+        </details>
 
         <details class="more-box" id="layouts">
           <summary>Which folder layouts work? <span>Seven ways a mod can come, whether the game finds each, and the order mods load in</span></summary>
@@ -428,7 +437,7 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
 })();
 </script>
 <script>
-/* a link to a closed box (Installing a mod's "Which folder layouts work?") opens it */
+/* a link to a closed box (Installing a mod's steps and folder layouts) opens it */
 (() => {
   const open = (hash) => { const d = hash && document.getElementById(hash.slice(1)); if (d && d.tagName === 'DETAILS') d.open = true; };
   document.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]'); if (a) open(a.getAttribute('href')); });
