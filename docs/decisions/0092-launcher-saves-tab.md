@@ -17,9 +17,12 @@ slots and the one Autosave (name, playtime, date, read from each slot's `HEADERS
 `docs/research/diary-save-slots.md`). Per slot: **Export** (a zip) and
 **Delete** (as the game's own: the Autosave stays). Header: **Import**, **Export all**.
 
-Import has two steps. First the source: a zip made by the launcher, a folder (a Switch save the player already has,
-or any folder with `USERDATA00` and `HEADERSAVE`), or an emulator save the launcher found (Eden, Yuzu, Citron, Suyu,
-Sudachi, Ryujinx in their usual places). Then the slot to put it in, and two checkboxes, both off: **The Autosave**
+Import has two steps. First the save: dropped on the popup or chosen (a zip made by the launcher, a save folder or
+any folder above it, or a `data.bin` in it), or one click on an emulator save the launcher found (Eden, Yuzu, Citron,
+Suyu, Sudachi, Ryujinx in their usual places). The launcher says where it is from (owner, 2026-12-26: no picking of a
+platform): a PS4 save by its format, an emulator by its folder's name, a zip or our user folder as YW4 Recomp, anything
+else as Switch (an emulator save copied elsewhere is the same files). Two buttons, file and folder, because Windows has
+no picker for both. Then the slot to put it in, and two checkboxes, both off: **The Autosave**
 and **System data**.
 
 ## Why the choices

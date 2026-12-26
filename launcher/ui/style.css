@@ -743,13 +743,23 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6
 .sv-warn svg { flex-shrink: 0; color: var(--warn-icon); }
 .sv-warn[hidden] { display: none; }
 .sv-step { float: right; font: 700 13px/1.6 var(--display); color: var(--ink-soft); }
-.sv-src { display: flex; flex-direction: column; gap: 8px; max-height: 330px; overflow: auto; }
-.sv-src label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid var(--lilac-3); border-radius: 12px; background: var(--white); cursor: pointer; }
-.sv-src label:has(input:checked) { border-color: var(--select); background: var(--lilac-0); }
-.sv-src label:has(input:focus-visible) { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
-.sv-src input { accent-color: var(--select); margin-top: 4px; }
-.sv-src b { display: block; font: 700 14px var(--display); color: var(--violet); }
-.sv-src small { display: block; font-size: 12px; color: var(--ink-2); }
+.sv-drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 34px 18px 26px; margin-bottom: 16px; text-align: center;
+  border: 2px dashed var(--lilac-3); border-radius: 16px; background: var(--lilac-0); color: var(--violet); }
+.sv-drop.over { border-color: var(--select); background: var(--lilac-1); }
+.sv-drop.busy { opacity: .6; pointer-events: none; }
+.sv-drop b { font: 700 18px/1.3 var(--display); }
+.sv-drop-icon { display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 10px; border-radius: 50%; background: var(--lilac-1); }
+.sv-drop.over .sv-drop-icon { background: var(--gold); color: var(--gold-ink); }
+.sv-drop-or { font-size: 14px; color: var(--ink-2); }
+.sv-drop-or button { padding: 4px 2px; border: 0; background: none; color: var(--violet); font: 700 14px var(--body); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sv-drop-or button:hover { color: var(--select); }
+.sv-drop small { margin-top: 10px; font-size: 12px; color: var(--ink-2); }
+.sv-src { display: flex; flex-direction: column; gap: 8px; max-height: 170px; overflow: auto; }
+.sv-found { position: relative; padding: 10px 36px 10px 14px; border: 1.5px solid var(--lilac-3); border-radius: 12px; background: var(--white); cursor: pointer; text-align: left; }
+.sv-found::after { content: "\203A"; position: absolute; right: 14px; top: 50%; transform: translateY(-54%); font: 700 22px var(--display); color: var(--violet); }
+.sv-found:hover { border-color: var(--select); background: var(--lilac-0); }
+.sv-found b { display: block; font: 700 14px var(--display); color: var(--violet); }
+.sv-found small { display: block; font: 400 12px var(--body); color: var(--ink-2); }
 .sv-prev { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--lilac-1); font-size: 13px; margin-bottom: 12px; }
 .sv-prev b { display: block; color: var(--violet); font: 700 14px var(--display); }
 .sv-prev small { display: block; color: var(--ink-2); }

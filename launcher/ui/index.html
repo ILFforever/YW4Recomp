@@ -749,8 +749,14 @@
 
 <dialog id="sv-src-dlg" aria-labelledby="sv-src-title">
   <h2 id="sv-src-title">Import a save <span class="sv-step">1 of 2</span></h2>
-  <div class="sv-src" id="sv-src" role="radiogroup" aria-label="From"></div>
-  <div class="dialog-buttons"><button class="btn" type="button" id="sv-src-no">Cancel</button><button class="btn primary" type="button" id="sv-src-go">Choose</button></div>
+  <div class="sv-drop" id="sv-drop">
+    <span class="sv-drop-icon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 17v3h16v-3"/></svg></span>
+    <b>Drop your save here</b>
+    <span class="sv-drop-or">or choose a <button type="button" id="sv-choose-file">file</button> or <button type="button" id="sv-choose-folder">folder</button></span>
+    <small>Switch, PS4, emulator or launcher zip</small>
+  </div>
+  <div id="sv-found-box" hidden><span class="sv-q">Found on this PC</span><div class="sv-src" id="sv-found"></div></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="sv-src-no">Cancel</button></div>
 </dialog>
 
 <dialog id="sv-pick-dlg" aria-labelledby="sv-pick-title">

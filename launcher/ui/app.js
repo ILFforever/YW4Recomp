@@ -897,7 +897,7 @@ let inst = null;  // the launcher's state of the install (Rust: ready.rs, %AppDa
 // What's new: written for each release (the launcher ships with the notes of the version it builds)
 const NEWS = {
   version: '1.8.0',
-  items: ['Saves tab: your Diary slots and the Autosave, with name, play time and date', 'Import a save from a zip, a Switch save folder or an emulator on this PC', 'Export one slot or everything to a zip', 'PS4 saves are converted while importing (experimental)'],
+  items: ['Saves tab: your Diary slots and the Autosave, with name, play time and date', 'Import a save: drop a launcher zip or a save folder in, or pick an emulator save found on this PC', 'Export one slot or everything to a zip', 'PS4 saves are converted while importing (experimental)'],
 };
 
 function showNews(version, items) {
@@ -2108,41 +2108,54 @@ function svError(text, canBack) {
 $('sv-err-ok').addEventListener('click', () => { $('sv-err-dlg').close(); invoke('saves_cleanup'); });
 $('sv-err-back').addEventListener('click', () => { $('sv-err-dlg').close(); $('sv-src-dlg').showModal(); });
 
-// step 1: where from
+// step 1: drop or choose a save (saves_inspect tells what it is), or one found in an emulator on this PC
 $('sv-import').addEventListener('click', async () => {
   if (!svInfo || svInfo.running) return;
   try { sv.found = await invoke('saves_find_emulators'); } catch (e) { sv.found = []; }
-  const opts = [
-    { v: 'zip', b: 'From YW4 Recomp', s: 'A save zip you exported from this launcher' },
-    { v: 'folder', b: 'From a Switch', s: 'A save folder copied off your console' },
-    ...sv.found.map((f, i) => ({ v: 'emu' + i, b: 'From ' + f.label, s: f.line })),
-  ];
-  const box = $('sv-src');
-  box.replaceChildren(...opts.map((o, i) => {
-    const l = svEl('label');
-    const r = svEl('input'); r.type = 'radio'; r.name = 'sv-src'; r.value = o.v; r.checked = i === 0;
-    const t = svEl('span'); t.append(svEl('b', null, o.b), svEl('small', null, o.s));
-    l.append(r, t); return l;
+  $('sv-found-box').hidden = !sv.found.length;
+  $('sv-found').replaceChildren(...sv.found.map((f) => {
+    const b = svEl('button', 'sv-found'); b.type = 'button';
+    b.append(svEl('b', null, f.label), svEl('small', null, f.line));
+    b.addEventListener('click', () => svTake(f.path));
+    return b;
   }));
   $('sv-src-dlg').showModal();
 });
 $('sv-src-no').addEventListener('click', () => { $('sv-src-dlg').close(); invoke('saves_cleanup'); });
-$('sv-src-go').addEventListener('click', async () => {
-  const v = document.querySelector('#sv-src input:checked').value;
-  let path, from;
-  if (v === 'zip' || v === 'folder') {
-    path = await invoke('saves_choose', { kind: v });
-    from = v === 'zip' ? 'Zip' : 'Folder';
-    if (!path) return;
-  } else { const f = sv.found[Number(v.slice(3))]; path = f.path; from = f.label; }
+for (const kind of ['file', 'folder']) {
+  $('sv-choose-' + kind).addEventListener('click', async () => {
+    const path = await invoke('saves_choose', { kind });
+    if (path) svTake(path);
+  });
+}
+
+async function svTake(path) {
+  if (sv.busy) return;
+  sv.busy = true;
+  $('sv-drop').classList.add('busy');
+  try {
+    sv.insp = await invoke('saves_inspect', { path });
+  } catch (e) { $('sv-src-dlg').close(); svError(String(e), true); return; } finally {
+    sv.busy = false;
+    $('sv-drop').classList.remove('busy');
+  }
   $('sv-src-dlg').close();
-  try { sv.insp = await invoke('saves_inspect', { path, from }); } catch (e) { svError(String(e), true); return; }
   sv.set = 0;
   const free = svInfo.slots.find((s) => !s.used);
   sv.target = free ? free.n : 1;
   $('sv-auto-on').checked = false; $('sv-sys-on').checked = false;
   svPick();
-});
+}
+
+// Files dropped on the window: Tauri gives their paths (the page's own drop event has none). Anywhere on the window
+// counts while the import popup is open.
+if (T && T.webview) {
+  T.webview.getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+    const on = $('sv-src-dlg').open;
+    $('sv-drop').classList.toggle('over', on && (p.type === 'enter' || p.type === 'over'));
+    if (on && p.type === 'drop' && p.paths.length) svTake(p.paths[0]);
+  });
+}
 
 // step 2: which slot, and what else to replace
 function svPick() {

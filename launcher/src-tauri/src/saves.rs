@@ -15,6 +15,10 @@ use crate::platform;
 const TITLE: &str = "010086c00af7c000";
 const DEFAULT_USER: &str = "595734205245434f4d50205553455201";
 const SLOTS: u32 = 5;
+/// the yuzu family's data folders and names (saves_find_emulators, source_name)
+const EMULATORS: [(&str, &str); 5] = [("eden", "Eden"), ("yuzu", "Yuzu"), ("citron", "Citron"), ("suyu", "Suyu"), ("sudachi", "Sudachi")];
+/// folders looked into for a save: a whole drive dropped by mistake must not search for minutes
+const MAX_DIRS: usize = 20_000;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn save_root(install: &str, saves: &str) -> PathBuf {
@@ -242,10 +246,13 @@ fn looks_like_save(d: &Path) -> bool { data_file(d, "USERDATA00").is_file() || d
 /// The user folder inside `start`: `start` itself or the shallowest folder below it that holds the game's save files.
 fn find_root(start: &Path) -> Option<PathBuf> {
     let mut level = vec![start.to_path_buf()];
+    let mut seen = 0usize;
     for _ in 0..7 {
         if let Some(p) = level.iter().find(|d| looks_like_save(d)) { return Some(p.clone()); }
         let mut next = Vec::new();
         for d in &level {
+            seen += 1;
+            if seen > MAX_DIRS { return None; }
             if let Ok(r) = std::fs::read_dir(d) {
                 let mut dirs: Vec<PathBuf> = r.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect();
                 dirs.sort();
@@ -282,7 +289,7 @@ pub struct Inspect {
     from: String,
 }
 
-fn inspect_root(root: &Path, from: &str) -> Result<Inspect, String> {
+fn inspect_root(root: &Path) -> Result<Inspect, String> {
     let sets = find_sets(root);
     if sets.is_empty() {
         return Err(format!("No Yo-kai Watch 4 save in {}.\nA save has a USERDATA00 folder and a HEADERSAVE folder with a data.bin in each.", root.display()));
@@ -304,7 +311,7 @@ fn inspect_root(root: &Path, from: &str) -> Result<Inspect, String> {
     let autosave = if has_auto {
         Some(owner_n.and_then(|n| sets.iter().position(|s| s.n == n)).unwrap_or(0))
     } else { None };
-    Ok(Inspect { source: root.display().to_string(), sets: out, autosave, system: file_len(&data_file(root, "SYSTEM")) > 0, from: from.to_string() })
+    Ok(Inspect { source: root.display().to_string(), sets: out, autosave, system: file_len(&data_file(root, "SYSTEM")) > 0, from: String::new() })
 }
 
 // ---- zip reading: stored files only (the launcher's own exports); no new dependency for deflate
@@ -329,7 +336,7 @@ fn unzip_stored(zip: &Path, to: &Path) -> Result<(), String> {
         at += 46 + nlen + xlen + clen;
         if name.ends_with('/') { continue; }
         if method != 0 {
-            return Err("This zip is compressed, and the launcher only opens zips it made itself. Unzip it and choose the folder instead.".into());
+            return Err("This zip is compressed, and the launcher only opens zips it made itself. Unzip it and drop the folder here instead.".into());
         }
         if name.starts_with('/') || name.split('/').any(|p| p == ".." || p.contains(':')) { return Err("The zip has a file name that isn't allowed.".into()); }
         if lh + 30 > d.len() { return Err("The zip is damaged.".into()); }
@@ -344,14 +351,15 @@ fn unzip_stored(zip: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the file or folder picker; the path, or None when it was cancelled. kind: "zip" or "folder".
+/// Opens the file or folder picker; the path, or None when it was cancelled. kind: "file" or "folder" (Windows has no
+/// picker that takes both).
 #[tauri::command]
 pub async fn saves_choose(app: tauri::AppHandle, kind: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_dialog::DialogExt;
         let b = app.dialog().file();
-        let p = if kind == "zip" {
-            b.set_title("Choose a save zip").add_filter("Save zip", &["zip"]).blocking_pick_file()
+        let p = if kind == "file" {
+            b.set_title("Choose a save").add_filter("Save (zip or data.bin)", &["zip", "bin"]).blocking_pick_file()
         } else {
             b.set_title("Choose the folder with the save").blocking_pick_folder()
         };
@@ -359,18 +367,45 @@ pub async fn saves_choose(app: tauri::AppHandle, kind: String) -> Option<String>
     }).await.ok().flatten()
 }
 
-/// What is in the chosen zip or folder (a zip is unpacked into the launcher's own temporary folder first).
+/// Where to look for the save in what was dropped or picked: one of a save's own parts (USERDATA00, or the data.bin in
+/// it) means the folder that holds the parts.
+fn save_start(p: &Path) -> PathBuf {
+    let part = |d: &Path| d.file_name().map_or(false, |n| ["USERDATA00", "HEADERSAVE", "AUTOSAVE", "SYSTEM"].iter().any(|x| n.eq_ignore_ascii_case(x)));
+    let dir = if p.is_file() { p.parent().unwrap_or(p) } else { p };
+    if part(dir) { dir.parent().unwrap_or(dir).to_path_buf() } else { dir.to_path_buf() }
+}
+
+/// Where a save comes from, for the popup: the PS4 by its format, an emulator by its folder's name, a zip or a folder
+/// of ours, else a Switch (an emulator's save copied elsewhere is the same files, so it says Switch too).
+fn source_name(root: &Path, zip: bool, ps4: bool) -> &'static str {
+    if ps4 { return "PS4"; }
+    if zip { return "YW4 Recomp"; }
+    for c in root.components() {
+        let c = c.as_os_str().to_string_lossy().to_lowercase();
+        for (dir, label) in EMULATORS.iter().copied().chain([("ryujinx", "Ryujinx"), (DEFAULT_USER, "YW4 Recomp")]) {
+            if c == dir { return label; }
+        }
+    }
+    "Switch"
+}
+
+/// What is in the dropped or chosen zip, file or folder, and which system it is from (a zip is unpacked into the
+/// launcher's own temporary folder first).
 #[tauri::command]
-pub async fn saves_inspect(path: String, from: String) -> Result<Inspect, String> {
+pub async fn saves_inspect(path: String) -> Result<Inspect, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = PathBuf::from(&path);
-        let start = if p.is_file() {
+        let bin = p.extension().map_or(false, |e| e.eq_ignore_ascii_case("bin"));
+        let zip = p.is_file() && !bin;
+        let start = if zip {
             let to = staging().join("zip");
             unzip_stored(&p, &to)?;
             to
-        } else if p.is_dir() { p } else { return Err(format!("{path} isn't there.")); };
+        } else if p.exists() { save_start(&p) } else { return Err(format!("{path} isn't there.")); };
         let root = find_root(&start).ok_or_else(|| format!("No Yo-kai Watch 4 save in {path}.\nA save has a USERDATA00 folder and a HEADERSAVE folder with a data.bin in each."))?;
-        inspect_root(&root, &from)
+        let mut found = inspect_root(&root)?;
+        found.from = source_name(&root, zip, found.sets.iter().any(|s| s.ps4)).to_string();
+        Ok(found)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -397,7 +432,7 @@ pub async fn saves_find_emulators() -> Vec<Found> {
             v
         };
         let mut cands: Vec<(String, PathBuf)> = Vec::new();
-        for (label, dir) in [("Eden", "eden"), ("Yuzu", "yuzu"), ("Citron", "citron"), ("Suyu", "suyu"), ("Sudachi", "sudachi")] {
+        for (dir, label) in EMULATORS {
             let save = data.join(dir).join("nand/user/save/0000000000000000");
             for user in subdirs(&save) {
                 for t in subdirs(&user) {
@@ -641,9 +676,9 @@ mod tests {
         let d = tmp("bad");
         put(&d, "USERDATA00", b"x");
         put(&d, "HEADERSAVE", &[0u8; 2000]);
-        assert!(inspect_root(&d, "folder").is_err());
+        assert!(inspect_root(&d).is_err());
         put(&d, "HEADERSAVE", &head("A", 1, 2026, 1, 1)[..100]);
-        assert!(inspect_root(&d, "folder").is_err());
+        assert!(inspect_root(&d).is_err());
         std::fs::remove_dir_all(d).ok();
     }
 
@@ -662,7 +697,7 @@ mod tests {
         let out = tmp("unzip");
         unzip_stored(&zip, &out).unwrap();
         let root = find_root(&out).unwrap();
-        let info = inspect_root(&root, "zip").unwrap();
+        let info = inspect_root(&root).unwrap();
         assert_eq!(info.sets.len(), 1);
         assert_eq!(info.sets[0].name, "Katie");
         assert_eq!(info.autosave, Some(0));
@@ -726,6 +761,27 @@ mod tests {
         assert_eq!(read_head(&hs, 1).unwrap().name, "Nate");
         assert_eq!(autosave_owner(&user), Some(1));
         for p in [src, inst] { std::fs::remove_dir_all(p).ok(); }
+    }
+
+    #[test]
+    fn finds_and_names_what_is_dropped() {
+        let d = tmp("drop");
+        let save = |rel: &str| { let s = d.join(rel); put(&s, "USERDATA00", b"x"); put(&s, "HEADERSAVE", &head("A", 1, 2026, 1, 1)); s };
+        let look = |p: PathBuf| tauri::async_runtime::block_on(saves_inspect(p.display().to_string()));
+        let sw = save("dump/user");
+        // the folder above it, the folder, one of its parts, a data.bin in it: all the same save
+        for p in [d.join("dump"), sw.clone(), sw.join("USERDATA00"), data_file(&sw, "HEADERSAVE")] {
+            let i = look(p).unwrap();
+            assert_eq!((Path::new(&i.source), i.from.as_str()), (sw.as_path(), "Switch"));
+        }
+        assert_eq!(look(save("Eden/nand/x")).unwrap().from, "Eden");
+        assert_eq!(look(save("Ryujinx/bis/0")).unwrap().from, "Ryujinx");
+        assert_eq!(look(save(DEFAULT_USER)).unwrap().from, "YW4 Recomp");
+        let ps4 = save("ps4");
+        put(&ps4, "USERDATA00", &big(1, 9, 9));
+        assert_eq!(look(ps4).unwrap().from, "PS4");
+        assert!(look(d.join("nothing")).is_err());
+        std::fs::remove_dir_all(d).ok();
     }
 
     #[test]
