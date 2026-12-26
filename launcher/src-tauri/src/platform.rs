@@ -193,8 +193,25 @@ pub fn kill_tree(pid: u32) {
 pub fn game_running() -> bool {
     #[cfg(windows)]
     {
-        hidden(command("tasklist").args(["/FI", "IMAGENAME eq yw4.exe", "/NH"])).output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("yw4.exe")).unwrap_or(false)
+        // the process list straight from Windows: starting tasklist took ~0.8 s, and the Saves tab asks every time it
+        // shows and every time the window gets the focus
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE { return false; }
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut found = false;
+            let mut ok = Process32FirstW(snap, &mut e);
+            while ok != 0 {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(GAME_EXE) { found = true; break; }
+                ok = Process32NextW(snap, &mut e);
+            }
+            CloseHandle(snap);
+            found
+        }
     }
     #[cfg(not(windows))]
     { command("pgrep").args(["-x", GAME_EXE]).output().map(|o| o.status.success()).unwrap_or(false) }

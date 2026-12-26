@@ -532,7 +532,7 @@
       <div class="side-rows">
         <button class="side-row" type="button" data-tab="mods"><b>Mods</b><span id="row-mods"></span></button>
         <button class="side-row" type="button" data-tab="dlc"><b>DLC</b><span id="row-dlc"></span></button>
-        <button class="side-row" type="button" data-open="save"><b>Saves</b><span>Open folder</span></button>
+        <button class="side-row" type="button" data-tab="saves"><b>Saves</b><span>Import, export</span></button>
         <button class="side-row" type="button" data-open="logs"><b>Logs</b><span>Open folder</span></button>
         <button class="side-row" type="button" id="free-btn"><b id="row-free-label">Free up space</b><span id="row-free"></span></button>      </div>
     </aside>
@@ -550,6 +550,7 @@
           <button type="button" role="tab" data-tab="overview" aria-selected="true">Overview</button>
           <button type="button" role="tab" data-tab="shots" aria-selected="false">Screenshots</button>
           <button type="button" role="tab" data-tab="mods" aria-selected="false" id="tab-mods">Mods<span class="tab-dot" id="tab-mods-dot" aria-hidden="true" hidden></span></button>
+          <button type="button" role="tab" data-tab="saves" aria-selected="false">Saves</button>
           <button type="button" role="tab" data-tab="dlc" aria-selected="false">DLC</button>
         </div>
       </div>
@@ -597,6 +598,20 @@
         <div class="list-block">
           <span class="list-label" id="mod-list-label" hidden>All mods</span>
           <ul class="list-card" id="mod-list"></ul>
+        </div>
+      </div>
+
+      <div class="tab-body" data-panel="saves" hidden>
+        <div class="sv-warn" id="sv-running" role="status" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5h.01" stroke-linecap="round"/></svg><span>The game is running. Close it to import saves.</span></div>
+        <div class="fixed-line" id="sv-done" role="status"></div>
+        <div class="panel-head"><span>Saves change the next time you play.</span><span class="panel-actions"><button class="btn small primary" type="button" id="sv-import">Import</button><button class="btn small" type="button" id="sv-export-all">Export all</button><button class="btn small" type="button" data-open="save">Open folder</button></span></div>
+        <div class="list-block">
+          <span class="list-label">Diary</span>
+          <ul class="list-card" id="sv-slots"></ul>
+        </div>
+        <div class="list-block" id="sv-auto-block" hidden>
+          <span class="list-label">Autosave (one for all slots)</span>
+          <ul class="list-card" id="sv-auto"></ul>
         </div>
       </div>
 
@@ -730,6 +745,49 @@
     <span class="spacer" id="report-gap3" hidden></span>
     <button class="btn primary" type="button" id="report-go">Next</button>
   </div>
+</dialog>
+
+<dialog id="sv-src-dlg" aria-labelledby="sv-src-title">
+  <h2 id="sv-src-title">Import a save <span class="sv-step">1 of 2</span></h2>
+  <div class="sv-src" id="sv-src" role="radiogroup" aria-label="From"></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="sv-src-no">Cancel</button><button class="btn primary" type="button" id="sv-src-go">Choose</button></div>
+</dialog>
+
+<dialog id="sv-pick-dlg" aria-labelledby="sv-pick-title">
+  <h2 id="sv-pick-title">Import a save <span class="sv-step">2 of 2</span></h2>
+  <div class="sv-prev"><span class="sv-n" id="sv-prev-n" aria-hidden="true"></span><span><b id="sv-prev-name"></b><small id="sv-prev-line"></small></span></div>
+  <div id="sv-which-box" hidden><span class="sv-q">Which save</span><div class="picks sv-picks" id="sv-which" role="group" aria-label="Which save"></div></div>
+  <span class="sv-q">Put it in</span>
+  <div class="picks sv-picks" id="sv-target" role="group" aria-label="Slot"></div>
+  <div id="sv-also-box"><span class="sv-q">Also replace</span>
+    <div class="sv-checks">
+      <label id="sv-auto-row"><input type="checkbox" id="sv-auto-on"> <span>The Autosave <small id="sv-auto-note"></small></span></label>
+      <label id="sv-sys-row"><input type="checkbox" id="sv-sys-on"> <span>System data <small>shared by all slots</small></span></label>
+    </div>
+  </div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="sv-pick-back">Back</button><span class="spacer"></span><button class="btn primary" type="button" id="sv-pick-go">Import</button></div>
+</dialog>
+
+<dialog id="sv-replace-dlg" aria-labelledby="sv-replace-title">
+  <h2 id="sv-replace-title">Replace slot 1?</h2>
+  <div class="sv-swap"><div><b id="sv-old-name"></b><small id="sv-old-line"></small></div><span aria-hidden="true">&rarr;</span><div><b id="sv-new-name"></b><small id="sv-new-line"></small></div></div>
+  <p id="sv-replace-also"></p>
+  <p>This can't be undone. Export it first to keep a copy.</p>
+  <div class="dialog-buttons"><button class="btn" type="button" id="sv-replace-no" autofocus>Cancel</button><button class="btn danger" type="button" id="sv-replace-yes">Replace</button></div>
+</dialog>
+
+<dialog id="sv-del-dlg" aria-labelledby="sv-del-title">
+  <h2 id="sv-del-title">Delete slot 1?</h2>
+  <p id="sv-del-text"></p>
+  <p class="sv-fine" id="sv-del-auto"></p>
+  <div class="dialog-buttons"><button class="btn" type="button" id="sv-del-no" autofocus>Cancel</button><button class="btn danger" type="button" id="sv-del-yes">Delete</button></div>
+</dialog>
+
+<dialog id="sv-err-dlg" aria-labelledby="sv-err-title">
+  <h2 id="sv-err-title">Can't import this</h2>
+  <div class="sv-err"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01" stroke-linecap="round"/></svg>
+    <div><p id="sv-err-text"></p></div></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="sv-err-ok">Close</button><button class="btn primary" type="button" id="sv-err-back">Choose another</button></div>
 </dialog>
 
 <dialog id="move-dlg" aria-labelledby="move-title">

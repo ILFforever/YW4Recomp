@@ -676,12 +676,12 @@ pub fn play(app: tauri::AppHandle, install: String, mods: Option<bool>, on_play:
 
 /// The folder that holds game.ini: the game's own folder (work\build, game, or the install itself). The game reads
 /// relative paths in it from there (game_ini.c), so the launcher must too.
-fn game_ini_dir(install: &str) -> PathBuf {
+pub(crate) fn game_ini_dir(install: &str) -> PathBuf {
     exe(install).parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(install))
 }
 
 /// A path from game.ini (`key`, relative to game.ini's folder or absolute), if game.ini has it.
-fn game_ini_path(install: &str, key: &str) -> Option<PathBuf> {
+pub(crate) fn game_ini_path(install: &str, key: &str) -> Option<PathBuf> {
     let dir = game_ini_dir(install);
     let ini = std::fs::read_to_string(dir.join("game.ini")).ok()?;
     let rel = ini.lines().find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))?.trim().to_string();
@@ -701,7 +701,7 @@ fn newest_log(install: &str, since: std::time::SystemTime) -> Option<PathBuf> {
 }
 
 /// A zip that stores its files (no compression): a report is a few text files and a small save.
-fn stored_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn stored_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     fn crc32(d: &[u8]) -> u32 {
         let mut c = 0xFFFF_FFFFu32;
         for &b in d {
@@ -1053,7 +1053,7 @@ pub fn make_shortcuts(state: State) -> Result<(), String> {
 }
 
 /// Where the saves and settings.ini live for `saves` ("install" or "appdata").
-fn saves_place(install: &Path, saves: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn saves_place(install: &Path, saves: &str) -> (PathBuf, PathBuf) {
     if saves == "appdata" {
         let base = platform::data_dir();
         (base.join("save"), base.join("settings.ini"))

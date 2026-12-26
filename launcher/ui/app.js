@@ -36,7 +36,11 @@ if (LINUX) document.querySelectorAll('#hero .slide.win-only').forEach((img) => i
 // anything was pressed (owner, 2026-11-19)
 document.body.classList.add('pointer');
 document.addEventListener('pointerdown', () => document.body.classList.add('pointer'), true);
-document.addEventListener('keydown', () => document.body.classList.remove('pointer'), true);
+// only keys that move or press a control: Shift, Ctrl, Alt and letters must not draw a ring (owner, 2026-12-13)
+const NAV_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', 'Home', 'End']);
+document.addEventListener('keydown', (e) => {
+  if (NAV_KEYS.has(e.key)) document.body.classList.remove('pointer');
+}, true);
 
 // ---- screens: one shown at a time; the setup ones light up their step in the top bar
 const STEPS = ['files', 'check', 'options', 'build', 'play'];
@@ -892,8 +896,8 @@ let inst = null;  // the launcher's state of the install (Rust: ready.rs, %AppDa
 
 // What's new: written for each release (the launcher ships with the notes of the version it builds)
 const NEWS = {
-  version: '1.7.1',
-  items: ['Fixed: in 1.7.0 no button worked and updates could go to another install folder', 'Dark mode: one switch in Settings turns any theme dark, the game\'s overlay too', 'Play any game version: Update game from file takes any game update zip, older ones too', 'Check for updates switch: off stops new game offers, Check now still works', 'Settings is one page with search (Ctrl+F) and group chips', 'Options: Intel XeSS switch (Windows) to skip its download'],
+  version: '1.8.0',
+  items: ['Saves tab: your Diary slots and the Autosave, with name, play time and date', 'Import a save from a zip, a Switch save folder or an emulator on this PC', 'Export one slot or everything to a zip', 'PS4 saves are converted while importing (experimental)'],
 };
 
 function showNews(version, items) {
@@ -948,6 +952,7 @@ function shotButton(path) {
 function showTab(name) {
   document.querySelectorAll('.tabs [data-tab]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
   document.querySelectorAll('.ready [data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== name; });
+  if (name === 'saves') loadSaves();
 }
 document.querySelectorAll('.ready [data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -2024,3 +2029,194 @@ $('welcome-close').addEventListener('click', closeWelcome);
     welcome.showModal();
   } else offerAfterWelcome();
 })();
+
+
+// ---- Saves tab (saves.rs): the Diary slots, import from a zip / a folder / an emulator, export to a zip.
+// Nothing keeps a backup: Import asks before it replaces anything, and Export is how a player keeps a copy.
+let svInfo = null;                       // saves_list: slots, the Autosave, whether the game runs
+const sv = { found: [], insp: null, set: 0, target: 1, pending: null };
+const svEl = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const svArgs = () => ({ install: inst.install, saves: inst.saves || 'install' });
+
+function svSlotRow(s) {
+  const li = svEl('li', 'sv-row' + (s.used ? '' : ' sv-empty'));
+  li.append(svEl('span', 'sv-n', String(s.n)));
+  const info = svEl('span', 'sv-info');
+  const b = svEl('b', null, s.name);
+  if (s.last) b.append(svEl('span', 'use-tag used', 'Last played'));
+  info.append(b);
+  if (s.line) info.append(svEl('small', null, s.line));
+  li.append(info);
+  if (s.used) {
+    const acts = svEl('span', 'sv-acts');
+    const x = svEl('button', 'btn small', 'Export');
+    x.type = 'button'; x.setAttribute('aria-label', 'Export slot ' + s.n);
+    x.addEventListener('click', () => svExport(s.n));
+    const del = svEl('button', 'btn small sv-del', 'Delete');
+    del.type = 'button'; del.setAttribute('aria-label', 'Delete slot ' + s.n);
+    del.disabled = !!(svInfo && svInfo.running);
+    del.addEventListener('click', () => svDelete(s));
+    acts.append(x, del); li.append(acts);
+  }
+  return li;
+}
+
+async function loadSaves(done) {
+  if (!inst || !invoke) return;
+  let info;
+  try { info = await invoke('saves_list', svArgs()); } catch (e) { popup('Saves', String(e)); return; }
+  svInfo = info;
+  $('sv-done').textContent = done || '';
+  $('sv-running').hidden = !info.running;
+  $('sv-import').disabled = info.running;
+  const slots = $('sv-slots');
+  slots.replaceChildren(...info.slots.map(svSlotRow));
+  const ab = $('sv-auto-block'), au = $('sv-auto');
+  ab.hidden = !info.autosave;
+  au.replaceChildren();
+  if (info.autosave) {
+    const a = info.autosave;
+    const li = svEl('li', 'sv-row sv-auto');
+    li.append(svEl('span', 'sv-n', 'A'));
+    const i = svEl('span', 'sv-info');
+    i.append(svEl('b', null, a.name + ' \u00b7 slot ' + a.owner + "'s game"));
+    if (a.line) i.append(svEl('small', null, a.line));
+    li.append(i);
+    const acts = svEl('span', 'sv-acts');
+    const x = svEl('button', 'btn small', 'Export');
+    x.type = 'button'; x.setAttribute('aria-label', 'Export the Autosave with slot ' + a.owner);
+    x.addEventListener('click', () => svExport(a.owner));
+    acts.append(x); li.append(acts); au.append(li);
+  }
+}
+window.addEventListener('focus', () => { const p = document.querySelector('[data-panel="saves"]'); if (p && !p.hidden) loadSaves($('sv-done').textContent); });
+
+async function svExport(slot) {
+  try {
+    const p = await invoke('saves_export', { ...svArgs(), slot: slot || null });
+    if (p) $('sv-done').textContent = 'Exported to ' + p;
+  } catch (e) { popup('Export', String(e)); }
+}
+$('sv-export-all').addEventListener('click', () => svExport(null));
+
+function svError(text, canBack) {
+  $('sv-err-text').textContent = text;
+  $('sv-err-title').textContent = canBack ? "Can't import this" : 'The import stopped';
+  $('sv-err-back').hidden = !canBack;
+  $('sv-err-dlg').showModal();
+}
+$('sv-err-ok').addEventListener('click', () => { $('sv-err-dlg').close(); invoke('saves_cleanup'); });
+$('sv-err-back').addEventListener('click', () => { $('sv-err-dlg').close(); $('sv-src-dlg').showModal(); });
+
+// step 1: where from
+$('sv-import').addEventListener('click', async () => {
+  if (!svInfo || svInfo.running) return;
+  try { sv.found = await invoke('saves_find_emulators'); } catch (e) { sv.found = []; }
+  const opts = [
+    { v: 'zip', b: 'From YW4 Recomp', s: 'A save zip you exported from this launcher' },
+    { v: 'folder', b: 'From a Switch', s: 'A save folder copied off your console' },
+    ...sv.found.map((f, i) => ({ v: 'emu' + i, b: 'From ' + f.label, s: f.line })),
+  ];
+  const box = $('sv-src');
+  box.replaceChildren(...opts.map((o, i) => {
+    const l = svEl('label');
+    const r = svEl('input'); r.type = 'radio'; r.name = 'sv-src'; r.value = o.v; r.checked = i === 0;
+    const t = svEl('span'); t.append(svEl('b', null, o.b), svEl('small', null, o.s));
+    l.append(r, t); return l;
+  }));
+  $('sv-src-dlg').showModal();
+});
+$('sv-src-no').addEventListener('click', () => { $('sv-src-dlg').close(); invoke('saves_cleanup'); });
+$('sv-src-go').addEventListener('click', async () => {
+  const v = document.querySelector('#sv-src input:checked').value;
+  let path, from;
+  if (v === 'zip' || v === 'folder') {
+    path = await invoke('saves_choose', { kind: v });
+    from = v === 'zip' ? 'Zip' : 'Folder';
+    if (!path) return;
+  } else { const f = sv.found[Number(v.slice(3))]; path = f.path; from = f.label; }
+  $('sv-src-dlg').close();
+  try { sv.insp = await invoke('saves_inspect', { path, from }); } catch (e) { svError(String(e), true); return; }
+  sv.set = 0;
+  const free = svInfo.slots.find((s) => !s.used);
+  sv.target = free ? free.n : 1;
+  $('sv-auto-on').checked = false; $('sv-sys-on').checked = false;
+  svPick();
+});
+
+// step 2: which slot, and what else to replace
+function svPick() {
+  const insp = sv.insp, set = insp.sets[sv.set];
+  $('sv-prev-n').textContent = (set.name[0] || '?').toUpperCase();
+  $('sv-prev-name').textContent = set.name;
+  $('sv-prev-line').textContent = set.line + ' \u00b7 ' + insp.from + (set.ps4 ? ' \u00b7 PS4 save, converted on import' : '');
+  const which = $('sv-which');
+  $('sv-which-box').hidden = insp.sets.length < 2;
+  which.replaceChildren(...insp.sets.map((x) => {
+    const b = svEl('button', 'pick', x.n + ' \u00b7 ' + x.name); b.type = 'button';
+    b.setAttribute('aria-pressed', String(x.index === sv.set));
+    b.addEventListener('click', () => { sv.set = x.index; $('sv-auto-on').checked = false; svPick(); });
+    return b;
+  }));
+  $('sv-target').replaceChildren(...svInfo.slots.map((s) => {
+    const b = svEl('button', 'pick', s.n + ' \u00b7 ' + s.name); b.type = 'button';
+    b.setAttribute('aria-pressed', String(s.n === sv.target));
+    b.addEventListener('click', () => { sv.target = s.n; svPick(); });
+    return b;
+  }));
+  const hasAuto = insp.autosave === sv.set, hasSys = insp.system && !set.ps4;  // system data is the console's: never from a PS4
+  $('sv-auto-row').hidden = !hasAuto; $('sv-sys-row').hidden = !hasSys;
+  if (!hasAuto) $('sv-auto-on').checked = false;
+  $('sv-auto-note').textContent = svInfo.autosave ? "now slot " + svInfo.autosave.owner + "'s" : 'none yet';
+  $('sv-also-box').hidden = !hasAuto && !hasSys;
+  if (!$('sv-pick-dlg').open) $('sv-pick-dlg').showModal();
+}
+$('sv-pick-back').addEventListener('click', () => { $('sv-pick-dlg').close(); $('sv-src-dlg').showModal(); });
+$('sv-pick-go').addEventListener('click', () => {
+  const insp = sv.insp, set = insp.sets[sv.set], slot = svInfo.slots[sv.target - 1];
+  const auto = !$('sv-auto-row').hidden && $('sv-auto-on').checked, sys = !$('sv-sys-row').hidden && $('sv-sys-on').checked;
+  sv.pending = { auto, sys };
+  const loses = [];
+  if (auto && svInfo.autosave) loses.push('The Autosave (now slot ' + svInfo.autosave.owner + "'s) is replaced.");
+  if (sys && svInfo.system) loses.push('System data is replaced.');
+  if (!slot.used && !loses.length) { svRun(); return; }
+  $('sv-pick-dlg').close();
+  $('sv-replace-title').textContent = slot.used ? 'Replace slot ' + sv.target + '?' : 'Replace saved data?';
+  document.querySelector('.sv-swap').hidden = !slot.used;
+  $('sv-old-name').textContent = slot.name; $('sv-old-line').textContent = slot.line;
+  $('sv-new-name').textContent = set.name; $('sv-new-line').textContent = set.line;
+  $('sv-replace-also').textContent = loses.join(' ');
+  $('sv-replace-also').hidden = !loses.length;
+  $('sv-replace-dlg').showModal();
+});
+$('sv-replace-no').addEventListener('click', () => { $('sv-replace-dlg').close(); $('sv-pick-dlg').showModal(); });
+$('sv-replace-yes').addEventListener('click', () => { $('sv-replace-dlg').close(); svRun(); });
+
+async function svRun() {
+  const { auto, sys } = sv.pending;
+  $('sv-pick-dlg').close();
+  let msg;
+  try {
+    msg = await invoke('saves_import', { ...svArgs(), source: sv.insp.source, set: sv.set, target: sv.target, autosave: auto, system: sys });
+  } catch (e) { svError(String(e), false); return; }
+  await loadSaves(msg);
+}
+
+// Delete a slot: a confirm first, nothing is kept (the Autosave stays, as in the game)
+let svDel = null;
+function svDelete(s) {
+  svDel = s;
+  $('sv-del-title').textContent = 'Delete slot ' + s.n + '?';
+  $('sv-del-text').textContent = s.name + ', ' + s.line.split(' \u00b7 ')[0] + ". This can't be undone. Export it first to keep a copy.";
+  const a = svInfo.autosave && svInfo.autosave.owner === s.n;
+  $('sv-del-auto').textContent = a ? "The Autosave (this slot's game) is kept." : '';
+  $('sv-del-auto').hidden = !a;
+  $('sv-del-dlg').showModal();
+}
+$('sv-del-no').addEventListener('click', () => $('sv-del-dlg').close());
+$('sv-del-yes').addEventListener('click', async () => {
+  $('sv-del-dlg').close();
+  let msg;
+  try { msg = await invoke('saves_delete', { ...svArgs(), slot: svDel.n }); } catch (e) { popup('Delete', String(e)); return; }
+  await loadSaves(msg);
+});
