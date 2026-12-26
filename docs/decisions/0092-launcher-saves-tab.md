@@ -39,9 +39,9 @@ and **System data**.
    fails the old folder goes back. A crash in the last few renames is the one window left.
 4. **The game must be closed.** It journals its saves (decision 0084) and would undo or overwrite our change; the
    Import button is off and a note shows while `yw4.exe` runs. Export still works.
-5. **Zips are read only when stored (not compressed).** The launcher's own exports are stored. Reading compressed zips
-   needs an inflate library, a new dependency; a compressed zip gets a message to unzip it and pick the folder.
-   Ask before adding `zip` or `flate2` if Explorer-made zips matter.
+5. **Any normal zip opens**, the launcher's own (stored) and compressed ones (Explorer's): people drop whatever they
+   have (owner, 2026-12-26). Inflating uses `flate2` (MIT/Apache-2.0), already in the build through Tauri. Each file's
+   size and CRC are checked; a zip with a password or another packing gets a message to unzip it and drop the folder.
 6. **Checks before import:** `HEADERSAVE` must start with the Level-5 magic `ee ff f2 10` and be long enough for its
    two records, `USERDATA00` must not be empty. Names the game's slot pager prefixed (`1/5 Nate`) show without it.
 7. **Layout of the files:** slot 1 is the user folder, slot *n* is `SLOTnn` inside it, as the runtime reads them. The

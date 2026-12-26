@@ -897,7 +897,7 @@ let inst = null;  // the launcher's state of the install (Rust: ready.rs, %AppDa
 // What's new: written for each release (the launcher ships with the notes of the version it builds)
 const NEWS = {
   version: '1.8.0',
-  items: ['Saves tab: your Diary slots and the Autosave, with name, play time and date', 'Import a save: drop a launcher zip or a save folder in, or pick an emulator save found on this PC', 'Export one slot or everything to a zip', 'PS4 saves are converted while importing (experimental)'],
+  items: ['Saves tab: your Diary slots and the Autosave, with name, play time and date', 'Import a save: drop a zip or a save folder in, or pick an emulator save found on this PC', 'Export one slot or everything to a zip', 'PS4 saves are converted while importing (experimental)'],
 };
 
 function showNews(version, items) {

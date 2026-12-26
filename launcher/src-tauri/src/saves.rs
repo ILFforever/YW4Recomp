@@ -314,41 +314,53 @@ fn inspect_root(root: &Path) -> Result<Inspect, String> {
     Ok(Inspect { source: root.display().to_string(), sets: out, autosave, system: file_len(&data_file(root, "SYSTEM")) > 0, from: String::new() })
 }
 
-// ---- zip reading: stored files only (the launcher's own exports); no new dependency for deflate
+// ---- zip reading: stored files (the launcher's own exports) and deflated ones (Explorer's and most other zips)
 
 fn le16(d: &[u8], i: usize) -> usize { u16::from_le_bytes([d[i], d[i + 1]]) as usize }
 fn le32(d: &[u8], i: usize) -> usize { u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]) as usize }
 
 fn staging() -> PathBuf { platform::data_dir().join("import-tmp") }
 
-fn unzip_stored(zip: &Path, to: &Path) -> Result<(), String> {
+/// Unpacks `zip` into `to`. True when nothing in it is compressed, as in the launcher's own exports.
+fn unzip(zip: &Path, to: &Path) -> Result<bool, String> {
     let d = std::fs::read(zip).map_err(|e| format!("Can't read {}: {e}", zip.display()))?;
     let eocd = (0..d.len().saturating_sub(21)).rev().take(70000).find(|&i| d[i..i + 4] == [0x50, 0x4b, 5, 6])
         .ok_or("This isn't a zip file.")?;
     let (count, mut at) = (le16(&d, eocd + 10), le32(&d, eocd + 16));
     let _ = std::fs::remove_dir_all(to);
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    let mut total = 0usize;
+    let (mut total, mut stored) = (0usize, true);
     for _ in 0..count {
         if at + 46 > d.len() || d[at..at + 4] != [0x50, 0x4b, 1, 2] { return Err("The zip is damaged.".into()); }
-        let (method, size, nlen, xlen, clen, lh) = (le16(&d, at + 10), le32(&d, at + 24), le16(&d, at + 28), le16(&d, at + 30), le16(&d, at + 32), le32(&d, at + 42));
+        let (flags, method, crc, packed) = (le16(&d, at + 8), le16(&d, at + 10), le32(&d, at + 16) as u32, le32(&d, at + 20));
+        let (size, nlen, xlen, clen, lh) = (le32(&d, at + 24), le16(&d, at + 28), le16(&d, at + 30), le16(&d, at + 32), le32(&d, at + 42));
         let name = String::from_utf8_lossy(d.get(at + 46..at + 46 + nlen).ok_or("The zip is damaged.")?).replace('\\', "/");
         at += 46 + nlen + xlen + clen;
         if name.ends_with('/') { continue; }
-        if method != 0 {
-            return Err("This zip is compressed, and the launcher only opens zips it made itself. Unzip it and drop the folder here instead.".into());
-        }
+        if flags & 1 != 0 { return Err("This zip has a password. Unzip it and drop the folder here instead.".into()); }
+        if method != 0 && method != 8 { return Err("This zip is packed in a way the launcher can't open. Unzip it and drop the folder here instead.".into()); }
         if name.starts_with('/') || name.split('/').any(|p| p == ".." || p.contains(':')) { return Err("The zip has a file name that isn't allowed.".into()); }
         if lh + 30 > d.len() { return Err("The zip is damaged.".into()); }
         let start = lh + 30 + le16(&d, lh + 26) + le16(&d, lh + 28);
-        let body = d.get(start..start + size).ok_or("The zip is cut short.")?;
+        let raw = d.get(start..start + packed).ok_or("The zip is cut short.")?;
         total += size;
         if total > 400 << 20 { return Err("The zip is too big for a save.".into()); }
+        let body = if method == 8 {
+            use std::io::Read;
+            stored = false;
+            let mut out = Vec::new();
+            // one byte past the size it says: a file that unpacks to more is caught below, not unpacked whole
+            flate2::read::DeflateDecoder::new(raw).take(size as u64 + 1).read_to_end(&mut out).map_err(|_| "The zip is damaged.")?;
+            out
+        } else { raw.to_vec() };
+        let mut sum = flate2::Crc::new();
+        sum.update(&body);
+        if body.len() != size || sum.sum() != crc { return Err("The zip is damaged.".into()); }
         let dst = to.join(&name);
         if let Some(p) = dst.parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
         std::fs::write(&dst, body).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    Ok(stored)
 }
 
 /// Opens the file or folder picker; the path, or None when it was cancelled. kind: "file" or "folder" (Windows has no
@@ -375,11 +387,11 @@ fn save_start(p: &Path) -> PathBuf {
     if part(dir) { dir.parent().unwrap_or(dir).to_path_buf() } else { dir.to_path_buf() }
 }
 
-/// Where a save comes from, for the popup: the PS4 by its format, an emulator by its folder's name, a zip or a folder
-/// of ours, else a Switch (an emulator's save copied elsewhere is the same files, so it says Switch too).
-fn source_name(root: &Path, zip: bool, ps4: bool) -> &'static str {
+/// Where a save comes from, for the popup: the PS4 by its format, an emulator by its folder's name, a zip (`ours`: not
+/// compressed) or a folder of ours, else a Switch (an emulator's save copied elsewhere is the same files, so it says Switch too).
+fn source_name(root: &Path, ours: bool, ps4: bool) -> &'static str {
     if ps4 { return "PS4"; }
-    if zip { return "YW4 Recomp"; }
+    if ours { return "YW4 Recomp"; }
     for c in root.components() {
         let c = c.as_os_str().to_string_lossy().to_lowercase();
         for (dir, label) in EMULATORS.iter().copied().chain([("ryujinx", "Ryujinx"), (DEFAULT_USER, "YW4 Recomp")]) {
@@ -397,14 +409,15 @@ pub async fn saves_inspect(path: String) -> Result<Inspect, String> {
         let p = PathBuf::from(&path);
         let bin = p.extension().map_or(false, |e| e.eq_ignore_ascii_case("bin"));
         let zip = p.is_file() && !bin;
+        let mut ours = false;
         let start = if zip {
             let to = staging().join("zip");
-            unzip_stored(&p, &to)?;
+            ours = unzip(&p, &to)?;
             to
         } else if p.exists() { save_start(&p) } else { return Err(format!("{path} isn't there.")); };
         let root = find_root(&start).ok_or_else(|| format!("No Yo-kai Watch 4 save in {path}.\nA save has a USERDATA00 folder and a HEADERSAVE folder with a data.bin in each."))?;
         let mut found = inspect_root(&root)?;
-        found.from = source_name(&root, zip, found.sets.iter().any(|s| s.ps4)).to_string();
+        found.from = source_name(&root, ours, found.sets.iter().any(|s| s.ps4)).to_string();
         Ok(found)
     }).await.map_err(|e| e.to_string())?
 }
@@ -695,7 +708,7 @@ mod tests {
         let zip = src.parent().unwrap().join("x.zip");
         std::fs::write(&zip, stored_zip(&files)).unwrap();
         let out = tmp("unzip");
-        unzip_stored(&zip, &out).unwrap();
+        unzip(&zip, &out).unwrap();
         let root = find_root(&out).unwrap();
         let info = inspect_root(&root).unwrap();
         assert_eq!(info.sets.len(), 1);
@@ -858,16 +871,33 @@ mod tests {
     }
 
     #[test]
-    fn compressed_zip_is_refused_with_a_reason() {
+    fn compressed_zip_opens() {
+        use std::io::Write;
         let d = tmp("deflate");
-        // a zip entry with method 8 (deflate): hand-made header
-        let mut z = stored_zip(&[("a/b.txt".into(), b"hello".to_vec())]);
-        let cd = z.windows(4).position(|w| w == [0x50, 0x4b, 1, 2]).unwrap();
-        z[cd + 10] = 8;
+        // our own zip with its one file's body swapped for a deflated one: sizes and method patched in the directory
+        let text = b"hello hello hello hello hello hello".to_vec();
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(&text).unwrap();
+        let packed = enc.finish().unwrap();
+        let z = stored_zip(&[("a/b.txt".into(), text.clone())]);
+        let at = |sig: [u8; 4]| z.windows(4).position(|w| w == sig).unwrap();
+        let (body, cd) = (30 + le16(&z, 26) + le16(&z, 28), at([0x50, 0x4b, 1, 2]));
+        let mut c = [&z[..body], &packed[..], &z[cd..]].concat();
+        let ncd = body + packed.len();
+        c[ncd + 10] = 8;
+        c[ncd + 20..ncd + 24].copy_from_slice(&(packed.len() as u32).to_le_bytes());
+        let eocd = c.windows(4).position(|w| w == [0x50, 0x4b, 5, 6]).unwrap();
+        c[eocd + 16..eocd + 20].copy_from_slice(&(ncd as u32).to_le_bytes());
         let p = d.join("c.zip");
-        std::fs::write(&p, z).unwrap();
-        let e = unzip_stored(&p, &d.join("o")).unwrap_err();
-        assert!(e.contains("compressed"), "{e}");
+        std::fs::write(&p, &c).unwrap();
+        assert!(!unzip(&p, &d.join("o")).unwrap());
+        assert_eq!(std::fs::read(d.join("o/a/b.txt")).unwrap(), text);
+        // damaged (checksum), with a password, a size that lies: refused
+        let bad = |i: usize, v: u8| { let mut b = c.clone(); b[i] = v; std::fs::write(&p, b).unwrap(); unzip(&p, &d.join("o")).unwrap_err() };
+        assert!(bad(ncd + 16, c[ncd + 16] ^ 1).contains("damaged"));
+        assert!(bad(ncd + 8, 1).contains("password"));
+        assert!(bad(ncd + 24, 5).contains("damaged"));
+        assert!(bad(ncd + 10, 12).contains("can't open"));
         std::fs::remove_dir_all(d).ok();
     }
 }
