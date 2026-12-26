@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="Platform: Windows, Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational">
   <img alt="Graphics" src="https://img.shields.io/badge/graphics-Vulkan-ac162c">
-  <img alt="Version: 2.3.1" src="https://img.shields.io/badge/version-2.3.1-blue">
+  <img alt="Version: 2.5.0" src="https://img.shields.io/badge/version-2.5.0-blue">
   <a href="https://discord.gg/95fKpSVup2"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat&logo=discord&logoColor=white"></a>
   <a href="https://buymeacoffee.com/ilfforever"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ilfforever-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black"></a>
 </p>
