@@ -134,7 +134,8 @@ first; `python tools/relay/test_relay.py` tests each):
   same protocol and tests; per packet 30 us on Singapore's ARM core (Python: about 72) and 43 us on the US East
   Micro (`tools/relay/loadtest.py`). Estimated: about 250 two-player mission rooms on one Singapore core, 20-25 on
   the Micro (its 1/8 CPU). The keepalive pauses while the machine's traffic shows people playing. Singapore is
-  2 OCPU / 12 GB (the free maximum: 2 OCPU, 12 GB per account, home region only).
+  2 OCPU / 12 GB then. Measured on 2026-12-13: 4 cores (Neoverse-N1) and 24 GB RAM, 1.3 GB used, CPU idle, the relay
+  using 3 MB and 0% CPU after 19 days. The per-core estimate above still holds; there are now four cores.
 - **Server names** (2026-11-20): the game looks up `yw4-us.duckdns.org` and `yw4-sg.duckdns.org` (DuckDNS, the
   owner's account; repointed with its update link and the account's token), so a server can move to another machine
   without a game update. A name that can't be looked up falls back to the address built into the game (`known[]` in
