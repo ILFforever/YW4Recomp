@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import struct
 import unittest
+from unittest import mock
 
 from recomp import function
 
@@ -102,6 +103,48 @@ class DiscoverTest(unittest.TestCase):
         fn = function.discover(c, 0, {0})
         with self.assertRaises(ValueError):
             function.emit_function(c, fn, {0}, at_hooks={0: ("my_guard", 0x40)})
+
+
+class FewCallsRegisters(unittest.TestCase):
+    """YW4_CACHE_REGISTERS=few (decision 0035): registers in locals only where calls are rare."""
+
+    ADD = 0x91000400  # add x0, x0, #1
+
+    def emit(self, *words, mode="few", entries=(0,)):
+        c = code(*words)
+        fn = function.discover(c, 0, set(entries))
+        with mock.patch.object(function, "CACHE_REGISTERS", mode):
+            return [l.strip() for l in function.emit_function(c, fn, set(entries)).split("\n")]
+
+    def test_without_calls_it_loads_once_and_writes_back_at_the_return(self):
+        lines = self.emit(*[self.ADD] * 40, 0xD65F03C0)
+        self.assertIn("uint64_t rx0 = ctx->x[0];", lines)
+        self.assertIn("{ ctx->x[0] = rx0; return; }", lines)
+        self.assertEqual(sum("ctx->x[0]" in l for l in lines), 2)
+
+    def test_a_loop_reads_memory_again_each_time_round(self):
+        # 40 adds ; cbnz x0, back to 4 ; ret
+        lines = self.emit(*[self.ADD] * 40, 0xB5000000 | ((4 - 160) // 4 & 0x7FFFF) << 5, 0xD65F03C0)
+        self.assertEqual(lines[lines.index("L_4:") + 1], function.BARRIER)
+
+    def test_a_rare_call_gets_the_registers_and_they_are_read_again(self):
+        lines = self.emit(*[self.ADD] * 70, 0xD63F0020, 0xD65F03C0)  # blr x1
+        call = next(l for l in lines if "c_->fn(ctx);" in l)
+        before, after = call.split("c_->fn(ctx);")
+        self.assertIn("ctx->x[0] = rx0;", before)
+        self.assertIn("ctx->x[30] = rx30;", before)
+        self.assertIn("rx0 = ctx->x[0];", after)
+
+    def test_these_keep_their_registers_in_the_cpustate(self):
+        ret = 0xD65F03C0
+        cases = {"short": [self.ADD, ret],
+                 "call": [self.ADD] * 40 + [0x94000000 | (-40 & 0x3FFFFFF), ret],
+                 "indirect call": [self.ADD] * 40 + [0xD63F0020, ret],
+                 "exclusive": [self.ADD] * 40 + [0xC85F7C20, ret]}  # ldxr x0, [x1]
+        for name, words in cases.items():
+            with self.subTest(name):
+                self.assertFalse(any("rx0" in l for l in self.emit(*words)))
+        self.assertFalse(any("rx0" in l for l in self.emit(*[self.ADD] * 40, ret, mode="0")))
 
 
 if __name__ == "__main__":

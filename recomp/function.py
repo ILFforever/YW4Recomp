@@ -404,12 +404,15 @@ class EmitStats:
 # locals are reloaded after a call returns. Within the function the host compiler can then
 # keep guest registers in host registers instead of loading and storing them for every
 # instruction (550 ARM instructions of main+0xa77390 were ~12,800 x86 ones before).
-# Off (decision 0035): measured slower (main thread 9.3-9.8 ms against 8.0 ms per frame: the write-back
-# and reload around every call cost more than the locals save) and it hung the game at start-up in 2 of
-# 6 runs (threads waiting on each other, two running: most likely a wait loop whose memory read the
-# compiler moved out of the loop once nothing else in the loop touched memory). YW4_CACHE_REGISTERS=1
-# turns it on for experiments; it would need a compiler barrier at every loop's back edge first.
-CACHE_REGISTERS = os.environ.get("YW4_CACHE_REGISTERS", "0") == "1"
+# In every function (YW4_CACHE_REGISTERS=1, decision 0035) that was slower: the write-back and reload around
+# every call cost more than the locals save. "few" does it only in functions with at most one call per
+# CALL_EVERY instructions. 0 turns it off.
+CACHE_REGISTERS = os.environ.get("YW4_CACHE_REGISTERS", "0")
+CALL_EVERY = 64
+CACHE_MIN = 32  # instructions: a shorter function has too little to save for its load and write-back
+# At every backward jump of such a function: a loop that waits for another thread must read memory again each
+# time round, which nothing else in it asks the compiler for once its registers are locals.
+BARRIER = '__asm__ volatile("" ::: "memory");'
 REG_REF = re.compile(r"ctx->(x\[(\d+)\]|v\[(\d+)\]|sp\b|nzcv\b)")
 CALL = re.compile(r"\b([fs]_[0-9a-f]+)\(ctx\);")
 # runtime functions that take the CPUState and may read or write registers; their statement is
@@ -426,6 +429,13 @@ def local_name(ref: re.Match) -> str:
     if ref.group(3) is not None:
         return f"rv{ref.group(3)}"
     return f"r{kind}"
+
+
+def few_calls(stmts: list[str]) -> bool:
+    """Long stretches without a call (a tail call at the end is fine), and no exclusive pair (locks stay as they were)."""
+    if len(stmts) < CACHE_MIN or any(KERNEL.match(s) or "excl_" in s for s in stmts):
+        return False
+    return CALL_EVERY * sum(bool(CALL.search(s)) or "c_->fn(ctx)" in s for s in stmts) <= len(stmts)
 
 
 def cache_registers(stmts: list[str]) -> tuple[list[str], list[str]] | None:
@@ -489,6 +499,7 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
     order = sorted(fn.body)
     body = fn.body
     labels: set[int] = set()
+    back: set[int] = set()  # labels some jump goes back to
     lines: list[str] = []
     njb = 0
 
@@ -502,6 +513,8 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
         """goto inside the function, tail call into another one."""
         if t in body and (t == fn.entry or t not in entries):
             labels.add(t)
+            if t <= off:
+                back.add(t)
             return f"goto {label(t)};"
         if t in entries:
             return f"TAILCALL({name(t)});"
@@ -581,7 +594,9 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
         out.insert(0, f"int {h}(CPUState *ctx);  /* hook (recomp/overrides.toml) */")
     # registers in locals (decision 0035); not with setjmp (a longjmp back would find stale locals)
     # and not with a hook inside the body (it reads and writes ctx)
-    cached = None if njb or at_hooks or not CACHE_REGISTERS else cache_registers([s for _, s in lines])
+    stmts = [s for _, s in lines]
+    wanted = CACHE_REGISTERS == "1" or CACHE_REGISTERS == "few" and few_calls(stmts)
+    cached = cache_registers(stmts) if wanted and not njb and not at_hooks else None
     if cached is not None:
         decls, stmts = cached
         out += [f"    {d}" for d in decls]
@@ -599,6 +614,8 @@ def emit_function(code: Code, fn: Function, entries: set[int], subgroup=None,
     for off, stmt in lines:
         if off is not None and off in labels:
             out.append(f"{label(off)}:")
+            if cached is not None and off in back:
+                out.append(f"    {BARRIER}")
         out.append(f"    {stmt}")
     out.append("}")
     return "\n".join(out)

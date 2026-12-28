@@ -43,7 +43,7 @@ lists later records that replace a record, or part of it.
 | 0032 | [Temporal anti-aliasing from the game's own motion vectors](0032-taa.md) | accepted | 2026-10-27 |  | `runtime/src/gpu_aa.c`, `runtime/shaders/taa_resolve.frag`, `runtime/shaders/taa_output.frag` |
 | 0033 | [Widescreen: a wider camera, wider screen images, the UI kept 16:9 in the middle](0033-widescreen.md) | accepted | 2026-10-27 |  | `runtime/src/gpu.c`, `runtime/src/gpu_draw.c`, `runtime/src/gpu_post.c`, `runtime/shaders/title_sides.frag` |
 | 0034 | [Host CPU target: a setting, the 2003 baseline by default](0034-host-cpu-target.md) | accepted | 2026-10-28 |  | `recomp/check.py` |
-| 0035 | [Guest registers in local variables: tried, off](0035-register-caching.md) | rejected | 2026-10-28 |  | `recomp/function.py` |
+| 0035 | [Guest registers in local variables: tried twice, parked](0035-register-caching.md) | rejected | 2026-10-28 |  | `recomp/function.py`, `recomp/regcheck.py` |
 | 0036 | [Native skeleton matrices](0036-native-bone-matrices.md) | accepted | 2026-10-28 |  | `runtime/src/bones.c`, `recomp/overrides.toml` |
 | 0037 | [Our own bloom pass (first post-processing pass)](0037-bloom-pass.md) | accepted | 2026-10-28 |  | `runtime/src/bloom.c`, `runtime/src/gpu_post.c`, `runtime/shaders/bloom_bright.frag`, `runtime/shaders/bloom_blur.frag`, `runtime/shaders/bloom_composite.frag` |
 | 0038 | [Our own distance blur pass](0038-distance-blur-pass.md) | accepted | 2026-10-28 |  | `runtime/src/dof.c`, `runtime/src/gpu_post.c`, `runtime/shaders/dof_copy.frag`, `runtime/shaders/dof_blur.frag`, `runtime/shaders/dof_composite.frag` |
