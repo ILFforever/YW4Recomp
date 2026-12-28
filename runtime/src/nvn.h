@@ -239,6 +239,9 @@ void yw4_perf_frame(uint64_t frame, int64_t enter, int64_t shown, int64_t exit_,
 enum { PERF_SUBMIT, PERF_SYNC };
 void yw4_perf_add(int what, int64_t ns);
 void yw4_profile_thread(int role, uint64_t frame);  /* profile.c: YW4_PROFILE samples threads with that role */
+/* Call stacks (YW4_PROFILE_STACKS): from now on this thread's samples under the function that ret returns into get a
+ * box named by tag (the model renderer's layer: kind << 32 | first key << 16 | last key). */
+void yw4_profile_tag(uint64_t tag, const void *ret);
 extern _Thread_local int yw4_perf_presenter;  /* set on the thread that presents */
 
 /* nvn_shader.c: shader keys (decision 0020) and YW4_NVN_STATS usage statistics */

@@ -63,6 +63,7 @@ static SRWLOCK lock = SRWLOCK_INIT;  /* the counts, between the sampler and writ
 #define NODES (1 << 19)
 #define THREAD_NODE 0x80000000u
 #define MAX_FRAMES 192
+#define AT_TAG (1ull << 61)  /* not a function: what the function above works on (yw4_profile_tag) */
 #define AT_CUT (1ull << 62)  /* the chain could not be followed to its start (or was too long) */
 typedef struct {
     uint64_t at;
@@ -77,6 +78,7 @@ static int npending_nodes;
 static struct {
     uint64_t guest;       /* guest thread id, 0: one of ours */
     uintptr_t low, high;  /* its host stack */
+    uint64_t tag, tag_fn;  /* yw4_profile_tag: the box, and the function (exe offset) it goes under */
 } target_info[MAX_TARGETS];
 static char stacks_path[128];
 static int64_t stopped_ticks, stopped_max;  /* how long the samples held their threads */
@@ -103,6 +105,7 @@ static void record_stack(LONG target, CONTEXT c) {
         DWORD64 base;
         RUNTIME_FUNCTION *fn = RtlLookupFunctionEntry(c.Rip, &base, NULL);
         uint64_t start = fn ? base + fn->BeginAddress : c.Rip;
+        if (start - exe_base == target_info[target].tag_fn && n < MAX_FRAMES - 2) at[n++] = target_info[target].tag;
         at[n++] = start >= exe_base && start < exe_end ? start - exe_base : start | 1ull << 63;
         if (c.Rsp < low || c.Rsp + 8 > high) break;  /* not on its own stack: don't read there */
         if (fn) {
@@ -321,6 +324,24 @@ static void setup(void) {
             from_frame);
 }
 
+static _Thread_local int my_target;  /* its place in targets + 1 */
+
+void yw4_profile_tag(uint64_t tag, const void *ret) {
+    if (!my_target || !nodes) return;
+    static uint64_t fn_offset;  /* one caller so far (the model renderer's hook), so one function */
+    uint64_t at = __atomic_load_n(&fn_offset, __ATOMIC_RELAXED);
+    if (!at) {
+        DWORD64 base;
+        RUNTIME_FUNCTION *fn = RtlLookupFunctionEntry((DWORD64)(uintptr_t)ret, &base, NULL);
+        if (!fn) return;
+        at = base + fn->BeginAddress - exe_base;
+        __atomic_store_n(&fn_offset, at, __ATOMIC_RELAXED);
+    }
+    /* read only while this thread is stopped: each store is whole */
+    __atomic_store_n(&target_info[my_target - 1].tag, tag | AT_TAG, __ATOMIC_RELAXED);
+    __atomic_store_n(&target_info[my_target - 1].tag_fn, at, __ATOMIC_RELAXED);
+}
+
 /* Adds the calling thread to the sampled ones (once) if it plays the role being profiled. */
 void yw4_profile_thread(int role, uint64_t frame) {
     static _Thread_local int added;
@@ -346,6 +367,7 @@ void yw4_profile_thread(int role, uint64_t frame) {
     GetCurrentThreadStackLimits(&low, &high);
     AcquireSRWLockExclusive(&lock);
     if (ntargets < MAX_TARGETS) {
+        my_target = (int)ntargets + 1;
         target_info[ntargets].guest = yw4_thread_id();
         target_info[ntargets].low = low, target_info[ntargets].high = high;
     }
@@ -354,4 +376,5 @@ void yw4_profile_thread(int role, uint64_t frame) {
 }
 #else
 void yw4_profile_thread(int role, uint64_t frame) { (void)role, (void)frame; }
+void yw4_profile_tag(uint64_t tag, const void *ret) { (void)tag, (void)ret; }
 #endif

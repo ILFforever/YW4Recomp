@@ -32,6 +32,8 @@ from .profile import group, symbols
 ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = 1 << 63
 CUT = 1 << 62
+TAG = 1 << 61
+LAYERS = {1: "shadow cascades", 2: "G-buffer", 0: "main view"}  # docs/frame.md
 WAITS = re.compile(r"^(Nt|Zw)(WaitFor|Delay|SignalAndWait|RemoveIoCompletion|User(MsgWait|GetMessage|WaitMessage)|YieldExec)")
 KINDS = {"game code (main)": 0, "game code (sdk)": 1, "runtime: graphics": 2}
 
@@ -56,6 +58,10 @@ class Names:
     def of(self, at: int) -> tuple[str, int]:
         if at == CUT:
             return "(start of the chain not found)", 4
+        if at & TAG and not at & SYSTEM:
+            kind, first, last = at >> 32 & 0xFF, at >> 16 & 0xFFFF, at & 0xFFFF
+            what = "lit materials" if (kind, first, last) == (0, 0, 2) else LAYERS.get(kind, "other")
+            return f"[layer: {what}, kind {kind}, keys {first}..{last}]", 5
         if not at & SYSTEM:
             i = bisect.bisect_right(self.addrs, at) - 1
             name = self.names[i] if i >= 0 else f"exe+{at:x}"

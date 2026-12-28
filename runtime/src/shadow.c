@@ -1456,6 +1456,9 @@ int yw4_hook_model_cbuf_null(CPUState *ctx) {
 
 int yw4_hook_model_renderer(CPUState *ctx) {
     trace_layer_start(ctx);
+    if (ctx->x[2])
+        yw4_profile_tag((uint64_t)U8(ctx->x[2] + 8) << 32 | (uint64_t)U16(ctx->x[2] + 0xa) << 16 | U16(ctx->x[2] + 0xc),
+                        __builtin_return_address(0));
     if (__atomic_load_n(&mode, __ATOMIC_ACQUIRE) < 0) init_mode();
     /* A cascade's job list can draw more than one shadow layer (cutscenes: two per cascade) before
      * the cascade-end job: the next layer of the same cascade ends the previous one, which queues its
