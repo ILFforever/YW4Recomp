@@ -97,8 +97,12 @@ int yw4_hook_map_update(CPUState *ctx) {
     /* Not scaled for players: a bigger build radius built a map piece that doesn't belong there (owner, 2026-11-20:
      * a tall building in the middle of a Yo-kai World street at x2, "that building SHOULD NOT BE THERE"), and in the
      * walk test it showed nothing farther. YW4_DRAW_DISTANCE_RADIUS=1 scales it too (tests). */
-    const char *er = getenv("YW4_DRAW_DISTANCE_RADIUS");
-    if (!er || *er != '1') return 0;
+    static int radius_too = -1;
+    if (radius_too < 0) {
+        const char *er = getenv("YW4_DRAW_DISTANCE_RADIUS");
+        radius_too = er && *er == '1';
+    }
+    if (!radius_too) return 0;
     float want = scaled(map, 0x278, r);
     if (want != r) memcpy((void *)(uintptr_t)(map + 0x278), &want, sizeof want);
     return 0;
@@ -114,7 +118,11 @@ int yw4_hook_map_clip(CPUState *ctx) {
     memcpy(&fc, (const void *)(uintptr_t)(part + 0xa0), sizeof fc);
     memcpy(&nc, (const void *)(uintptr_t)(part + 0x9c), sizeof nc);
     memcpy(&on, (const void *)(uintptr_t)(part + 0xa9), sizeof on);
-    if (getenv("YW4_DRAWDIST_LOG") && ++calls % 600 == 0 && calls <= 600 * 12) {
+    /* read once: this runs for every map part, and getenv (a search of the whole environment under a lock) was 9-13%
+     * of the two busiest game workers' time (2026-12-28, the flame graph) */
+    static int log_on = -1;
+    if (log_on < 0) log_on = getenv("YW4_DRAWDIST_LOG") != NULL;
+    if (log_on && ++calls % 600 == 0 && calls <= 600 * 12) {
         uint32_t count;
         memcpy(&count, (const void *)(uintptr_t)(part + 0x4b8), sizeof count);
         fprintf(stderr, "yw4: drawdist: call %u: map part %#llx has %u objects in its cull list (far %g, clip %s)\n",

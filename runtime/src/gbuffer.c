@@ -387,12 +387,15 @@ void gbuffer_end_recording(const CPUState *ctx, uint64_t cmd) {
 }
 
 void gbuffer_layer_start(const CPUState *ctx) {
+    static int capture_layer = -1, log_camera = -1;  /* debug switches, read once: this runs for every layer */
+    if (capture_layer < 0) capture_layer = getenv("YW4_CAPTURE_LAYER_AT") != NULL;
+    if (log_camera < 0) log_camera = getenv("YW4_LOG_CAMERA") != NULL;
     if (__atomic_load_n(&mode, __ATOMIC_ACQUIRE) < 0) init_mode();
     uint64_t item = ctx->x[2];
     cur.armed = 0;
     /* the previous layer on this thread was a material layer: its colour target as it left it */
     static _Thread_local int after_material;
-    if (after_material && getenv("YW4_CAPTURE_LAYER_AT"))
+    if (after_material && capture_layer)
         nvn_record_native(ctx, U64(ctx->x[0] + 0x10d0) + 0xd8, gpu_capture_layer, "material", 8);
     after_material = item && material_layer(item) && mode != MODE_GAME;
     /* same-frame A/B (gpu_ab.c): the compared pass's layer ends here, or starts */
@@ -439,7 +442,7 @@ void gbuffer_layer_start(const CPUState *ctx) {
     cur.vp = mat4_mul(&proj, &view);
     uint64_t frame = __atomic_load_n(&yw4_frames_presented, __ATOMIC_RELAXED);
     static uint64_t logged_at;  /* YW4_LOG_CAMERA=<frame>: the render state's projection, once (widescreen work) */
-    if (getenv("YW4_LOG_CAMERA") && !logged_at && frame >= strtoull(getenv("YW4_LOG_CAMERA"), NULL, 10) &&
+    if (log_camera && !logged_at && frame >= strtoull(getenv("YW4_LOG_CAMERA"), NULL, 10) &&
         U8(item + 8) == LAYER_GBUFFER) {
         logged_at = frame;
         const float *p = (const float *)(uintptr_t)(cur.device + 0x280);

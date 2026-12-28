@@ -68,8 +68,12 @@ static int ab_frame(uint64_t f) {
 }
 
 int gpu_ab_wanted(const char *pass) {
+    static int on = -1;  /* read once: asked for every layer the model renderer draws */
+    int v = __atomic_load_n(&on, __ATOMIC_RELAXED);
+    if (v < 0) __atomic_store_n(&on, v = getenv("YW4_AB_AT") != NULL, __ATOMIC_RELAXED);
+    if (!v) return 0;
     const char *p = getenv("YW4_AB_PASS");
-    return getenv("YW4_AB_AT") && !strcmp(p ? p : "gbuffer", pass);
+    return !strcmp(p ? p : "gbuffer", pass);
 }
 
 static uint32_t texel_bytes(VkFormat f) {
