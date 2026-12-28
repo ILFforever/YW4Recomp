@@ -95,3 +95,31 @@ pad games. Run again also stops it, and so does a battle. A press while standing
   movement keys and replays count too.
 - A separate mode, not a change to TOGGLE: TOGGLE players keep what they have. Its value is 4, added at the end
   because the numbers are saved in settings.ini.
+
+## Change 2026-12-28: B BUTTON, jump only (issue #34)
+
+A player with Run on its own button asked for B to jump and nothing else: B held still ran in every mode, because
+the hook stays out while the real B is down (point 2 above).
+
+- **A setting, not automatic** (Controls page, B BUTTON, under Run; `YW4_B_JUMP_ONLY`): JUMP + RUN (as before, the
+  default) or JUMP ONLY. New players start in HOLD, with Run on the left stick press on a pad: taking B's run away
+  whenever Run has a button would take it from all of them. Greyed out in DEFAULT, where B is the only way to run.
+- **How:** the game judges B by its hold time (`ctrl+0x54`) alone: above the threshold it runs (`main+0x201084`); let
+  go at or below it, it jumps (`main+0x205594`). With JUMP ONLY the hook writes that time while B is down: just over the
+  threshold while the mode wants running, else 0. On the frame B goes up it writes 0, so the press is a tap however
+  long it was, and it jumps.
+- **A jump out of a run:** the hold time being 0 on that frame, the jump's first frame would be at walking speed. The carry-on
+  timer (`ctrl+0x58`) gets 0.1 s then, as the game's own has after a long hold.
+- The jump still comes when B is let go, as in the game. Battles are untouched.
+
+Checked with `work/inputs/run_b_jump.txt` on `save_base_walk`, speed and action state from `YW4_PROBE` on
+`main+0x1bcd70` (B held 60 to 70 frames, over the threshold; Run by `YW4_RUN_KEY_TEST`):
+
+| | B held while walking | B held while standing | B held while running |
+|---|---|---|---|
+| HOLD, JUMP + RUN | runs (9.0), no jump | no jump | runs, no jump |
+| HOLD, JUMP ONLY | walks (6.55), jumps on release | jumps on release | runs on (9.0), jumps on release |
+| ALWAYS, JUMP ONLY | (Run held: walks) jumps on release | jumps on release | runs on, jumps on release |
+
+HOLD, JUMP ONLY gave the same at 120 frames/s. A short tap jumps in all of them. Not tried: the bike, a real
+controller, TOGGLE and UNTIL STOP with JUMP ONLY (they reach the same code).

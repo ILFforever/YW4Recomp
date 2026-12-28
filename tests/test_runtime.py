@@ -807,6 +807,10 @@ int savefs_diary_open(void) { return 0; }
 #include "run.h"
 static int run_state = RUN_DEFAULT;
 int run_mode(void) { return run_state; }
+static int b_jump_state = 0;
+int run_b_jump_only(void) { return b_jump_state; }
+void run_b_jump_only_set(int on) { b_jump_state = on != 0; }
+int run_b_jump_only_active(void) { return b_jump_state && run_state != RUN_DEFAULT; }
 void run_mode_set(int mode) { run_state = mode; }
 const char *run_mode_name(int mode) { (void)mode; return "DEFAULT"; }
 const char *run_mode_save(int mode) { (void)mode; return "default"; }
@@ -869,7 +873,23 @@ int main(void) {
     /* then RUNNING's mode and the Run key under it, greyed out at the game's own way (issue #18) */
     if (strcmp(rows[6].group, "RUNNING") != 0 || strcmp(rows[6].name, "MODE") != 0) return 27;
     if (!rows[7].disabled) return 28;
-    if (strcmp(rows[8].group, "KEYS FOR") != 0) return 20;
+    /* then B BUTTON (issue #34): greyed out and fixed at the game's own way, else jump only on and off */
+    if (strcmp(rows[8].name, "B BUTTON") != 0 || !rows[8].disabled) return 29;
+    if (strcmp(rows[9].group, "KEYS FOR") != 0) return 20;
+    bindings_select(8, 0);
+    bindings_action(SETTINGS_ACCEPT);
+    if (b_jump_state != 0) return 30;
+    run_state = RUN_HOLD;
+    bindings_action(SETTINGS_RIGHT);
+    if (b_jump_state != 1) return 31;
+    bindings_rows(rows, 64, &r, &c, help, sizeof(help));
+    if (rows[8].disabled || strcmp(rows[8].cells[0], "JUMP ONLY") != 0) return 32;
+    bindings_action(SETTINGS_CLEAR);
+    if (b_jump_state != 0) return 33;
+    bindings_load_line("YW4_B_JUMP_ONLY", "1");
+    if (b_jump_state != 1) return 34;
+    bindings_load_line("YW4_B_JUMP_ONLY", "0");
+    run_state = RUN_DEFAULT;
 
     /* the shortcut wheel's row (decision 0075): Enter turns it off and on, saved as YW4_SHORTCUT_WHEEL */
     bindings_select(3, 0);

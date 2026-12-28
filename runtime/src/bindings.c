@@ -101,7 +101,8 @@ enum { NMOUSE = 2,
        RUN_INPUT = IN_RUN, OURS = 1,
        RUN_ROW = LAYOUT_ROW + 1,  /* RUNNING, then the Run key under it (owner, 2026-11-18) */
        RUN_INPUT_ROW = RUN_ROW + 1,
-       SET_ROW = RUN_INPUT_ROW + 1,
+       B_ROW = RUN_INPUT_ROW + 1,  /* B BUTTON: jump and run, or jump only (issue #34) */
+       SET_ROW = B_ROW + 1,
        FIRST_INPUT = SET_ROW + 1,
        RESET_ROW = FIRST_INPUT + NINPUTS - OURS, NROWS };
 /* The input a row binds, or -1 for a setting or the reset row. */
@@ -1439,6 +1440,8 @@ void bindings_action(int action) {
         } else if (row == RUN_ROW) {  /* the ends stop, as the sensitivities */
             int m = run_mode() + (action == SETTINGS_RIGHT ? 1 : -1);
             if (m >= 0 && m < RUN_MODES) run_mode_set(m), settings_save();
+        } else if (row == B_ROW) {
+            if (run_mode() != RUN_DEFAULT) run_b_jump_only_set(!run_b_jump_only()), settings_save();
         } else if (row == MOUSE_ROW) {  /* the Mouse buttons row opens its page (gamemenu.c): nothing here */
         } else if (!pad_only) {  /* a pad stays on its own column */
             col = action == SETTINGS_LEFT ? (col > 0 ? col - 1 : 0) : (col < BIND_COLS - 1 ? col + 1 : BIND_COLS - 1);
@@ -1460,6 +1463,8 @@ void bindings_action(int action) {
             swheel_set_enabled(!swheel_enabled()), settings_save();
         } else if (row == RUN_ROW) {
             run_mode_set((run_mode() + 1) % RUN_MODES), settings_save();
+        } else if (row == B_ROW) {  /* greyed out in DEFAULT, where B is the only way to run */
+            if (run_mode() != RUN_DEFAULT) run_b_jump_only_set(!run_b_jump_only()), settings_save();
         } else if (row == RESET_ROW) {
             /* the exploring set back to the starting keys; the battle set to a copy of the exploring set */
             host_lock(&sets_lock);
@@ -1483,6 +1488,7 @@ void bindings_action(int action) {
         if (row == LAYOUT_ROW) nintendo_layout = 0, settings_save();
         if (row == WHEEL_ROW) swheel_set_enabled(1), settings_save();  /* back to its start: on */
         if (row == RUN_ROW) run_mode_set(RUN_DEFAULT), settings_save();  /* back to the game's */
+        if (row == B_ROW && run_mode() != RUN_DEFAULT) run_b_jump_only_set(0), settings_save();
         if (row_input(row) < 0 || (row == RUN_INPUT_ROW && run_mode() == RUN_DEFAULT)) break;
         host_lock(&sets_lock);
         if (col < BIND_KEYS) bound[row_input(row)].keys[col] = 0;
@@ -1658,6 +1664,12 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
     if (n < max) {
         BindRow *r = &rows[n++];
         memset(r, 0, sizeof *r);
+        r->group = "BUTTONS", r->name = "B BUTTON", r->value = 1, r->disabled = run_mode() == RUN_DEFAULT;
+        snprintf(r->cells[0], BIND_NAME, "%s", run_b_jump_only_active() ? "JUMP ONLY" : "JUMP + RUN");
+    }
+    if (n < max) {
+        BindRow *r = &rows[n++];
+        memset(r, 0, sizeof *r);
         r->group = "KEYS FOR", r->name = "SET", r->value = 1;
         snprintf(r->cells[0], BIND_NAME, "%s", edit_set ? "BATTLES" : "EXPLORING");
     }
@@ -1721,9 +1733,18 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
             "THE GAME'S: HOLD B TO RUN, TAP B TO JUMP. THE RUN KEY DOES NOTHING.",
             "YOU ALWAYS RUN. HOLD RUN TO WALK.",
             "RUN TURNS RUNNING ON AND OFF. IT TURNS OFF WHEN A BATTLE STARTS.",
-            "HOLD RUN TO RUN. B STILL RUNS WHEN HELD.",
+            "HOLD RUN TO RUN.",
             "PRESS RUN TO START RUNNING. LET GO OF THE STICK AND YOU WALK AGAIN."};
         snprintf(help, (size_t)help_size, "%s|LEFT/RIGHT: CHANGE. DELETE OR X: BACK TO DEFAULT.", what[run_mode()]);
+        return n;
+    }
+    if (row == B_ROW) {
+        snprintf(help, (size_t)help_size, "%s|%s",
+                 run_mode() == RUN_DEFAULT ? "IN THE DEFAULT RUNNING MODE B IS THE ONLY WAY TO RUN: HOLD IT TO RUN, TAP IT TO JUMP."
+                 : run_b_jump_only() ? "B ONLY JUMPS WHILE EXPLORING, HOWEVER LONG YOU HOLD IT. RUNNING FOLLOWS THE MODE ABOVE."
+                                     : "TAP B TO JUMP, HOLD IT TO RUN, IN ADDITION TO THE MODE ABOVE.",
+                 run_mode() == RUN_DEFAULT ? "PICK ANOTHER RUNNING MODE ABOVE TO CHANGE IT."
+                                           : "LEFT/RIGHT OR ENTER/A: CHANGE. DELETE OR X: BACK TO JUMP + RUN.");
         return n;
     }
     if (row == RESET_ROW) {
@@ -1792,6 +1813,10 @@ int bindings_load_line(const char *name, const char *value) {
     }
     if (!strcmp(name, "YW4_RUN_MODE")) {  /* run.c reads the environment itself, so it wins */
         if (!getenv(name)) run_mode_set(atoi(value));
+        return 1;
+    }
+    if (!strcmp(name, "YW4_B_JUMP_ONLY")) {  /* as YW4_RUN_MODE */
+        if (!getenv(name)) run_b_jump_only_set(atoi(value));
         return 1;
     }
     if (!strcmp(name, "YW4_NINTENDO_LAYOUT")) {
@@ -1864,5 +1889,6 @@ void bindings_save(FILE *f) {
     fprintf(f, "YW4_SHORTCUT_WHEEL=%d\n", swheel_enabled());
     fprintf(f, "YW4_NINTENDO_LAYOUT=%d\n", nintendo_layout);
     fprintf(f, "YW4_RUN_MODE=%s\n", run_mode_save(run_mode()));
+    fprintf(f, "YW4_B_JUMP_ONLY=%d\n", run_b_jump_only());
     fprintf(f, "YW4_KEYS_VERSION=%d\n", keys_version);  /* migrate_target_keys: done for this file */
 }

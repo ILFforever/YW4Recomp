@@ -21,6 +21,7 @@
 #include "window.h"
 #include "host.h"
 #include "romfs.h"
+#include "run.h"
 #include "discord.h"
 #include "relay.h"
 
@@ -2101,6 +2102,7 @@ static const char *kv_action(int mode, const char *id) {
                                               {"PLUS", "Pause"}};  /* B too (owner, 2026-11-13) */
     if (!strncmp(id, "LS_", 3) && strcmp(id, "LS_PRESS")) return mode == 2 ? NULL : "Move";
     if (!strncmp(id, "RS_", 3) && strcmp(id, "RS_PRESS")) return mode == 2 ? NULL : "Camera";
+    if (mode == 0 && !strcmp(id, "B") && run_b_jump_only_active()) return "Jump / back";
     const char *const(*t)[2] = mode == 1 ? battle : mode == 2 ? cutscene : field;
     int n = mode == 1 ? (int)(sizeof battle / sizeof *battle) : mode == 2 ? (int)(sizeof cutscene / sizeof *cutscene)
                                                                              : (int)(sizeof field / sizeof *field);
@@ -3036,7 +3038,8 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
             /* ‹ value ›: the arrows either side of the value (as the set's pill), Left / Right; a box under the mouse */
             sentence_case(r->cells[0], t, sizeof t);
             float lx = x + cw[0] + 14, vw = 110, by = y + (rh - 26) / 2;
-            ui_text_in(c, UI_GOTHIC_500, 17, lx + 30, y, vw, rh, 1, t, TITLE);
+            ui_text_in(c, UI_GOTHIC_500, 17, lx + 30, y, vw, rh, 1, t, r->disabled ? MUTED : TITLE);
+            if (r->disabled) continue;
             for (int k = 0; k < 2; k++) {
                 float bx = k ? lx + 30 + vw + 4 : lx;
                 int hv = hovered(HIT_BIND_STEP, i, k ? 1 : -1);

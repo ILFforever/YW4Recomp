@@ -20,7 +20,11 @@
  *   TOGGLE   Run switches running on and off. Off again when a battle starts.
  *   HOLD     hold Run to run (B still holds to run too). The mode a new player starts in (2026-11-20).
  *   UNTIL STOP  press Run while moving to run; letting go of the left stick (or the movement keys) ends it, as does
- *               pressing Run again or a battle. A press while standing does nothing (owner, 2026-12-08). */
+ *               pressing Run again or a battle. A press while standing does nothing (owner, 2026-12-08).
+ *
+ * B BUTTON (issue #34; YW4_B_JUMP_ONLY=1): JUMP ONLY takes the run away from B in every mode but DEFAULT. The game
+ * judges B by its hold time alone: over the threshold it runs (main+0x201084), let go at or under it it jumps
+ * (main+0x205594). So the hook owns the hold time while B is down, and the release always counts as a tap. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +72,19 @@ const char *run_mode_save(int m) {
     static const char *const values[RUN_MODES] = {"0", "1", "2", "3", "4"};
     return m >= 0 && m < RUN_MODES ? values[m] : values[0];
 }
+
+static int b_jump_only = -1;
+int run_b_jump_only(void) {
+    int on = __atomic_load_n(&b_jump_only, __ATOMIC_ACQUIRE);
+    if (on < 0) {
+        const char *e = getenv("YW4_B_JUMP_ONLY");
+        on = e && *e && *e != '0';
+        __atomic_store_n(&b_jump_only, on, __ATOMIC_RELEASE);
+    }
+    return on;
+}
+void run_b_jump_only_set(int on) { __atomic_store_n(&b_jump_only, on != 0, __ATOMIC_RELEASE); }
+int run_b_jump_only_active(void) { return run_b_jump_only() && run_mode() != RUN_DEFAULT; }
 
 /* YW4_RUN_KEY_TEST=<from>-<to>[,<from>-<to>...]: tests, Run held between those presented frames (a replay
  * feeds the Switch's buttons, not keys, so it can't hold the key itself). */
@@ -159,7 +176,17 @@ static int hook_inner(CPUState *ctx) {
      * 2026-11-17: "faster"). A real B hold still carries on as the game does. */
     int stopped = was_run && !run;
     was_run = run;
-    if (run && !b_now && !b_released) {
+    if (run_b_jump_only_active() && (b_now || b_released)) {
+        /* B only jumps: its hold time is ours. Down: over the threshold while running is wanted (the run goes on
+         * under the press), else 0 each frame, which never gets there. Let go: 0, a tap, so it jumps after any hold. */
+        *(uint8_t *)(uintptr_t)(ctrl + 0x5c) = 1;
+        *(float *)(uintptr_t)(ctrl + 0x54) =
+            b_now && run ? *(const float *)(uintptr_t)(base + 0x1531390) + 0.05f : 0.0f;
+        /* the carry-on timer: a moment of it on the frame B goes up, so a jump out of a run starts at the run's speed
+         * (walking speed without it); none when walking, or a run from before the press would go on under it */
+        if (!run) *(float *)(uintptr_t)(ctrl + 0x58) = 0.0f;
+        else if (b_released) *(float *)(uintptr_t)(ctrl + 0x58) = 0.1f;
+    } else if (run && !b_now && !b_released) {
         /* as if B had been held long enough: B down last frame (ctrl+0x5c, so the hold time isn't cleared) and the
          * hold time (ctrl+0x54) at the run threshold, which runs in any action state. The controller itself puts
          * both back to 0 at the end of the frame, B being up. While the real B is down this stays out: the game
