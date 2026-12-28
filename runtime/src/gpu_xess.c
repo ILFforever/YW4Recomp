@@ -5,7 +5,9 @@
  * XeSS runs on any GPU: on Intel Arc with its matrix units (XMX), elsewhere a slower general path (DP4a). Unlike FSR
  * it needs instance and device extensions and features of its own, so the DLL is loaded before the Vulkan instance
  * is made (window.c asks gpu_xess_instance_extensions, gpu_xess_device_extensions, gpu_xess_device_features).
- * YW4_XESS=0 leaves it out completely: the device is made exactly as without XeSS.
+ * YW4_XESS=0 leaves it out completely: the device is made exactly as without XeSS. Until XeSS is chosen nothing more
+ * than that happens: its context and shaders are made at the first use (issue #49: they were made at every start, and
+ * a player who never chose XeSS got a black window). A GPU that lacks what it asks for gets a device without it.
  *
  * Used by gpu_aa.c like DLSS: the same inputs (the encoded scene, a depth-only copy of its depth, the game's motion,
  * the jitter), the same output image and the same upscaling plumbing (gpu.c). The colour is told to be LDR (the
@@ -14,6 +16,7 @@
  * SHADER_READ_ONLY_OPTIMAL: ours stay in GENERAL, so they are moved there and back around its pass. */
 #include <inttypes.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +39,10 @@
 XESS_FNS(DECLARE)
 
 static int loaded = -1;  /* -1 not tried, 0 failed, 1 loaded */
-static int state = -1;   /* -1 not tried, 0 unavailable, 1 ready */
+static int state = -1;   /* -1 not tried, -2 a thread is starting it, 0 unavailable, 1 ready. Written under
+                          * state_lock (or by vk_init before other threads may ask), read with an acquire */
+static HostLock state_lock = HOST_LOCK_INIT;
+static HostCond state_cond = HOST_COND_INIT;
 static xess_context_handle_t ctx;
 static uint32_t i_rw, i_rh, i_ow, i_oh;
 static int i_quality, i_ready, i_failed;
@@ -84,22 +90,88 @@ int gpu_xess_device_extensions(VkInstance instance, VkPhysicalDevice gpu, const 
     return (int)*count;
 }
 
-void gpu_xess_device_features(VkInstance instance, VkPhysicalDevice gpu, VkPhysicalDeviceFeatures2 *features) {
-    if (loaded != 1) return;
+/* The on/off features of a structure we know: its first VkBool32 and their number; NULL for another one */
+static const VkBool32 *feature_bits(const VkBaseInStructure *s, size_t *n) {
+    switch ((int)s->sType) {
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2:
+        *n = sizeof(VkPhysicalDeviceFeatures) / sizeof(VkBool32);
+        return &((const VkPhysicalDeviceFeatures2 *)s)->features.robustBufferAccess;
+    /* (counted to the last named one: a structure may end in padding) */
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES:
+        *n = 1 + (offsetof(VkPhysicalDeviceVulkan11Features, shaderDrawParameters) -
+                  offsetof(VkPhysicalDeviceVulkan11Features, storageBuffer16BitAccess)) / sizeof(VkBool32);
+        return &((const VkPhysicalDeviceVulkan11Features *)s)->storageBuffer16BitAccess;
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES:
+        *n = 1 + (offsetof(VkPhysicalDeviceVulkan12Features, subgroupBroadcastDynamicId) -
+                  offsetof(VkPhysicalDeviceVulkan12Features, samplerMirrorClampToEdge)) / sizeof(VkBool32);
+        return &((const VkPhysicalDeviceVulkan12Features *)s)->samplerMirrorClampToEdge;
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES:
+        *n = 1 + (offsetof(VkPhysicalDeviceVulkan13Features, maintenance4) -
+                  offsetof(VkPhysicalDeviceVulkan13Features, robustImageAccess)) / sizeof(VkBool32);
+        return &((const VkPhysicalDeviceVulkan13Features *)s)->robustImageAccess;
+    }
+    return NULL;
+}
+
+/* 1: the GPU has every feature switched on in `want` that we can check. `have`: what the GPU says it has. */
+static int features_fit(VkPhysicalDevice gpu, const VkPhysicalDeviceFeatures2 *want,
+                        const VkPhysicalDeviceFeatures2 *have) {
+    int ok = 1;
+    for (const VkBaseInStructure *w = (const void *)want; w; w = w->pNext) {
+        const VkBaseInStructure *h = (const void *)have;
+        while (h && h->sType != w->sType) h = h->pNext;
+        size_t n;
+        const VkBool32 *wb = feature_bits(w, &n), *hb = h ? feature_bits(h, &n) : NULL;
+        if (wb && hb) {
+            for (size_t i = 0; i < n; i++)
+                if (wb[i] && !hb[i]) {
+                    fprintf(stderr, "yw4: xess: the GPU lacks feature %d of structure %d\n", (int)i, (int)w->sType);
+                    ok = 0;
+                }
+        } else if (w->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT) {
+            VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT m = {.sType = w->sType};
+            VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &m};
+            vkGetPhysicalDeviceFeatures2(gpu, &q);
+            if (!m.mutableDescriptorType) fprintf(stderr, "yw4: xess: the GPU lacks mutable descriptors\n"), ok = 0;
+        } else if (!h) {  /* one XeSS added that we don't know: if the GPU lacks it, window.c tries again without XeSS */
+            fprintf(stderr, "yw4: xess: asks for features in structure %d (not checked)\n", (int)w->sType);
+        }
+    }
+    return ok;
+}
+
+int gpu_xess_device_features(VkInstance instance, VkPhysicalDevice gpu, VkPhysicalDeviceFeatures2 *features,
+                             const VkPhysicalDeviceFeatures2 *have) {
+    if (loaded != 1) return 0;
     void *chain = features;
     xess_result_t r = p_xessVKGetRequiredDeviceFeatures(instance, gpu, &chain);
-    if (r != XESS_RESULT_SUCCESS) fprintf(stderr, "yw4: xess: no device features (%d)\n", (int)r);
+    if (r != XESS_RESULT_SUCCESS) {
+        fprintf(stderr, "yw4: xess: no device features (%d)\n", (int)r);
+        return 0;
+    }
+    const char *t = getenv("YW4_VULKAN_FAIL");  /* tests: as on a GPU that lacks one */
+    return features_fit(gpu, features, have) && !(t && !strcmp(t, "xess-features"));
+}
+
+void gpu_xess_leave_out(void) { __atomic_store_n(&state, 0, __ATOMIC_RELEASE); }
+
+int gpu_xess_supported(void) {
+    return loaded == 1 && vk.device && __atomic_load_n(&state, __ATOMIC_ACQUIRE) != 0;
 }
 
 static void log_message(const char *msg, xess_logging_level_t level) {
     fprintf(stderr, "yw4: xess: %s: %s\n", level >= XESS_LOGGING_LEVEL_ERROR ? "error" : "warning", msg);
 }
 
-int gpu_xess_available(void) {
-    if (state >= 0) return state;
-    if (!vk.device) return 0;
-    state = 0;
-    if (loaded != 1) return 0;
+/* The context made and its shaders started: 1 if XeSS can run */
+static int start(void) {
+    const char *t = getenv("YW4_VULKAN_FAIL");  /* tests */
+    if (t && !strcmp(t, "xess-context")) {
+        fprintf(stderr, "yw4: xess: made to fail (YW4_VULKAN_FAIL): FSR or TAA instead\n");
+        return 0;
+    }
+    int64_t t0 = host_now_ns();
+    fprintf(stderr, "yw4: xess: starting\n");  /* before the calls: a log that ends here says they hung or crashed */
     xess_result_t r = p_xessVKCreateContext(vk.instance, vk.gpu, vk.device, &ctx);
     if (r != XESS_RESULT_SUCCESS) {
         fprintf(stderr, "yw4: xess: not available on this GPU (%d): FSR or TAA instead\n", (int)r);
@@ -111,7 +183,6 @@ int gpu_xess_available(void) {
         fprintf(stderr, "yw4: xess: the graphics driver is older than XeSS would like\n");
     p_xessForceLegacyScaleFactors(ctx, true);  /* 1.5 / 1.7 / 2.0, as our upscaling modes */
     /* its shaders built in the background now; xessVKInit waits for them */
-    int64_t t0 = host_now_ns();
     r = p_xessVKBuildPipelines(ctx, VK_NULL_HANDLE, false, FLAGS);
     if (r != XESS_RESULT_SUCCESS) {
         fprintf(stderr, "yw4: xess: pipelines not started (%d): FSR or TAA instead\n", (int)r);
@@ -120,7 +191,27 @@ int gpu_xess_available(void) {
     }
     fprintf(stderr, "yw4: xess: Intel XeSS ready (pipelines building, %.0f ms so far)\n",
             (double)(host_now_ns() - t0) / 1e6);
-    return state = 1;
+    return 1;
+}
+
+int gpu_xess_available(void) {
+    int s = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+    if (s >= 0) return s;
+    if (!vk.device || loaded != 1) return 0;
+    /* several threads ask (the settings, the GPU worker): one starts it without the lock held (decision 0090), the
+     * others wait for its answer */
+    host_lock(&state_lock);
+    while (state == -2) host_cond_wait(&state_cond, &state_lock, -1);
+    s = state;
+    if (s == -1) __atomic_store_n(&state, -2, __ATOMIC_RELEASE);
+    host_unlock(&state_lock);
+    if (s != -1) return s;
+    s = start();
+    host_lock(&state_lock);
+    __atomic_store_n(&state, s, __ATOMIC_RELEASE);
+    host_cond_broadcast(&state_cond);
+    host_unlock(&state_lock);
+    return s;
 }
 
 /* Our mode as XeSS's setting; the input size must fit the setting's range, else the nearest one that takes it */
@@ -229,9 +320,13 @@ int gpu_xess_device_extensions(VkInstance instance, VkPhysicalDevice gpu, const 
     *exts = NULL, *count = 0;
     return 0;
 }
-void gpu_xess_device_features(VkInstance instance, VkPhysicalDevice gpu, VkPhysicalDeviceFeatures2 *features) {
-    (void)instance, (void)gpu, (void)features;
+int gpu_xess_device_features(VkInstance instance, VkPhysicalDevice gpu, VkPhysicalDeviceFeatures2 *features,
+                             const VkPhysicalDeviceFeatures2 *have) {
+    (void)instance, (void)gpu, (void)features, (void)have;
+    return 0;
 }
+void gpu_xess_leave_out(void) {}
+int gpu_xess_supported(void) { return 0; }
 int gpu_xess_available(void) { return 0; }
 void gpu_xess_prepare(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, int quality) {
     (void)rw, (void)rh, (void)ow, (void)oh, (void)quality;

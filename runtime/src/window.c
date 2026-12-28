@@ -162,7 +162,7 @@ static int create_swapchain(uint64_t frame) {  /* frame: the game frame being pr
         SDL_GetWindowSizeInPixels(window, &w, &h);
         extent = (VkExtent2D){(uint32_t)w, (uint32_t)h};
     }
-    if (!extent.width || !extent.height) return -1;  /* minimised: try again later */
+    if (!extent.width || !extent.height) return 1;  /* minimised: try again later */
     uint32_t nfmt = 0;
     VkSurfaceFormatKHR fmts[64];
     vkGetPhysicalDeviceSurfaceFormatsKHR(vk.gpu, surface, &nfmt, NULL);
@@ -677,7 +677,18 @@ static int vk_init_device(int sl, VkDevicePlan *plan) {
         }
     }
     /* Intel XeSS (gpu_xess.c, decision 0089): its device extensions the GPU has and isn't given yet, and its features
-     * filled into our chain (it adds structures of its own where it needs them). None with YW4_XESS=0. */
+     * filled into our chain (it adds structures of its own where it needs them). None with YW4_XESS=0. XeSS is an
+     * extra: if the GPU lacks any of it, or the device can't be made with it (below), our structures are put back as
+     * they were here and the device is made without it (issue #49: a black window for players who never chose it). */
+    struct { void *at; size_t size; } parts[] = {
+        {&enable, sizeof enable}, {&ebda, sizeof ebda}, {&econd, sizeof econd}, {&eeds, sizeof eeds}, {&epid, sizeof epid},
+        {&eder, sizeof eder}, {&e11, sizeof e11}, {&e12, sizeof e12}, {&e13, sizeof e13}};
+    enum { PARTS = sizeof parts / sizeof *parts };
+    unsigned char kept[PARTS][sizeof(VkPhysicalDeviceFeatures2)];  /* the largest of them */
+    _Static_assert(sizeof(VkPhysicalDeviceFeatures2) >= sizeof(VkPhysicalDeviceVulkan12Features), "kept is too small");
+    for (int i = 0; i < PARTS; i++) memcpy(kept[i], parts[i].at, parts[i].size);
+    const uint32_t ndexts_ours = ndexts;
+    int xess = 1;
     {
         const char *const *xe;
         uint32_t nxe = 0;
@@ -692,10 +703,19 @@ static int vk_init_device(int sl, VkDevicePlan *plan) {
             for (uint32_t j = 0; j < n && !has; j++) has = !strcmp(e[j].extensionName, xe[k]);
             if (i < ndexts) continue;
             if (has && ndexts < 24) dexts[ndexts++] = xe[k];
-            else fprintf(stderr, "yw4: window: XeSS's %s left out%s\n", xe[k], has ? " (no room)" : " (the GPU lacks it)");
+            else {
+                fprintf(stderr, "yw4: window: XeSS's %s: %s\n", xe[k], has ? "no room" : "the GPU lacks it");
+                xess = 0;
+            }
         }
         free(e);
-        gpu_xess_device_features(vk.instance, vk.gpu, &enable);  /* nothing without libxess.dll */
+        if (xess) xess = gpu_xess_device_features(vk.instance, vk.gpu, &enable, &have);  /* 0 without libxess.dll */
+        if (!xess) {
+            for (int i = 0; i < PARTS; i++) memcpy(parts[i].at, kept[i], parts[i].size);
+            ndexts = ndexts_ours;
+            gpu_xess_leave_out();
+        }
+        fprintf(stderr, "yw4: window: device made %s XeSS\n", xess ? "for" : "without");
     }
     if (!f13.dynamicRendering || !f12.timelineSemaphore || !f11.shaderDrawParameters) {
         fprintf(stderr, "yw4: window: the GPU lacks dynamic rendering, timeline semaphores or draw parameters\n");
@@ -729,8 +749,30 @@ static int vk_init_device(int sl, VkDevicePlan *plan) {
             if (i == ndexts) fprintf(stderr, "yw4: window: DLSS's %s left out\n", dlss_exts[k]);
         }
     }
+    /* tests: YW4_VULKAN_FAIL=xess-device asks for an extension no GPU has while XeSS is in, =device always */
+    const char *t = getenv("YW4_VULKAN_FAIL");
+    int fail = !t ? 0 : !strcmp(t, "device") ? 2 : !strcmp(t, "xess-device") && xess;
+    const char *bad_exts[25];
+    if (fail) {
+        memcpy(bad_exts, dexts, ndexts * sizeof *dexts);
+        bad_exts[ndexts] = "VK_YW4_no_such_extension";
+        dci.ppEnabledExtensionNames = bad_exts, dci.enabledExtensionCount = ndexts + 1;
+    }
     VkResult r = vkCreateDevice(vk.gpu, &dci, NULL, &vk.device);
-    if (r != VK_SUCCESS) return vk_fail("vkCreateDevice", r);
+    if (r != VK_SUCCESS && xess) {
+        vk_fail("vkCreateDevice with XeSS", r);
+        fprintf(stderr, "yw4: window: trying again without XeSS\n");
+        for (int i = 0; i < PARTS; i++) memcpy(parts[i].at, kept[i], parts[i].size);
+        ndexts = ndexts_ours;
+        gpu_xess_leave_out();
+        if (fail != 2) dci.ppEnabledExtensionNames = dexts, dci.enabledExtensionCount = ndexts;
+        vk.device = VK_NULL_HANDLE;
+        r = vkCreateDevice(vk.gpu, &dci, NULL, &vk.device);
+    }
+    if (r != VK_SUCCESS) {
+        vk.device = VK_NULL_HANDLE;
+        return vk_fail("vkCreateDevice", r);
+    }
     vk.device_exts = dexts, vk.ndevice_exts = ndexts;
     vk.shader_f16 = e12.shaderFloat16, vk.shader_i16 = enable.features.shaderInt16, vk.sync2 = e13.synchronization2;
     yw4_boot_mark("Vulkan device");
@@ -747,8 +789,8 @@ static int vk_init_sync(int sl) {
     yw4_boot_mark("DLSS frame generation and Reflex checked");
     gpu_dlss_available();
     yw4_boot_mark("DLSS (NGX) checked");
-    gpu_xess_available();
-    yw4_boot_mark("XeSS checked");
+    if (gpu_aa() == 6) gpu_xess_available();  /* only when it is chosen; else when the player picks it (issue #49) */
+    yw4_boot_mark("XeSS started (or not chosen)");
     __atomic_store_n(&vk.up, 1, __ATOMIC_RELEASE);
     {  /* a new install's first start: graphics for this GPU (settings_first_run), told in a notice */
         VkPhysicalDeviceMemoryProperties mp;
@@ -782,9 +824,9 @@ static int vk_init_sync(int sl) {
     vkCreateFence(vk.device, &fci, NULL, &fence);
     VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     vkCreateSemaphore(vk.device, &sci, NULL, &acquired);
-    int failed = create_swapchain(0);
+    int failed = create_swapchain(0) < 0;  /* minimised at the start isn't a failure: made at the first frame it can */
     yw4_boot_mark("swapchain");
-    return failed;
+    return failed ? -1 : 0;
 }
 
 static int vk_init(void) {
@@ -3778,7 +3820,15 @@ static void window_startup(void (*guest)(void *), void *arg) {
                     window_fullscreen_index() ? "full screen" : "windowed");
             if (boot_parallel()) start_guest_thread(guest, arg);  /* it boots while Vulkan starts */
             if (vk_init()) {
-                fprintf(stderr, "yw4: window: no Vulkan; the window stays empty\n");
+                /* said, not left as a black window with sound (issues #42, #49). gpu_start_done isn't called: the
+                 * guest's GPU work waits while the message is up. */
+                fprintf(stderr, "yw4: window: no Vulkan: the game can't draw; telling the player and closing\n");
+                fflush(stderr);
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "YW4 Recomp",
+                                         "The game couldn't start its graphics (Vulkan).\n\nUpdate your graphics card's "
+                                         "driver, then start the game again. If it still fails, report a bug from the "
+                                         "launcher.", window);
+                yw4_exit(1, __FILE__, __LINE__);
             } else {
                 have_vulkan = 1;
                 gpu_init();

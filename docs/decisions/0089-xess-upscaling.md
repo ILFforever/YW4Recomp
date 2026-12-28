@@ -38,16 +38,33 @@ too (FSR on AMD shakes at the edges, #20).
    (1.0). If the render size falls outside the chosen setting's range, the nearest setting that takes it is used.
 3. **Device setup:** unlike FSR, XeSS needs instance and device extensions and features of its own. The DLL is
    loaded before the Vulkan instance is made; its extensions are added where the GPU has them, and it fills its
-   features into our feature chain. `YW4_XESS=0` leaves all of that out (the device is made as before XeSS).
+   features into our feature chain. `YW4_XESS=0` leaves all of that out (the device is made as before XeSS). Since
+   2026-12-29 a device it doesn't fit is made without it (see the update below).
 4. **Layouts:** XeSS wants its inputs in SHADER_READ_ONLY_OPTIMAL; ours live in GENERAL, so they move there and back
    around its pass. That is why the depth always goes in as a depth-only copy (a depth with stencil would need both
    aspects moved).
-5. Its shaders are built in the background at start (`xessVKBuildPipelines`, non-blocking); `xessVKInit` for a size
-   waits for them, the first time.
+5. Its shaders are built in the background (`xessVKBuildPipelines`, non-blocking) when XeSS is first chosen (at every
+   start until 2026-12-29); `xessVKInit` for a size waits for them, the first time.
 6. **A launcher switch** (Options: Intel XeSS, Windows only, on by default, ~77 MB), like FSR's and DLSS's: off
    passes `--no-xess` through `tools.yw4.build_install` to `recomp.build`. No protocol change: older game code
    ignores the option (`parse_known_args`), and older launchers never pass it (their builds include XeSS). Installs
    from before the switch count as built with it.
+
+## Update 2026-12-29: XeSS can't stop a game that doesn't use it (issue #49, perhaps #42)
+
+A GTX 1060 player got a black window with sound until they set `YW4_XESS=0`, without having chosen XeSS. There is no
+log yet, so which step failed isn't known; every step that ran unasked was made safe:
+
+- **The context and shaders are made only when XeSS is chosen** (at the start with `YW4_AA=6`, else when picked). The
+  settings ask `gpu_xess_supported`, which starts nothing. If it then fails, FSR (or TAA) stands in and XeSS leaves
+  the list.
+- **Its features are checked against the GPU's** before the device is made. If one or an extension is missing, our
+  feature structures are put back as they were and the device is made without XeSS.
+- **If `vkCreateDevice` fails with XeSS in, it is tried once more without it.**
+- **If Vulkan can't start at all, a message says so and the game closes** (exit code 1), instead of an empty window.
+
+Still at every start: `libxess.dll` is loaded and asked what it needs, because a Vulkan device can't gain features
+later. A hang in there would still need `YW4_XESS=0`. `YW4_VULKAN_FAIL` makes each case happen (docs/debugging.md).
 
 ## Results (RTX 4070 laptop, late-game bamboo forest, 3840x2160 output, quality: 3D at 2560x1440, 2026-11-24)
 

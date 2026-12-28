@@ -70,7 +70,7 @@ int gpu_aa(void) {
 /* One step forward (dir 1) or back (dir -1), skipping FSR, DLSS and XeSS where they can't run: one switch per step */
 void gpu_aa_step(int dir) {
     int m = (gpu_aa() + 7 + dir) % 7;
-    while ((m == 6 && !gpu_xess_available()) || (m == 5 && (!gpu_dlss_built() || !gpu_dlss_available())) ||
+    while ((m == 6 && !gpu_xess_supported()) || (m == 5 && (!gpu_dlss_built() || !gpu_dlss_available())) ||
            (m == 4 && !gpu_fsr_built()))
         m = (m + 7 + dir) % 7;
     __atomic_store_n(&aa_mode, m, __ATOMIC_RELEASE);

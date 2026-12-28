@@ -151,7 +151,7 @@ static const char *needs_aa(int taa) {
     if (taa) names[n++] = "TAA";
     names[n++] = "FSR";
     if (gpu_dlss_available()) names[n++] = "DLSS";
-    if (gpu_xess_available() == 1) names[n++] = "XESS";
+    if (gpu_xess_supported()) names[n++] = "XESS";
     static char why[96];
     int o = snprintf(why, sizeof why, "NEEDS ANTI-ALIASING SET TO ");
     for (int i = 0; i < n && o > 0 && o < (int)sizeof why; i++)
@@ -167,7 +167,7 @@ static const char *sharpen_ui_disabled(void) { return gpu_sharpen() ? NULL : "NE
 static float sharpen_parse(const char *v) { return (float)gpu_sharpen_parse(v) / 100.0f; }
 static const char *upscale_disabled(void) {
     if (!gpu_fsr_built() && !gpu_dlss_built() && !gpu_xess_built()) return NOT_BUILT;
-    if (!gpu_fsr_built() && !gpu_dlss_available() && gpu_xess_available() != 1) return "NEEDS AN NVIDIA RTX GPU FOR DLSS";
+    if (!gpu_fsr_built() && !gpu_dlss_available() && !gpu_xess_supported()) return "NEEDS AN NVIDIA RTX GPU FOR DLSS";
     return gpu_aa() >= 4 ? NULL : needs_aa(0);
 }
 /* DLSS MODEL: only while DLSS itself runs (anti-aliasing DLSS on a GPU that has it; else FSR stands in) */
@@ -934,7 +934,7 @@ static int fill_rows(SettingRow *rows, int max, const Setting *list, int count) 
             int aa = list[i].next == gpu_aa_cycle;
             int dlss_ok = gpu_dlss_built() && (aa ? gpu_dlss_available() : dlssg_available());
             int n = aa ? 7 : 3;
-            if (aa && gpu_xess_available() != 1) n = 6;   /* XeSS is last (anti-aliasing only) */
+            if (aa && !gpu_xess_supported()) n = 6;   /* XeSS is last (anti-aliasing only) */
             if (n == (aa ? 6 : 3) && !dlss_ok) n--;      /* then DLSS */
             if (n == (aa ? 5 : 2) && !gpu_fsr_built()) n--;  /* and FSR before it */
             rows[i].noptions = n;
