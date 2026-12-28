@@ -13,7 +13,16 @@
  * go again. The counts go to work/perf/profile_<time>.txt (rewritten every 10 s and at exit)
  * as offsets into yw4.exe; a sample in a system DLL is unwound to its first yw4.exe caller
  * and marked with bit 63. `python -m tools.yw4.profile` names them with the executable's
- * symbol table. Only where a thread is, not who called it: time spent in a function itself. */
+ * symbol table. Only where a thread is, not who called it: time spent in a function itself.
+ *
+ * YW4_PROFILE_STACKS=1 (with any YW4_PROFILE mode) also records who called it: each sample's whole call chain goes
+ * into a call tree, written to work/perf/stacks_<time>.txt; `python -m tools.yw4.flame` draws it as a flame graph.
+ * The tree is one fixed table made at the start: nothing here may allocate or print while a thread is stopped, as
+ * that thread may hold the heap's or the log's lock. */
+#ifdef _WIN32
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602  /* GetCurrentThreadStackLimits */
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +57,111 @@ static long long readable_ns_before;
 static uint64_t from_frame;
 static SRWLOCK lock = SRWLOCK_INIT;  /* the counts, between the sampler and write_out */
 
+/* The call tree. A node is a function called from its parent node; its number is its place in the table, and the
+ * roots' parent is the sampled thread (THREAD_NODE + index). `at` is the function's start: an exe offset, or a whole
+ * address with bit 63 for a system DLL's. */
+#define NODES (1 << 19)
+#define THREAD_NODE 0x80000000u
+#define MAX_FRAMES 192
+#define AT_CUT (1ull << 62)  /* the chain could not be followed to its start (or was too long) */
+typedef struct {
+    uint64_t at;
+    uint32_t parent, count;  /* count: samples that ended here */
+    uint32_t used;
+} Node;
+static Node *nodes;
+static uint32_t nnodes;
+static uint64_t stacks_lost, stacks_cut;
+static uint32_t pending_nodes[1 << 14];
+static int npending_nodes;
+static struct {
+    uint64_t guest;       /* guest thread id, 0: one of ours */
+    uintptr_t low, high;  /* its host stack */
+} target_info[MAX_TARGETS];
+static char stacks_path[128];
+static int64_t stopped_ticks, stopped_max;  /* how long the samples held their threads */
+
+static uint32_t child(uint32_t parent, uint64_t at) {
+    uint64_t h = (at ^ (uint64_t)parent * 0xD6E8FEB86659FD93ull) * 0x9E3779B97F4A7C15ull;
+    for (uint32_t i = (uint32_t)(h >> 45);; i = (i + 1) & (NODES - 1)) {
+        Node *n = &nodes[i];
+        if (n->used && n->at == at && n->parent == parent) return i;
+        if (n->used) continue;
+        if (nnodes >= NODES / 4 * 3) return UINT32_MAX;
+        nnodes++;
+        n->at = at, n->parent = parent, n->used = 1;
+        return i;
+    }
+}
+
+/* Follows the stopped thread's calls up from c, innermost first, and counts the chain in the tree. */
+static void record_stack(LONG target, CONTEXT c) {
+    uint64_t at[MAX_FRAMES];
+    int n = 0, whole = 0;
+    uintptr_t low = target_info[target].low, high = target_info[target].high;
+    while (n < MAX_FRAMES - 1) {
+        DWORD64 base;
+        RUNTIME_FUNCTION *fn = RtlLookupFunctionEntry(c.Rip, &base, NULL);
+        uint64_t start = fn ? base + fn->BeginAddress : c.Rip;
+        at[n++] = start >= exe_base && start < exe_end ? start - exe_base : start | 1ull << 63;
+        if (c.Rsp < low || c.Rsp + 8 > high) break;  /* not on its own stack: don't read there */
+        if (fn) {
+            void *data;
+            DWORD64 frame;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &data, &frame, NULL);
+        } else if (n == 1) {  /* only the innermost function can be a leaf without unwind data */
+            c.Rip = *(DWORD64 *)c.Rsp;
+            c.Rsp += 8;
+        } else break;
+        if (!c.Rip) {
+            whole = 1;
+            break;
+        }
+    }
+    if (!whole) at[n++] = AT_CUT, stacks_cut++;
+    uint32_t node = THREAD_NODE + (uint32_t)target;
+    while (n--)
+        if ((node = child(node, at[n])) == UINT32_MAX) {
+            stacks_lost++;
+            return;
+        }
+    if (mode != 3) nodes[node].count++;
+    else if (npending_nodes < (int)(sizeof pending_nodes / sizeof *pending_nodes)) pending_nodes[npending_nodes++] = node;
+    else stacks_lost++;
+}
+
+/* The tree as text: "thread", "module" (where each DLL was loaded) and "node" lines. Lock held. */
+static void write_stacks(void) {
+    FILE *f = fopen(stacks_path, "w");
+    if (!f) return;
+    LARGE_INTEGER hz;
+    QueryPerformanceFrequency(&hz);
+    fprintf(f, "# samples %" PRIu64 " cut %" PRIu64 " lost %" PRIu64 " stopped_us_avg %.2f stopped_us_max %.1f\n", total,
+            stacks_cut, stacks_lost, total ? 1e6 * (double)stopped_ticks / (double)hz.QuadPart / (double)total : 0.0,
+            1e6 * (double)stopped_max / (double)hz.QuadPart);
+    for (LONG i = 0; i < ntargets; i++) fprintf(f, "thread %x %" PRIu64 "\n", THREAD_NODE + (uint32_t)i, target_info[i].guest);
+    HMODULE seen[256];
+    int nseen = 0;
+    for (uint32_t i = 0; i < NODES; i++) {
+        if (!nodes[i].used) continue;
+        fprintf(f, "node %x %x %" PRIx64 " %u\n", i, nodes[i].parent, nodes[i].at, nodes[i].count);
+        if (!(nodes[i].at >> 63)) continue;
+        HMODULE m;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                (LPCSTR)(uintptr_t)(nodes[i].at & ~(1ull << 63)), &m))
+            continue;
+        int k = 0;
+        while (k < nseen && seen[k] != m) k++;
+        if (k < nseen || nseen == 256) continue;
+        seen[nseen++] = m;
+        char path[MAX_PATH] = "";
+        GetModuleFileNameA(m, path, sizeof path);
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((uint8_t *)m + ((IMAGE_DOS_HEADER *)m)->e_lfanew);
+        fprintf(f, "module %" PRIxPTR " %x %s\n", (uintptr_t)m, (unsigned)nt->OptionalHeader.SizeOfImage, path);
+    }
+    fclose(f);
+}
+
 static void add(uint64_t key) {
     for (uint64_t i = (key * 0x9E3779B97F4A7C15ull) >> 44;; i = (i + 1) & (PROFILE_SLOTS - 1)) {
         if (keys[i] == key) {
@@ -70,6 +184,7 @@ static void write_out(void) {
             if (keys[i]) fprintf(f, "%" PRIx64 " %" PRIu64 "\n", keys[i], counts[i]);
         fclose(f);
     }
+    if (nodes) write_stacks();
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -85,6 +200,7 @@ static void frame_check(void) {
     if (f == last_frame) return;
     if (last_ms && now - last_ms >= hitch_ms && npending && last_frame >= from_frame) {
         for (int i = 0; i < npending; i++) add(pending[i]);
+        for (int i = 0; i < npending_nodes; i++) nodes[pending_nodes[i]].count++;
         fprintf(stderr, "yw4: profile: frame %" PRIu64 " took %" PRIu64 " ms: its %d samples kept\n", last_frame,
                 now - last_ms, npending);
         /* host.c counts host_readable's calls and callers: a long frame's system calls, named (2026-11-12) */
@@ -105,14 +221,18 @@ static void frame_check(void) {
         extern volatile long long host_readable_ns;
         readable_before = host_readable_calls, readable_ns_before = host_readable_ns;
     }
-    npending = 0, last_frame = f, last_ms = now;
+    npending = npending_nodes = 0, last_frame = f, last_ms = now;
 }
 
-static void sample(HANDLE t) {
+static void sample(LONG target) {
+    HANDLE t = targets[target];
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
     if (SuspendThread(t) == (DWORD)-1) return;
     CONTEXT c = {.ContextFlags = CONTEXT_FULL};
     if (GetThreadContext(t, &c)) {
         total++;
+        if (nodes) record_stack(target, c);
         if (c.Rip >= exe_base && c.Rip < exe_end) {
             record(c.Rip - exe_base);
         } else {
@@ -137,6 +257,9 @@ static void sample(HANDLE t) {
         }
     }
     ResumeThread(t);
+    QueryPerformanceCounter(&t1);
+    stopped_ticks += t1.QuadPart - t0.QuadPart;
+    if (t1.QuadPart - t0.QuadPart > stopped_max) stopped_max = t1.QuadPart - t0.QuadPart;
 }
 
 static DWORD WINAPI sampler(void *arg) {
@@ -146,7 +269,7 @@ static DWORD WINAPI sampler(void *arg) {
     while (!stop) {
         Sleep(1);
         AcquireSRWLockExclusive(&lock);
-        for (LONG i = 0; i < ntargets; i++) cur_tag = target_tag[i], sample(targets[i]);
+        for (LONG i = 0; i < ntargets; i++) cur_tag = target_tag[i], sample(i);
         if (mode == 3) frame_check();
         ReleaseSRWLockExclusive(&lock);
         if (total >= next_write) write_out(), next_write = total + 10000;  /* a killed run still leaves its numbers */
@@ -159,6 +282,7 @@ static void finish(void) {
     Sleep(5);
     write_out();
     fprintf(stderr, "yw4: profile (%" PRIu64 " samples) in %s\n", total, out_path);
+    if (nodes) fprintf(stderr, "yw4: profile: call stacks in %s (python -m tools.yw4.flame)\n", stacks_path);
 }
 
 static void setup(void) {
@@ -186,6 +310,10 @@ static void setup(void) {
     char when[32];
     strftime(when, sizeof when, "%Y%m%d_%H%M%S", &tmv);
     snprintf(out_path, sizeof out_path, "work/perf/profile_%s.txt", when);
+    snprintf(stacks_path, sizeof stacks_path, "work/perf/stacks_%s.txt", when);
+    const char *stacks = getenv("YW4_PROFILE_STACKS");
+    if (stacks && *stacks && *stacks != '0' && !(nodes = calloc(NODES, sizeof *nodes)))
+        fprintf(stderr, "yw4: profile: no memory for the call stacks\n");
     atexit(finish);
     __atomic_store_n(&mode, m, __ATOMIC_RELEASE);
     CreateThread(NULL, 1 << 16, sampler, NULL, 0, NULL);
@@ -214,7 +342,13 @@ void yw4_profile_thread(int role, uint64_t frame) {
     if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
                          THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0))
         return;
+    ULONG_PTR low, high;
+    GetCurrentThreadStackLimits(&low, &high);
     AcquireSRWLockExclusive(&lock);
+    if (ntargets < MAX_TARGETS) {
+        target_info[ntargets].guest = yw4_thread_id();
+        target_info[ntargets].low = low, target_info[ntargets].high = high;
+    }
     if (ntargets < MAX_TARGETS) target_tag[ntargets] = (uint64_t)(yw4_thread_id() & 0x7fff) << 48, targets[ntargets++] = h;
     ReleaseSRWLockExclusive(&lock);
 }

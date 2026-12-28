@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Flame graph</title>
+<style>
+:root{--bg:#fff;--fg:#1c1e21;--dim:#6b7078;--line:#d5d8dc;--main:#f2a65a;--sdk:#f3d27a;--gfx:#8bb8e8;--rt:#9bd1a5;--sys:#c9b3e0;--thr:#d9dce0;--hit:#e5489b}
+@media (prefers-color-scheme:dark){:root{--bg:#17191c;--fg:#e8eaed;--dim:#9aa0a8;--line:#34383e;--thr:#8b9099}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px;z-index:1}
+h1{font-size:16px;margin:0 0 6px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button,select,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 8px}
+#info{min-height:20px;margin-top:8px;font-family:ui-monospace,Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+.key span{display:inline-block;width:11px;height:11px;border-radius:2px;margin:0 4px 0 10px}.key,#note{color:var(--dim);font-size:13px}
+#g{position:relative;margin:10px 14px}
+#g div{position:absolute;height:18px;box-sizing:border-box;border-right:1px solid var(--bg);color:#1c1e21;font:12px/18px ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;padding-left:3px;cursor:pointer;border-radius:2px}
+#g div:hover{filter:brightness(1.12)}#g .up{opacity:.55}
+</style></head><body>
+<header><h1 id="title"></h1><div class="row">
+<select id="thread" aria-label="Thread"></select>
+<select id="view" aria-label="View"><option value="0">What each function calls</option><option value="1">Who calls each function (hottest first)</option></select>
+<label><input type="checkbox" id="idle"> show waiting</label>
+<input id="find" placeholder="find a function" aria-label="Find a function"><button id="reset">Reset zoom</button><span id="hits"></span></div>
+<div id="info"></div>
+<div class="key"><span style="background:var(--main)"></span>game (main)<span style="background:var(--sdk)"></span>game (sdk)<span style="background:var(--gfx)"></span>our graphics<span style="background:var(--rt)"></span>our other runtime<span style="background:var(--sys)"></span>Windows and driver</div>
+<div id="note"></div></header><div id="g"></div>
+<script>
+const D=/*DATA*/null;
+// a node in D: [name index, own samples, own samples that wait, children]
+const $=i=>document.getElementById(i),COL=['--main','--sdk','--gfx','--rt','--sys','--thr'];
+let root,zoom;
+$('title').textContent=D.title;$('note').textContent=D.note;
+D.threads.forEach((t,i)=>$('thread').add(new Option(t.label,i)));$('thread').add(new Option('All threads together','all'));
+function tree(n,idle){const k=n[3].map(c=>tree(c,idle)).filter(c=>c.v),self=n[1]-(idle?0:n[2]);
+  return{n:n[0],s:self,v:self+k.reduce((a,c)=>a+c.v,0),k:k.sort((a,b)=>b.v-a.v)}}
+function flip(t){ // merge every chain from its end: root's children are functions by own time, below them their callers
+  const top={n:t.n,s:0,v:0,m:new Map()},path=[];
+  (function walk(x,d){path[d]=x.n;if(x.s){top.v+=x.s;let at=top;for(let i=d;i>0;i--){let c=at.m.get(path[i]);
+    if(!c)at.m.set(path[i],c={n:path[i],s:0,v:0,m:new Map()});c.v+=x.s;at=c}}x.k.forEach(c=>walk(c,d+1))})(t,0);
+  (function done(x){x.k=[...x.m.values()].sort((a,b)=>b.v-a.v);delete x.m;x.k.forEach(done)})(top);return top}
+function link(x,p){x.p=p;x.k.forEach(c=>link(c,x))}
+function build(){const v=$('thread').value,idle=$('idle').checked;
+  root=v==='all'?{n:-1,s:0,k:D.threads.map(t=>tree(t.tree,idle)).filter(t=>t.v).sort((a,b)=>b.v-a.v)}:tree(D.threads[v].tree,idle);
+  if(v==='all')root.v=root.k.reduce((a,c)=>a+c.v,0);
+  if($('view').value==='1')root=flip(root);link(root,null);zoom=root;draw()}
+const name=x=>x.n<0?'all threads':D.names[x.n][0];
+function describe(x){const u=$('view').value==='1'&&x.p;return name(x)+'  '+(100*x.v/(root.v||1)).toFixed(2)+'% of '+($('idle').checked?'all':'busy')+' time ('+x.v+' samples'+(u?'':', '+(100*x.s/(root.v||1)).toFixed(2)+'% in itself')+')'}
+function draw(){const g=$('g'),W=g.clientWidth,q=$('find').value.toLowerCase(),F=document.createDocumentFragment();let deep=0,hit=0;
+  const box=(x,l,w,d,up)=>{if(w<1)return;deep=Math.max(deep,d);const e=document.createElement('div'),f=q&&name(x).toLowerCase().includes(q);
+    e.style.cssText=`left:${l}px;width:${w}px;top:${d*19}px;background:var(${f?'--hit':x.n<0?'--thr':COL[D.names[x.n][1]]})`;
+    if(up)e.className='up';if(w>28)e.textContent=name(x);e.title=describe(x);e.onmouseenter=()=>$('info').textContent=describe(x);e.onclick=()=>{zoom=x;draw()};F.append(e)};
+  const up=[];for(let p=zoom.p;p;p=p.p)up.unshift(p);up.forEach((p,i)=>box(p,0,W,i,1));
+  (function lay(x,l,w,d){box(x,l,w,d);if(w<1)return;let at=l;for(const c of x.k){const cw=w*c.v/x.v;lay(c,at,cw,d+1);at+=cw}})(zoom,0,W,up.length);
+  if(q)(function count(x,inside){const f=name(x).toLowerCase().includes(q);if(f&&!inside)hit+=x.v;x.k.forEach(c=>count(c,inside||f))})(zoom,false);
+  $('hits').textContent=q?(100*hit/(zoom.v||1)).toFixed(2)+'% under a match':'';g.style.height=(deep+2)*19+'px';g.replaceChildren(F);$('info').textContent=root.v?describe(zoom):'No busy samples: tick "show waiting".'}
+['thread','view','idle'].forEach(i=>$(i).onchange=build);$('find').oninput=draw;$('reset').onclick=()=>{zoom=root;draw()};onresize=draw;build();
+</script></body></html>
