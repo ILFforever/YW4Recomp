@@ -303,8 +303,9 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
       <div class="body">
         <div class="top">
           <div class="prose"><p>The world goes on at the sides while the menus stay 16:9 in the middle, where they are
-            on the Switch. Full-screen layers reach the edges; pictures made for 16:9 keep black bars. 21:9 at 4K
-            height (5120×2160).</p></div>
+            on the Switch. Full-screen layers and the map reach the edges. With <b>HUD layout</b> set to the
+            screen's edges, as in these pictures, the shortcuts, minimap, party and moves move out to the sides too (off
+            at first). 21:9 at 4K height (5120×2160).</p></div>
           <div class="spec"><dl>
             <dt>Setting</dt><dd><kbd>F1</kbd> Display › Aspect ratio</dd>
             <dt>Options</dt><dd>16:9, 16:10, 18:9, 19:9, 19.5:9, 20:9, 21:9, 32:9</dd>
@@ -549,12 +550,12 @@ const CMP = {
     set: ['off', 'x2', 'x4', 'x8', 'x16'].map((s, k) => [s === 'off' ? OFF : '×' + s.slice(1), `${40 + 5 * i + k}-filtering-${n}-${s}.png`]) })) },
 };
 const ULTRAWIDE = [
-  ['24-ultrawide-town.jpg', 'Town street'], ['25-ultrawide-mansion.jpg', 'Mansion hall'],
+  ['105-ultrawide-watch-mode.jpg', 'Exploring, in watch mode'], ['24-ultrawide-town.jpg', 'Town street at night'], ['25-ultrawide-mansion.jpg', 'Mansion hall'],
   ['26-ultrawide-cutscene-title.jpg', 'Cutscene: arriving at Mount Oomori'], ['27-ultrawide-cutscene-dialogue.jpg', 'Cutscene: dialogue'],
-  ['55-ultrawide-yokai-pad.jpg', 'Yo-kai Pad'], ['56-ultrawide-town-map.jpg', 'Fast-travel map: more town at the sides'],
-  ['57-ultrawide-dungeon-map.jpg', 'Dungeon map: a 16:9 picture with bars'], ['58-ultrawide-dialog.jpg', 'Dialog: the dimming covers the width'],
+  ['55-ultrawide-yokai-pad.jpg', 'Yo-kai Pad'], ['56-ultrawide-town-map.jpg', 'Town map: fills the whole width'],
+  ['57-ultrawide-dungeon-map.jpg', 'Dungeon map: no more black bars'], ['106-ultrawide-shop.jpg', 'Shop'], ['58-ultrawide-dialog.jpg', 'Dialog: the dimming covers the width'],
   ['59-ultrawide-battle-swirl.jpg', 'Into a battle'], ['60-ultrawide-battle-start.jpg', 'Battle start'],
-  ['61-ultrawide-battle.jpg', 'Battle'], ['62-ultrawide-battle-results.jpg', 'Battle results'],
+  ['61-ultrawide-battle.jpg', 'Battle: party, moves and messages at the edges'], ['107-ultrawide-gold-soul.jpg', 'A Gold Soul'], ['62-ultrawide-battle-results.jpg', 'Battle results'],
 ];
 
 // One comparison: both images fill the same box (its shape taken from the first image), the left one clipped at

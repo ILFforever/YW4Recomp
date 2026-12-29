@@ -89,9 +89,9 @@ The same street, the game's shadows against ours:
 
 ![Stock (the game's): blurry character shadows, hard tree shade; Improved (ours): defined character shadows, soft tree shade](docs/screenshots/82-shadows-stock-vs-improved.jpg)
 
-21:9 at 4K height, from play:
+21:9 at 4K height, from play, with the HUD at the screen's edges (HUD LAYOUT in the settings, off at first):
 
-![21:9 town street, mansion hall, a cutscene arriving at Mount Oomori and a dialogue with Jibanyan and Whisper](docs/screenshots/83-ultrawide-play.jpg)
+![21:9 exploring a shrine in watch mode, a mansion hall, a battle and the town map, all filling the whole width](docs/screenshots/83-ultrawide-play.jpg)
 
 **[See every feature with before/after sliders →](https://ilfforever.github.io/YW4Recomp/compare/)**
 
@@ -194,7 +194,7 @@ First built by [Quandiy](https://github.com/Quandiy) in their fork. [How to play
 | **Better shadows** | Bigger shadow maps (up to 4096), PCSS soft shadows and contact shadows ([decisions 0025](docs/decisions/0025-pcss-soft-shadows.md), [0045](docs/decisions/0045-contact-shadows.md)) |
 | **Shadows on AMD graphics cards** | The streaks our shadow mask drew on AMD cards as the camera turned are gone: AMD and NVIDIA rounded one shadow-blend step differently ([#8](https://github.com/ILFforever/YW4Recomp/issues/8), [decision 0088](docs/decisions/0088-amd-shadow-mask-blend.md)) |
 | **Higher resolution** | The 3D view at 1080p, 1440p or 4K instead of the game's 1600×900 (30 frames/s at 4K on an RTX 4070 laptop) |
-| **Ultrawide and other aspect ratios** | 16:10, 21:9 and 32:9 in the panel: a wider view of the world with the UI kept 16:9 in the middle; exploring, battles and cutscenes work; dialog dimming and the loading screen cover the full width |
+| **Ultrawide and other aspect ratios** | 16:10, 21:9 and 32:9 in the panel: a wider view of the world with menus kept 16:9 in the middle; the HUD in the middle or at the screen's edges (HUD LAYOUT); exploring, battles and cutscenes work; the map, dialog dimming and the loading screen cover the full width |
 | **Better anti-aliasing** | FXAA, SMAA and TAA (steady thin edges: fences, nets, leaves) on the 3D scene before the UI is drawn, so text stays crisp; the player, Whisper and other things the game moves now carry their own motion, not just the camera's |
 | **Upscaling (NVIDIA DLSS, AMD FSR)** | The world drawn smaller and rebuilt at full size, menus and text kept full size. **DLSS for the cleanest picture (NVIDIA RTX), FSR for the most frames (any GPU).** At 4K 21:9 on an RTX 4070 laptop, instead of ~81 frames/s with TAA: DLSS ~85 / ~92 / ~82 (quality / balanced / performance), FSR ~94 / ~106 / ~118. DLSS keeps fine patterns (far nets, perforated fences) clean where FSR gets grainy ([decisions 0039](docs/decisions/0039-fsr-upscaling.md), [0040](docs/decisions/0040-dlss-upscaling.md)) |
 | **Frame generation (NVIDIA DLSS, AMD FSR)** | A frame made between each two of the game's: about twice as many on screen, the menus kept still. **On RTX 40 and newer use DLSS**: more game frames left and cleaner moving characters. In a busy town at 4K 21:9 on an RTX 4070 laptop, instead of ~70 frames/s: DLSS ~150 shown (~75 game), FSR ~126 shown (~63 game, any GPU). NVIDIA Reflex in the panel too ([decision 0041](docs/decisions/0041-frame-generation.md)) |
