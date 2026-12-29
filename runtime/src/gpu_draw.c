@@ -77,6 +77,7 @@ typedef struct Shader {
      * that buffer + 1 and the rows of x, y, z, w; or input 0 as it is (pos_input: full-screen passes);
      * neither: the iface has no line m */
     uint32_t pos_cbuf, pos_rows[4];
+    int ui_bones;  /* the UI's windows of several parts (JOINTED_UI_VS): pos_* aren't set, see draw_box */
     int pos_input;
 } Shader;
 
@@ -89,10 +90,63 @@ static int dyn_full_screen;
  * below: the next gpu_dynamic_state is for a whole-screen layer's second or third drawing, which fills the strip
  * at the top (1) or the bottom (2) from the layer's edge */
 static int dyn_edge;
+/* The map at shapes wider than 16:9 (owner, 2026-12-29; tried on the Yo-kai Pad's pages too, the owner
+ * prefers those as they are, 2026-12-30): its panels, bands and backdrop end at the 16:9 area's edges.
+ * Each draw that reaches one is drawn again into the gap beside it with its outermost two pixels stretched over it
+ * (draw_gap), so they run on to the screen's edge. ext_sides: 1 left, 2 right, set by draw_layout for its draw. While
+ * bind_stretch is 1 or 2, the viewport is that gap and the vertex program's position matrix a copy with
+ * x' = scale * x + shift (bind_stage_set). */
+enum { JOINTED_CBUF = 2, JOINTED_ROW = 8, JOINTED_PARTS = 4 };
+static int ext_sides, bind_stretch;
+static float stretch_scale, stretch_shift;
 static int dyn_hud_side;  /* HUD at the screen's edges (YW4_HUD_EDGES): -1 left, 1 right, 0 middle */
-/* a UI box (clip y lo..hi) wholly in the screen's lower half: for the UI clip y runs up (the minimap at the bottom
- * right logs y -0.90..-0.51, 2026-11-25) */
-#define HUD_LOW_Y(lo, hi) ((hi) <= 0)
+/* HUD at the screen's edges: which side a UI box (clip space, y up) goes to, -1 left, 1 right, 0 none. Only the HUD's
+ * own pieces move, told by where the game puts them (measured 2026-12-29), and what is drawn on them later in the same
+ * frame (their icons and texts). Anything else stays where the game put it, so no menu, message or name tag is torn
+ * apart. The rules before (any box in the outer third; in battles the lower half) split the battle's results and its
+ * messages, the talk bubble and the names over Yo-kai. y up: the screen's top is 1.
+ *   both       strips from an edge of the 16:9 area inwards, also while they slide in from outside it: the quest
+ *              banner (0.317..1.000 wide, 0.141 high), "Today's cranks", the battle's messages ("Watch Skill
+ *              activated!": -1.000..-0.417, 0.148 high, stacked up from the party list)
+ *              and a companion's talk bubble at the top left (the only jointed window there, its name over it)
+ *   exploring  the shortcut cross's plate (-0.913..-0.638, -0.941..-0.452; it opens growing from its middle, in the
+ *              same shape) and the minimap's (0.550..0.921, -0.926..-0.267; enlarged from 0.367, up to 0.119)
+ *   battle     by region, nothing else is there: party list and Auto Battle under -0.17, the moves under -0.35;
+ *              Blasters also has its timer (-1.000..-0.671) and orbs (0.546..1.000), strips at the top, and a round
+ *              minimap (0.579..0.946, -0.326..0.326) */
+static int near_box(const float *lo, const float *hi, float x0, float x1, float y0, float y1) {
+    const float e = 0.012f;
+    return fabsf(lo[0] - x0) < e && fabsf(hi[0] - x1) < e && fabsf(lo[1] - y0) < e && fabsf(hi[1] - y1) < e;
+}
+
+static int hud_piece_side(int battle, int jointed, const float *lo, const float *hi) {
+    static struct { float x0, x1, y0, y1; int side; } plate[24];  /* what may lie on each: a little more than the plate */
+    static int n;
+    static uint64_t frame = UINT64_MAX;
+    if (frame != gpu_frames()) frame = gpu_frames(), n = 0;
+    float w = hi[0] - lo[0], h = hi[1] - lo[1], x0 = lo[0] - 0.02f, x1 = hi[0] + 0.02f, y0 = lo[1] - 0.02f, y1 = hi[1] + 0.02f;
+    int side = 0;
+    if (w > 0.3f && w < 0.8f && h > 0.01f && h < 0.2f && lo[0] < -0.99f && hi[0] > -1 && hi[0] < 0) side = -1;
+    else if (w > 0.4f && w < 0.8f && h > 0.01f && h < 0.2f && hi[0] > 0.99f && lo[0] < 1 && lo[0] > 0) {
+        side = 1;
+        if (battle && lo[1] > 0.8f) y0 = 0.71f;  /* Blasters' orbs: the number gained shows under their bar */
+    } else if (jointed && w > 0.35f && w < 0.75f && h > 0.1f && h < 0.4f && hi[0] < 0 && lo[1] > 0.3f) side = -1, x0 -= 0.05f, y1 += 0.1f;
+    else if (battle && near_box(lo, hi, 0.579f, 0.946f, -0.326f, 0.326f)) side = 1, y0 = -0.36f;  /* its minimap */
+    else if (battle) {
+        if (hi[0] <= 0 && lo[0] + hi[0] < -2.0f / 3 && hi[1] <= -0.17f) return -1;
+        if (lo[0] >= 0 && lo[0] + hi[0] > 2.0f / 3 && hi[1] <= -0.35f) return 1;
+    } else if (h > 0.03f && h < 0.51f && fabsf(w - h * 0.5624f) < 0.012f && fabsf(lo[0] + hi[0] + 1.551f) < 0.012f &&
+               fabsf(lo[1] + hi[1] + 1.393f) < 0.012f) side = -1, x0 = -0.94f, x1 = -0.58f, y0 = -0.96f, y1 = -0.40f;
+    else if (fabsf(hi[0] - 0.921f) < 0.012f && fabsf(lo[1] + 0.926f) < 0.012f && lo[0] > 0.35f && lo[0] < 0.57f &&
+             hi[1] > -0.29f && hi[1] < 0.14f) side = 1, x0 = 0.35f, y1 = hi[1] < 0.05f ? 0.05f : hi[1] + 0.02f;
+    if (side) {
+        if (n < 24) plate[n].x0 = x0, plate[n].x1 = x1, plate[n].y0 = y0, plate[n].y1 = y1, plate[n++].side = side;
+        return side;
+    }
+    for (int i = n - 1; i >= 0; i--)
+        if (lo[0] >= plate[i].x0 && hi[0] <= plate[i].x1 && lo[1] >= plate[i].y0 && hi[1] <= plate[i].y1) return plate[i].side;
+    return 0;
+}
 
 /* Distance blur (depth of field): the game blurs the scene by distance. Fragment shader 27b63a2b... reads
  * depth, turns it into an amount with cbuf 6 row 0 (a, b, c, w: clamp((a / (b z + cam) + c) w)) and draws
@@ -361,6 +415,7 @@ static Shader *load_shader(uint64_t key, int stage) {
      *   (resolution of the 3D view, F4; docs/frame.md).
      * Found in the GLSL. */
     s->pcf_float = -1, s->screen_taps = 0, s->inv_proj = 0;
+    s->ui_bones = stage == ST_VERT && (key == 0x93a7812deb67accaull || key == 0x663a5f7ded6a74fdull);
     s->dof = stage == ST_FRAG && key == DOF_SHADER;
     int has_cb8 = 0, has_shadow = 0;
     for (int i = 0; i < s->nb; i++) {
@@ -2059,6 +2114,13 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                         break;
                     }
                 if (taken) {
+                } else if (bind_stretch && ns == 0 && b->kind == 'c' && (sh->pos_cbuf || sh->ui_bones) &&
+                           b->slot == (sh->pos_cbuf ? sh->pos_cbuf - 1u : JOINTED_CBUF) && r.size &&
+                           (p6 = ring_alloc(range, &bi[i].buffer, &bi[i].offset)) != NULL) {  /* draw_gap */
+                    memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);
+                    float *x = (float *)p6 + (sh->pos_cbuf ? sh->pos_rows[0] : JOINTED_ROW) * 4;
+                    const float *rw = (const float *)(uintptr_t)r.addr + (sh->pos_cbuf ? sh->pos_rows[3] : JOINTED_ROW + 3) * 4;
+                    for (int c = 0; c < 4; c++) x[c] = x[c] * stretch_scale + rw[c] * stretch_shift;
                 } else if (own && ns == 0 && b->kind == 'c' && b->slot == 2) {  /* our object constants */
                     uint8_t *p = ring_alloc(sizeof own->object, &bi[i].buffer, &bi[i].offset);
                     if (p) memcpy(p, own->object, sizeof own->object), range = sizeof own->object;
@@ -2474,8 +2536,13 @@ void gpu_cull(VkCommandBuffer cb, uint8_t cull_mode, uint8_t front_face) {
  * the title screen in every test run (2026-10-28; cause not found). */
 /* The draw's box in clip space (lo, hi: x and y), from its vertices through the position rows the shader
  * translator found; 0 when it can't be told (more than max vertices, a format or buffer it can't read). */
+/* The UI's jointed windows (vertex programs 93a781, 663a5f: talk bubbles, their portraits, the map's Mirapo List tab; read 2026-12-29): each
+ * vertex names a part (input 1 .y), whose three rows in cbuf 4 place it before cbuf 2's position rows 8-11. The
+ * translator finds no single matrix for it, so only the HUD's rules, which ask for larger draws, are told its box. */
+
 static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32_t max, float lo[2], float hi[2]) {
-    if (!vs || !(vs->pos_cbuf || vs->pos_input) || !s->nattribs || !(s->attribs[0] & 0xFF)) return 0;
+    int jointed = vs && vs->ui_bones && max > 24;
+    if (!vs || !(vs->pos_cbuf || vs->pos_input || jointed) || !s->nattribs || !(s->attribs[0] & 0xFF)) return 0;
     uint32_t count = (uint32_t)r->x[2];
     if (count < 3 || count > max) return 0;
     static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -2488,6 +2555,19 @@ static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32
         for (int i = 0; i < 4; i++) top = vs->pos_rows[i] > top ? vs->pos_rows[i] : top;
         if (!ub.size || ub.size < (top + 1) * 16ull || !gpu_pool_has(ub.addr, (top + 1) * 16ull)) return 0;
         m = (const float *)(uintptr_t)ub.addr, rows = vs->pos_rows;
+    }
+    static const uint32_t jointed_rows[4] = {JOINTED_ROW, JOINTED_ROW + 1, JOINTED_ROW + 2, JOINTED_ROW + 3};
+    GpuRange parts = {0}, pvb = {0};
+    uint32_t pstride = 0, poffset = 0;
+    if (jointed) {
+        GpuRange ub = s->ubo[0][JOINTED_CBUF];
+        parts = s->ubo[0][JOINTED_PARTS];
+        uint32_t pa = s->nattribs > 1 ? s->attribs[1] : 0, ps = pa >> 8 & 0x1F;
+        if (!(pa & 0xFF) || vertex_format(pa & 0xFF) != VK_FORMAT_R16G16_UINT || ps >= sizeof s->vbuf / sizeof s->vbuf[0] ||
+            ub.size < (JOINTED_ROW + 4) * 16 || !gpu_pool_has(ub.addr, (JOINTED_ROW + 4) * 16) || !parts.size ||
+            !gpu_pool_has(parts.addr, parts.size)) return 0;
+        m = (const float *)(uintptr_t)ub.addr, rows = jointed_rows;
+        pvb = s->vbuf[ps], pstride = ps < s->nstreams ? s->streams[ps][0] : 0, poffset = pa >> 13;
     }
     uint32_t a = s->attribs[0], stream = a >> 8 & 0x1F, offset = a >> 13, n;
     if (stream >= sizeof s->vbuf / sizeof s->vbuf[0]) return 0;  /* 5 bits can name 32 streams; we keep 16 */
@@ -2514,6 +2594,16 @@ static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32
         if (at + n * 4 > vb.size || !gpu_pool_has(vb.addr + at, n * 4)) return 0;
         const float *p = (const float *)(uintptr_t)(vb.addr + at);
         float in[4] = {p[0], p[1], n > 2 ? p[2] : 0, n > 3 ? p[3] : 1}, out[4];
+        if (jointed) {
+            uint64_t pat = v * pstride + poffset;
+            if (pat + 4 > pvb.size || !gpu_pool_has(pvb.addr + pat, 4)) return 0;
+            uint32_t part = ((const uint16_t *)(uintptr_t)(pvb.addr + pat))[1];
+            if ((part + 1) * 48ull > parts.size) return 0;
+            const float *pm = (const float *)(uintptr_t)(parts.addr + part * 48ull);
+            float q[3];
+            for (int c = 0; c < 3; c++) q[c] = pm[c * 4] * in[0] + pm[c * 4 + 1] * in[1] + pm[c * 4 + 2] * in[2] + pm[c * 4 + 3] * in[3];
+            memcpy(in, q, sizeof q);
+        }
         for (int c = 0; c < 4; c++) {
             const float *row = m + rows[c] * 4;
             out[c] = row[0] * in[0] + row[1] * in[1] + row[2] * in[2] + row[3] * in[3];
@@ -2586,8 +2676,7 @@ void gpu_dynamic_state(VkCommandBuffer cb, const GpuState *s, VkFormat depth, ui
         } else {
             xn = kn, xd = kd;
             xoff = ((float)tg->width - (float)tg->key.width * (float)kn / (float)kd) * 0.5f;
-            /* HUD at the screen's edges (feasibility test, YW4_HUD_EDGES=1): a draw wholly in the left (right)
-             * third of the 16:9 area goes to the left (right) edge instead of the middle */
+            /* HUD at the screen's edges (YW4_HUD_EDGES=1): one of the HUD's side pieces, not in the middle */
             if (dyn_hud_side) xoff = dyn_hud_side < 0 ? 0 : xoff * 2;
         }
     }
@@ -2607,6 +2696,8 @@ void gpu_dynamic_state(VkCommandBuffer cb, const GpuState *s, VkFormat depth, ui
         float big = d.viewport.height * 8, top = edge == 1 ? vy - yoff : vy + vh + yoff - vh * 8;
         d.viewport.y = flip ? top + vh * 8 : top, d.viewport.height = big;
     }
+    uint32_t gap = bind_stretch && xoff > 0 ? (uint32_t)(xoff + 0.5f) : 0;
+    if (gap) d.viewport.x = bind_stretch == 1 ? 0 : (float)(w - gap), d.viewport.width = (float)gap;
     d.scissor = (VkRect2D){{0, 0}, {w, h}};
     if (s->have_scissor) {
         /* edges scaled: left and top down, right and bottom up, so the scissor covers what it did */
@@ -2623,6 +2714,7 @@ void gpu_dynamic_state(VkCommandBuffer cb, const GpuState *s, VkFormat depth, ui
         }
         d.scissor = (VkRect2D){{(int32_t)x, (int32_t)y}, {(uint32_t)sw, (uint32_t)sh}};
     }
+    if (gap) d.scissor.offset.x = bind_stretch == 1 ? 0 : (int32_t)(w - gap), d.scissor.extent.width = gap;
     if (edge) {
         uint32_t strip = (uint32_t)(yoff + 0.5f);
         if (strip > h) strip = h;
@@ -3095,31 +3187,36 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
         }
     }
     int cover = s->after_composite && gpu_wide() && !dyn_reads_screen && !layer ? covers_screen(s, vs, r) : 0;
-    /* HUD LAYOUT, screen edges (owner, 2026-11-25): while exploring (the field's HUD menu has the focus, no battle),
-     * a UI draw whose middle is in the left (right) third of the 16:9 area and that stays on its side of the centre
-     * goes to the left (right) edge of the wider image (gpu_dynamic_state). By the middle, not the whole box: the
-     * quest banner's "!" and line start just inside the right third and must move with its text. Menus, maps,
-     * conversations and battles keep everything in the middle, so their layouts never split. ("No layer over the
-     * whole width this frame" can't tell a menu: the field draws one every frame, 2026-11-25.) */
-    /* In a battle (owner, 2026-11-25: the party list and the moves bunched in the middle at 19.5:9) only the lower
-     * part moves: the party list, the moves, Auto Battle / Stopwatching. The enemies' name banners are flat UI
-     * placed over them, higher up; moved they would leave their enemy. Its menus (Stopwatching) still stop it. */
+    /* HUD LAYOUT, screen edges (owner, 2026-11-25): while exploring and in a fight, the HUD's side pieces
+     * (hud_piece_side) go to the edges of the wider image (gpu_dynamic_state). Menus keep everything in the middle. */
     int battle = battle_active();
     /* in a battle only its own menus count: the conversation flag stays on through the fight (the battle's start uses
      * the talk window and the field's HUD doesn't focus until it ends; YW4 log 2026-11-25: talk 1 in every battle
      * draw), as can the map's and Naviwoof's. The Diary and the title screen are followed apart (savefs.c, pause.c:
      * neither is a Pad page; at 19.5:9 the Diary's book came apart and the title's Manual button went left, #39). */
     int menus = battle ? mousemenu_open() || mousemenu_stopwatch() : !mousemenu_field();
+    /* only the fight itself: the start's menu, the results (their cards came apart, owner's F12 2026-12-29) and the
+     * battle's cutscenes are screens of their own. 0 in Blasters: as before, every part of it. */
+    int stage = battle ? battle_stage() : 0;
+    if (stage && stage != BATTLE_MAIN) menus = 1;
     if (s->after_composite && !dyn_reads_screen && !layer && !cover && gpu_hud_edges() && !menus &&
         !savefs_diary_shown() && !scene_on_title()) {
         uint32_t wn, wd;
         gpu_wide_factor(&wn, &wd);
         float lo[2], hi[2];
         if (wn > wd && draw_box(s, vs, r, 4096, lo, hi)) {
-            float mid = (lo[0] + hi[0]) * 0.5f;
-            dyn_hud_side = mid < -1.0f / 3 && hi[0] <= 0 ? -1 : mid > 1.0f / 3 && lo[0] >= 0 ? 1 : 0;
-            if (battle && !(HUD_LOW_Y(lo[1], hi[1]))) dyn_hud_side = 0;
+            dyn_hud_side = hud_piece_side(battle, vs->ui_bones, lo, hi);
         }
+    }
+    ext_sides = 0;
+    if (s->after_composite && gpu_wide() && !dyn_reads_screen && !layer && (vs->pos_cbuf || vs->ui_bones) && mousemenu_map() && !scene_on_title()) {
+        uint32_t wn, wd;
+        gpu_wide_factor(&wn, &wd);
+        const GpuImage *mi = s->ncolor && s->rt.color[0] ? image_find(s->rt.color[0]) : NULL;
+        float lo[2], hi[2];
+        if (wn > wd && mi && mi->wide_num > mi->wide_den && !gpu_is_presented(mi->key.addr) && whole_width(s, mi) &&
+            draw_box(s, vs, r, 4096, lo, hi) && hi[0] - lo[0] > 0.02f)
+            ext_sides = (lo[0] <= -0.995f && hi[0] > -0.98f) | (hi[0] >= 0.995f && lo[0] < 0.98f) << 1;
     }
     int full = cover == 2;  /* a 16:9 picture gets bars only when it fills the screen; a band of one stays 16:9 */
     /* a band across the width stays 16:9 in a frame whose picture got black bars (the map's bar at the bottom) */
@@ -3147,6 +3244,7 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
         dyn_full_screen = 0;
         edges = full ? 2 : 0;
     }
+    if (dyn_full_screen) ext_sides = 0;  /* stretched over the whole width already */
     gpu_dynamic_state(cb, s, depth, w, h);
     if (bars) {  /* the sides black, then the picture in the middle */
         uint32_t inner = gpu_scaled(ti->key.width, ti->scale_num, ti->scale_den), side = w > inner ? (w - inner) / 2 : 0;
@@ -3159,8 +3257,9 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
             cr[0].rect = (VkRect2D){{0, 0}, {w, side}}, cr[1].rect = (VkRect2D){{0, (int32_t)(h - side)}, {w, side}};
         }
         if (side) vkCmdClearAttachments(cb, 1, &ca, 2, cr);
-        /* behind the title's menu the side bars are then covered by the picture itself, blurred (owner, 2026-12-01) */
-        if (side && ti->wide_num > ti->wide_den && scene_on_title() && mousemenu_title_list())
+        /* the side bars are then covered by the picture itself, blurred: behind the title's menu (owner, 2026-12-01;
+         * not the logo and movie before it) and everywhere after the title, such as the map (owner, 2026-12-29) */
+        if (side && ti->wide_num > ti->wide_den && !ext_sides && (!scene_on_title() || mousemenu_title_list()))
             title_side = side, title_inner = inner;
     }
     return edges;
@@ -3192,6 +3291,24 @@ static inline void draw_issue(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
                          (uint32_t)r->x[5]);
     }
     }
+}
+
+/* The draw once more into the gaps beside the 16:9 area that it reaches (ext_sides), the viewport being the gap: of its
+ * x only the outermost d (two of 1920 pixels) over all of it. Left: x' = -1 + (x + 1) * 2 / d. */
+static void draw_gap(VkCommandBuffer cb, GpuState *s, const CmdRec *r, Program *g, VkFormat depth, uint32_t w, uint32_t h,
+                     int quads) {
+    const float d = 2 * 2.0f / 1920;
+    int sides = ext_sides;
+    ext_sides = 0;
+    stretch_scale = 2 / d;
+    for (int side = 1; side <= 2; side++) {
+        if (!(sides & side)) continue;
+        bind_stretch = side, stretch_shift = side == 1 ? stretch_scale - 1 : 1 - stretch_scale;
+        bind_sets(cb, s, g);
+        gpu_dynamic_state(cb, s, depth, w, h);
+        draw_issue(cb, s, r, depth, w, h, quads, 0);
+    }
+    bind_stretch = 0;
 }
 
 static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
@@ -3268,6 +3385,7 @@ static void draw(VkCommandBuffer cb, GpuState *s, const CmdRec *r) {
         }
     }
     draw_issue(cb, s, r, k.depth, w, h, quads, edges);
+    if (ext_sides) draw_gap(cb, s, r, g, k.depth, w, h, quads);
     if (measure_draw) copy_measure_commit(r), measure_draw = 0;
     gpu_query_after_draw(cb);
     capture_after_draw(cb, s, g);

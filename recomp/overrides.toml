@@ -376,6 +376,78 @@ why = "yw::CSceneBattle's own vtable function (main+0x14cbcf0 slot 8) that runs 
 
 [[hook]]
 module = "main"
+offset = "0x825660"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::InitState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x81f760"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::MainState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x81ef00"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::StartMenuState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x81bac0"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::StopWatchingState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x81b410"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::MenuState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x81a2d0"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::EventState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x816c70"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::EndEventState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x8162e0"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::EscapeEventState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x814af0"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::EndState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x813be0"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::GameOverState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x8137f0"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::ResultMenuState's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
+offset = "0x813310"
+native = "yw4_hook_battle_stage"
+why = "yw::battlescene::SumoLoseResultMenu's per-frame function (vtable slot 3): which stage of a battle is on, so HUD LAYOUT moves pieces only in the fight (runtime/src/battle.c)"
+
+[[hook]]
+module = "main"
 offset = "0x82ff80"
 native = "yw4_hook_busters_frame"
 why = "yw::CSceneMultiPlay (Blasters' missions, a CSceneBattle; vtable main+0x14cc728) replaces that per-frame function with this one, so a mission is a battle for the controls too, and noted as a mission (a button with no battle key takes the field set's) (owner, 2026-11-20: Blasters didn't load the battle keys; runtime/src/battle.c)"

@@ -620,7 +620,10 @@ int yw4_hook_menu_layer_opened(CPUState *ctx) {
     uint64_t vt = ld64(menu) - yw4_image_base;
     if (menu_log_on())
         fprintf(stderr, "yw4: menu_layer_opened: menu=%#llx vt=%#llx\n", (unsigned long long)menu, (unsigned long long)vt);
-    talk_note(vt);
+    /* the talk window only opening is no conversation: a companion's remark while exploring (Whisper: "Whoa... Yo-kai
+     * everywhere...") opens it and never takes the focus, a conversation's pages do. Counted as one, it lasted until
+     * the field's HUD next focused, often minutes later (2026-12-29: the HUD stayed in the middle all that time). */
+    if (vt != TALK_VTABLE) talk_note(vt);
     if (menu == __atomic_load_n(&active_menu, __ATOMIC_ACQUIRE)) {
         int n = __atomic_add_fetch(&layers_open, 1, __ATOMIC_ACQ_REL);
         if (__atomic_load_n(&page, __ATOMIC_ACQUIRE) == PAGE_OPENING && n > __atomic_load_n(&page_base, __ATOMIC_ACQUIRE))

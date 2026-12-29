@@ -125,6 +125,35 @@ draw copies that into one of **two** window images (1920×1080) that it presents
    Stopwatching menu stop it: the conversation flag stays on through the fight (its start uses the talk window and
    the field's HUD doesn't focus until it ends: a log showed talk 1 in every battle draw). Checked by the owner in
    a bamboo forest battle at 19.5:9, against Centred in the same fight.
+   **Only the HUD's own pieces** (2026-12-29, replaces the two rules above: "the middle in the outer third" and "in a
+   battle the lower half"). The owner's F12 showed Battle Results torn apart, and the messages at a fight's start half
+   at the edge, half in the middle; looking for more found names over Yo-kai split, and the HUD stuck in the middle
+   for minutes after a companion's remark. Now:
+   - `hud_piece_side` knows each piece by where the game puts it (the shortcut cross, the small and the enlarged
+     minimap, strips from an edge, also while they open or slide in) and takes along what is drawn on it later in the
+     frame. In a fight: the party list, the moves and the message strips. Anything else is left alone.
+   - Which part of a battle is on comes from its `yw::battlescene` state (`battle_stage`, one hook on slot 3 of the
+     twelve classes' vtables): only `MainState` moves pieces, not the start's menu, the results or a cutscene.
+   - The talk window opening is no conversation, only its focus is (`mousemenu.c`): remarks never take the focus.
+   - The talk bubble's programs (`93a781`, its portrait `663a5f`) place each vertex by a part's own rows (cbuf 4, input
+     1 .y) before the position rows (cbuf 2, 8-11), so the translator finds no single matrix. `draw_box` computes it
+     (`ui_bones`), for these rules only.
+   - Blasters adds its timer, its orb count and its round minimap.
+
+   Checked: exploring, both minimap sizes, the HUD opening, the Pad, pause, the Diary, a conversation, remarks, a fight
+   from start to results (21:9 and 32:9), Blasters' menus and a mission's start, the town at all eight shapes. Not
+   checked: shops, sumo, a Blasters mission's boss and end.
+
+8. **The map to the screen's edges** (2026-12-29, owner: "the side gaps"). The map's panels, bands and, in places
+   without tiles, its backdrop end at the 16:9 area's edges: hard ends over the town's map, black bars elsewhere. While
+   the map is up, a UI draw that reaches such an edge is drawn once more into the gap beside it, the viewport being the
+   gap and the position matrix a copy that spreads the outermost two pixels over it (`draw_gap`, `ext_sides`). Each
+   piece runs on in its own colours, in the game's order and blending. Art cut by the edge (the header's swirls)
+   becomes level lines there. Any other 16:9 picture after the title now gets the title's blurred sides instead of
+   black bars (`gpu_title_sides`); no such picture came up in the test runs. Checked at 21:9 (town, Mystic Grove) and
+   32:9 (town).
+   The map only: tried on the Yo-kai Pad's pages too (Organize Members' right panel ends at the 16:9 edge), but the
+   owner prefers those at 16:9 (2026-12-30).
 
 ## How it was checked
 
