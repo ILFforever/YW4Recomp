@@ -139,10 +139,24 @@ draw copies that into one of **two** window images (1920×1080) that it presents
      1 .y) before the position rows (cbuf 2, 8-11), so the translator finds no single matrix. `draw_box` computes it
      (`ui_bones`), for these rules only.
    - Blasters adds its timer, its orb count and its round minimap.
+   - Stopwatching (2026-12-30, owner: the party list jumped to the middle): on its menu the party list and the label go
+     left, the info card and the rows right; on Switch Members the party and the label; Items covers them, so nothing.
+     The button hints along the bottom stay. Back in the fight the battle's state decides, not the mouse's flag, which
+     is 0.4 s late.
+   - "Check new Quests": its button's plate and "Hold" stand out over their strip and were left behind; while exploring
+     a left strip takes what is up to 0.08 above it.
+   - Only in the game itself (`scene_in_game`), not on the logos and notices before the first title.
 
    Checked: exploring, both minimap sizes, the HUD opening, the Pad, pause, the Diary, a conversation, remarks, a fight
-   from start to results (21:9 and 32:9), Blasters' menus and a mission's start, the town at all eight shapes. Not
-   checked: shops, sumo, a Blasters mission's boss and end.
+   from start to results (21:9 and 32:9), Blasters' menus and a mission's start, the town at all eight shapes. Shops
+   and Stopwatching's pages at 21:9 (2026-12-30). Not checked: sumo, a Blasters mission's boss and end.
+
+   Cost (2026-12-30, standing in the field at 21:9, the setting switched every 200 frames within one run, 7 blocks
+   each): 0.08 ms of processor time a frame (3.89 against 3.81 ms), nothing on the GPU (4.15 against 4.17 ms).
+
+   Not ours: as Stopwatching opens, the picture goes grey for a moment. That is the game's fade to inverted colours at
+   its halfway point, with TAA as with DLSS. With DLSS the grey area's edge is blocky for a few frames; with TAA it is
+   smooth. Left as it is.
 
 8. **The map to the screen's edges** (2026-12-29, owner: "the side gaps"). The map's panels, bands and, in places
    without tiles, its backdrop end at the 16:9 area's edges: hard ends over the town's map, black bars elsewhere. While

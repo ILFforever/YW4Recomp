@@ -47,6 +47,10 @@ void pause_forget(void) { __atomic_store_n(&state, PAUSE_OFF, __ATOMIC_RELEASE);
  * SceneMenu (the save list), SceneRpg; Return to Title opens SceneTitle again. */
 static int on_title;
 int scene_on_title(void) { return __atomic_load_n(&on_title, __ATOMIC_RELAXED); }
+/* The game itself: from SceneRpg until the title opens again. Not the same as "not on the title": the logos and
+ * notices before the first title are neither (a button hint there went to the screen's edge, owner, 2026-12-30). */
+static int in_game;
+int scene_in_game(void) { return __atomic_load_n(&in_game, __ATOMIC_RELAXED); }
 
 int yw4_hook_scene_open(CPUState *ctx) {
     static int log = -1;
@@ -56,8 +60,10 @@ int yw4_hook_scene_open(CPUState *ctx) {
         for (int i = 0; i < 11; i++)
             if (!(n[i] = (char)ld8(ctx->x[1] + i))) break;
         if (!strcmp(n, "SceneTitle"))
-            __atomic_store_n(&on_title, 1, __ATOMIC_RELAXED), savefs_title_opened(), mousemenu_title_forget();
-        else if (!strcmp(n, "SceneRpg")) __atomic_store_n(&on_title, 0, __ATOMIC_RELAXED);
+            __atomic_store_n(&on_title, 1, __ATOMIC_RELAXED), __atomic_store_n(&in_game, 0, __ATOMIC_RELAXED),
+                savefs_title_opened(), mousemenu_title_forget();
+        else if (!strcmp(n, "SceneRpg"))
+            __atomic_store_n(&on_title, 0, __ATOMIC_RELAXED), __atomic_store_n(&in_game, 1, __ATOMIC_RELAXED);
     }
     if (log) {  /* which scene, with what, from where: how the pause was found */
         char name[40] = {0};

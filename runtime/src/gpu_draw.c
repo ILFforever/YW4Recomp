@@ -113,12 +113,14 @@ static int dyn_hud_side;  /* HUD at the screen's edges (YW4_HUD_EDGES): -1 left,
  *              same shape) and the minimap's (0.550..0.921, -0.926..-0.267; enlarged from 0.367, up to 0.119)
  *   battle     by region, nothing else is there: party list and Auto Battle under -0.17, the moves under -0.35;
  *              Blasters also has its timer (-1.000..-0.671) and orbs (0.546..1.000), strips at the top, and a round
- *              minimap (0.579..0.946, -0.326..0.326) */
+ *              minimap (0.579..0.946, -0.326..0.326). Its Stopwatching menu (owner, 2026-12-30: the party jumped to
+ *              the middle): the party, the label at the top left, the info card and the rows (from 0.400, under -0.33) */
 static int near_box(const float *lo, const float *hi, float x0, float x1, float y0, float y1) {
     const float e = 0.012f;
     return fabsf(lo[0] - x0) < e && fabsf(hi[0] - x1) < e && fabsf(lo[1] - y0) < e && fabsf(hi[1] - y1) < e;
 }
 
+/* battle: 0 exploring, 1 a fight, 2 its Stopwatching menu, 4 Switch Members */
 static int hud_piece_side(int battle, int jointed, const float *lo, const float *hi) {
     static struct { float x0, x1, y0, y1; int side; } plate[24];  /* what may lie on each: a little more than the plate */
     static int n;
@@ -126,13 +128,21 @@ static int hud_piece_side(int battle, int jointed, const float *lo, const float 
     if (frame != gpu_frames()) frame = gpu_frames(), n = 0;
     float w = hi[0] - lo[0], h = hi[1] - lo[1], x0 = lo[0] - 0.02f, x1 = hi[0] + 0.02f, y0 = lo[1] - 0.02f, y1 = hi[1] + 0.02f;
     int side = 0;
-    if (w > 0.3f && w < 0.8f && h > 0.01f && h < 0.2f && lo[0] < -0.99f && hi[0] > -1 && hi[0] < 0) side = -1;
-    else if (w > 0.4f && w < 0.8f && h > 0.01f && h < 0.2f && hi[0] > 0.99f && lo[0] < 1 && lo[0] > 0) {
+    if (w > 0.3f && w < 0.8f && h > 0.01f && h < 0.2f && lo[0] < -0.99f && hi[0] > -1 && hi[0] < 0) {
+        side = -1;
+        if (!battle) y1 = hi[1] + 0.08f;  /* "Check new Quests": its button's plate and "Hold" stand out over the strip */
+    } else if (w > 0.4f && w < 0.8f && h > 0.01f && h < 0.2f && hi[0] > 0.99f && lo[0] < 1 && lo[0] > 0) {
         side = 1;
         if (battle && lo[1] > 0.8f) y0 = 0.71f;  /* Blasters' orbs: the number gained shows under their bar */
     } else if (jointed && w > 0.35f && w < 0.75f && h > 0.1f && h < 0.4f && hi[0] < 0 && lo[1] > 0.3f) side = -1, x0 -= 0.05f, y1 += 0.1f;
     else if (battle && near_box(lo, hi, 0.579f, 0.946f, -0.326f, 0.326f)) side = 1, y0 = -0.36f;  /* its minimap */
-    else if (battle) {
+    else if (battle > 1 && near_box(lo, hi, -0.954f, -0.592f, 0.781f, 0.848f)) side = -1;  /* "STOPWATCHING" */
+    else if (battle == 2 && near_box(lo, hi, 0.400f, 0.908f, -0.089f, 0.489f)) side = 1;  /* the info card */
+    else if (battle > 1) {  /* as in the fight, but for the button hints along the bottom, over the whole width */
+        int hints = hi[1] <= -0.82f;
+        if (hi[0] <= (battle == 2 ? 0 : -0.5f) && lo[0] + hi[0] < -2.0f / 3 && hi[1] <= -0.17f && !(hints && lo[0] > -0.66f)) return -1;
+        if (battle == 2 && lo[0] >= 0.4f && lo[0] + hi[0] > 2.0f / 3 && hi[1] <= -0.33f && !(hints && lo[0] < 0.6f)) return 1;
+    } else if (battle) {
         if (hi[0] <= 0 && lo[0] + hi[0] < -2.0f / 3 && hi[1] <= -0.17f) return -1;
         if (lo[0] >= 0 && lo[0] + hi[0] > 2.0f / 3 && hi[1] <= -0.35f) return 1;
     } else if (h > 0.03f && h < 0.51f && fabsf(w - h * 0.5624f) < 0.012f && fabsf(lo[0] + hi[0] + 1.551f) < 0.012f &&
@@ -3194,22 +3204,25 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
      * the talk window and the field's HUD doesn't focus until it ends; YW4 log 2026-11-25: talk 1 in every battle
      * draw), as can the map's and Naviwoof's. The Diary and the title screen are followed apart (savefs.c, pause.c:
      * neither is a Pad page; at 19.5:9 the Diary's book came apart and the title's Manual button went left, #39). */
-    int menus = battle ? mousemenu_open() || mousemenu_stopwatch() : !mousemenu_field();
-    /* only the fight itself: the start's menu, the results (their cards came apart, owner's F12 2026-12-29) and the
-     * battle's cutscenes are screens of their own. 0 in Blasters: as before, every part of it. */
     int stage = battle ? battle_stage() : 0;
-    if (stage && stage != BATTLE_MAIN) menus = 1;
+    int menus = battle ? mousemenu_open() || (!stage && mousemenu_stopwatch()) : !mousemenu_field();
+    /* only the fight itself: the start's menu, the results (their cards came apart, owner's F12 2026-12-29) and the
+     * battle's cutscenes are screens of their own. 0 in Blasters: every part of it, and there
+     * only the mouse's own flag tells its menu (0.4 s late, so not used where the stage is known). */
+    /* Stopwatching: its menu, and Switch Members, where the party list stays up; Items covers it with its own list */
+    int watch = stage == BATTLE_STOPWATCH && !mousemenu_open() ? mousemenu_stopwatch_page() : -1, watching = watch == 0 || watch == 2;
+    if (stage && stage != BATTLE_MAIN) menus = !watching;
     if (s->after_composite && !dyn_reads_screen && !layer && !cover && gpu_hud_edges() && !menus &&
-        !savefs_diary_shown() && !scene_on_title()) {
+        !savefs_diary_shown() && scene_in_game()) {
         uint32_t wn, wd;
         gpu_wide_factor(&wn, &wd);
         float lo[2], hi[2];
         if (wn > wd && draw_box(s, vs, r, 4096, lo, hi)) {
-            dyn_hud_side = hud_piece_side(battle, vs->ui_bones, lo, hi);
+            dyn_hud_side = hud_piece_side(watching ? watch + 2 : battle, vs->ui_bones, lo, hi);
         }
     }
     ext_sides = 0;
-    if (s->after_composite && gpu_wide() && !dyn_reads_screen && !layer && (vs->pos_cbuf || vs->ui_bones) && mousemenu_map() && !scene_on_title()) {
+    if (s->after_composite && gpu_wide() && !dyn_reads_screen && !layer && (vs->pos_cbuf || vs->ui_bones) && mousemenu_map() && scene_in_game()) {
         uint32_t wn, wd;
         gpu_wide_factor(&wn, &wd);
         const GpuImage *mi = s->ncolor && s->rt.color[0] ? image_find(s->rt.color[0]) : NULL;
@@ -3259,7 +3272,7 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
         if (side) vkCmdClearAttachments(cb, 1, &ca, 2, cr);
         /* the side bars are then covered by the picture itself, blurred: behind the title's menu (owner, 2026-12-01;
          * not the logo and movie before it) and everywhere after the title, such as the map (owner, 2026-12-29) */
-        if (side && ti->wide_num > ti->wide_den && !ext_sides && (!scene_on_title() || mousemenu_title_list()))
+        if (side && ti->wide_num > ti->wide_den && !ext_sides && (scene_in_game() || mousemenu_title_list()))
             title_side = side, title_inner = inner;
     }
     return edges;

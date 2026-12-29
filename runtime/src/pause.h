@@ -18,5 +18,7 @@ void pause_forget(void);   /* give up (the game didn't pause, or didn't resume) 
 /* 1 while the title screen's menus are up (SceneTitle until SceneRpg): the mouse works them as a menu (bindings.c),
  * and HUD LAYOUT keeps them in the middle (gpu_draw.c) */
 int scene_on_title(void);
+/* 1 from the game itself opening until the title does; 0 also for the logos and notices before the first title. */
+int scene_in_game(void);
 
 #endif

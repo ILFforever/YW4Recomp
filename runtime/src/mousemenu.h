@@ -29,6 +29,8 @@ void mousemenu_field_hud_seen(void);
 int mousemenu_naviwoof(void);
 /* Returns 1 while the battle's Stopwatching menu or a page it opened is up: the clicks confirm and go back. */
 int mousemenu_stopwatch(void);
+/* Which of them took the focus last: 0 the menu itself, 1 Items, 2 Switch Members. */
+int mousemenu_stopwatch_page(void);
 /* Returns 1 while a Yes / No box with its buttons side by side has the focus: the wheel steps left and right. */
 int mousemenu_sideways(void);
 /* Returns 1 while Blasters' chat is open (it moves on the D-pad only): the keys'

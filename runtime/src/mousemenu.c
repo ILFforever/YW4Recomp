@@ -298,6 +298,11 @@ int mousemenu_field(void) {
              mousemenu_stopwatch());
 }
 
+/* Which part of Stopwatching took the focus last: 0 the menu itself, 1 Items, 2 Switch Members, for the HUD at the
+ * screen's edges (gpu_draw.c). */
+static int stopwatch_page;
+int mousemenu_stopwatch_page(void) { return __atomic_load_n(&stopwatch_page, __ATOMIC_ACQUIRE); }
+
 static void talk_note(uint64_t vt) {
     if (vt == TALK_VTABLE) __atomic_store_n(&talking, 1, __ATOMIC_RELEASE);
     else if (vt == MAP_VTABLE) {
@@ -459,6 +464,8 @@ int yw4_hook_menu_focus(CPUState *ctx) {
      * its picks (owner, 2026-11-15: after Tab the hints went back; the members' second pick). */
     /* a Yes / No box only while the menu is already up: Mirapo's "warp here?" turned it on in the field, where
      * nothing turns it off, and the shortcut wheel stopped opening (owner, 2026-11-16) */
+    if (vt == STOPWATCH_VTABLE || vt == STOPWATCH_ITEMS_VTABLE || vt == STOPWATCH_MEMBERS_VTABLE)
+        __atomic_store_n(&stopwatch_page, vt == STOPWATCH_ITEMS_VTABLE ? 1 : vt == STOPWATCH_MEMBERS_VTABLE ? 2 : 0, __ATOMIC_RELEASE);
     if ((vt == STOPWATCH_VTABLE && (hash == STOPWATCH_LIST_HASH || hash == BATTLE_START_HASH)) ||
         vt == STOPWATCH_MEMBERS_VTABLE || vt == STOPWATCH_ITEMS_VTABLE ||
         (vt == GENERAL_WINDOW_VTABLE && __atomic_load_n(&stopwatch, __ATOMIC_ACQUIRE))) {
