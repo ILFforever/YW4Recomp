@@ -1429,8 +1429,8 @@ static void note_render(float s) {
                                         "<path d=\"M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8\"/>")
                 : note_high ? "<path d=\"M4 15a8 8 0 1 1 16 0\"/><path d=\"M12 15l4-5\"/>"
                             : "<path d=\"M4 15a8 8 0 1 1 16 0\"/><path d=\"M12 15l-5.5-2.5\"/>",
-            m + (tile - isz) / 2, m + (ch - isz) / 2, isz, note_keys ? 2.0f : 2.6f, th->pop_deep);
-    ui_text(&c, UI_ROUNDED_800, t1, m + tile + pl, m + pt, l1, note_title, th->pop_white);
+            m + (tile - isz) / 2, m + (ch - isz) / 2, isz, note_keys ? 2.0f : 2.6f, note_keys ? th->title : th->pop_deep);
+    ui_text(&c, UI_ROUNDED_800, t1, m + tile + pl, m + pt, l1, note_title, th->snow);
     ui_text(&c, UI_GOTHIC_500, t2, m + tile + pl, m + pt + l1, l2, note_text, th->on_dark);
     nb.w = (int)ceilf((cw + 2 * m) * s), nb.h = (int)ceilf((ch + 2 * m) * s), note_bottom = (int)ceilf((m + ch) * s);
 }

@@ -8,6 +8,9 @@
 @font-face { font-family: "Zen Kaku Gothic New"; font-weight: 500; src: url(fonts/ZenKakuGothicNew-Medium.ttf); }
 @font-face { font-family: "Zen Kaku Gothic New"; font-weight: 700; src: url(fonts/ZenKakuGothicNew-Bold.ttf); }
 :root {
+  /* the accent and the red in their second jobs: a fill under --snow text, and text on the page. The same colours,
+   * except in dark mode (themes.js darkTokens), where one shade can't do both */
+  --violet-fill: var(--violet); --danger-ink: var(--danger);
   --lilac-0: oklch(97.5% 0.012 305); --lilac-1: oklch(94% 0.025 305); --lilac-2: oklch(89% 0.04 305);
   --lilac-3: oklch(80% 0.06 305);
   --violet: oklch(36% 0.11 295); --violet-deep: oklch(27% 0.09 295); --violet-soft: oklch(50% 0.11 300);
@@ -369,7 +372,7 @@ body.pointer :focus-visible { outline: none; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .card-head h2 { margin: 0; }
 .news { display: flex; flex-direction: column; gap: 8px; border-color: var(--lilac-2); }
-.news .tag { align-self: flex-start; padding: 5px 9px; border-radius: 999px; background: var(--violet); color: var(--snow);
+.news .tag { align-self: flex-start; padding: 5px 9px; border-radius: 999px; background: var(--violet-fill); color: var(--snow);
   font: 800 11px/1 var(--display); }
 .news h2 { margin: 0; font-size: 21px; }
 .news ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
@@ -554,7 +557,7 @@ dialog p { margin: 0 0 10px; font-size: 14px; overflow-wrap: anywhere; }
 .pick { height: 36px; padding: 0 15px; border-radius: 999px; border: 1.5px solid var(--lilac-3); background: var(--white);
   color: var(--violet); font: 700 14px/1 var(--display); cursor: pointer; }
 .pick:hover { background: var(--lilac-1); border-color: var(--violet-soft); }
-.pick[aria-pressed="true"] { background: var(--violet); border-color: var(--violet); color: var(--snow); }
+.pick[aria-pressed="true"] { background: var(--violet-fill); border-color: var(--violet-fill); color: var(--snow); }
 #report-oftens .pick { min-width: 130px; }
 #report-text { height: 120px; box-sizing: border-box; resize: none; padding: 10px 12px; border-radius: 12px;
   border: 1.5px solid var(--lilac-3); background: var(--white); color: var(--ink); font: 500 14px/1.5 var(--body); }
@@ -625,13 +628,13 @@ dialog p { margin: 0 0 10px; font-size: 14px; overflow-wrap: anywhere; }
 .set-chips button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 15px; border-radius: 999px;
   border: 1.5px solid var(--lilac-3); background: var(--white); color: var(--violet); font: 700 13px/1 var(--display); cursor: pointer; }
 .set-chips button:hover { background: var(--lilac-1); }
-.set-chips button[aria-pressed="true"] { background: var(--violet); border-color: var(--violet); color: var(--snow); }
+.set-chips button[aria-pressed="true"] { background: var(--violet-fill); border-color: var(--violet-fill); color: var(--snow); }
 .settings-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 2px 8px 4px 0; }
 .set-count { margin: 0 4px; font: 800 16px/1.2 var(--display); color: var(--violet); }
 .set-gh { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; font: 800 19px/1.2 var(--display); color: var(--violet); }
 .set-gh::after { content: ""; flex: 1; height: 2px; border-radius: 2px; background: var(--gold); }
 .set-gi { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px;
-  background: var(--violet); color: var(--gold); }  /* the group's icon, as on its chip */
+  background: var(--violet-fill); color: var(--gold); }  /* the group's icon, as on its chip */
 .set-panel { border-radius: 16px; background: var(--white); border: 1px solid var(--lilac-3); }  /* not clipped: the theme menu hangs out */
 .set-sub { display: flex; align-items: center; gap: 12px; padding: 12px 18px 2px; font: 800 13px/1.2 var(--display); color: var(--select); }
 .set-sub .link { margin: 0 0 0 auto; padding: 0; text-decoration: none; }
@@ -778,6 +781,6 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6
 .sv-err { display: flex; gap: 12px; align-items: flex-start; }
 .sv-err svg { flex-shrink: 0; color: var(--state-bad); margin-top: 2px; }
 .sv-err p { white-space: pre-line; }
-.btn.sv-del { color: var(--danger); }
-.btn.sv-del:not(:disabled):hover { border-color: var(--danger); }
+.btn.sv-del { color: var(--danger-ink); }
+.btn.sv-del:not(:disabled):hover { border-color: var(--danger-ink); }
 .sv-fine { font-size: 12.5px; color: var(--ink-2); }

@@ -54,6 +54,17 @@ the old colours (`load_file`), so light mode doesn't change. A first try, a sepa
 dropped for the switch. Checked: the launcher's Play screen with five themes and its Settings page; the overlay's
 Settings page with Jibanyan. Not checked: the launcher's popups and other pages, the overlay's other pages.
 
+**Hard-to-read text in dark mode (2026-12-30, owner).** One colour did two opposite jobs. The accent (`--violet`) is
+light in dark mode so it reads as text, but it was also the fill under white text (chosen sections, keys, On / Off):
+contrast 2.8. The same for the red ("Exit game" on the dark page: 2.1), and popup and notice titles used the boxes'
+`white`, dark in dark mode (1.1). New roles, in both places: `fill` / `--violet-fill` and `wine_ink` / `--danger-ink`,
+in light mode the same colours as before; the controls views' teal is darker in dark mode; titles on the dark bars use
+`snow`. Rule: **text on a dark bar or a filled chip is `snow`, never `white`; a fill under `snow` is `fill`, never
+`plum`.** Checked with a temporary tool that drew every overlay page and popup in all 11 themes and measured each
+text's contrast against the pixels behind it: in dark mode all of it is at least 4.5, but "Exit game" while chosen (on
+gold, 3.6) and the New Game slot list, which copies the game's own Diary colours. The launcher's pages were not looked
+at after the change. Found on the way, not changed: in light mode Happierre has yellow text on white (contrast 1.8).
+
 ## Why not build them in
 
 Built in, a new theme needs a rebuild of the game, and the two lists drift apart. Reading about ten small files at

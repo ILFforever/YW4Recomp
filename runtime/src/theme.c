@@ -12,8 +12,8 @@
 
 /* the built-in look: the overlay's design colours (gamemenu.c's before themes) and the HUD's (hud_style.c) */
 static const Theme recomp = {
-    .ink = 0x2b2338, .night = 0x2a1b4c, .title = 0x2a1b4c, .plum = 0x3e2a6e, .paper = 0xf8f4fc, .gold = 0xe3be5c, .ring = 0xe3be5c, .line = 0xe2d5ef,
-    .white = 0xffffff, .snow = 0xfdfcfe, .lilac = 0xd9cdea, .on_dark = 0xd9cdea, .muted = 0x605673, .wine = 0x8c1f3f,
+    .ink = 0x2b2338, .night = 0x2a1b4c, .title = 0x2a1b4c, .plum = 0x3e2a6e, .fill = 0x3e2a6e, .teal = 0x1e9aa6, .paper = 0xf8f4fc, .gold = 0xe3be5c, .ring = 0xe3be5c, .line = 0xe2d5ef,
+    .white = 0xffffff, .snow = 0xfdfcfe, .lilac = 0xd9cdea, .on_dark = 0xd9cdea, .muted = 0x605673, .wine = 0x8c1f3f, .wine_ink = 0x8c1f3f,
     .shade = 0x160e26, .soft = 0xefe7f7, .edge = 0xc6b2da, .tag = 0xe8dff4, .vsoft = 0x5b4691, .on_gold = 0x2a1b4c,
     .pop_deep = 0x2b1a4d, .pop_gold = 0xe1b75c, .pop_white = 0xfdfcff, .pop_ink = 0x231e33, .pop_lilac = 0xf8f5fd,
     .pop_line = 0xe1d5f1, .pop_border = 0x312451, .pop_shadow = 0x0f0028, .pop_backdrop = 0x1a0a35,
@@ -27,9 +27,9 @@ static const struct {
     size_t at;
     const char *token;
 } roles[] = {
-    ROLE(ink, "--ink"), ROLE(night, "--violet-deep"), ROLE(title, "--title-ink"), ROLE(plum, "--violet"), ROLE(paper, "--lilac-0"),
+    ROLE(ink, "--ink"), ROLE(night, "--violet-deep"), ROLE(title, "--title-ink"), ROLE(plum, "--violet"), ROLE(fill, "--violet"), ROLE(paper, "--lilac-0"),
     ROLE(gold, "--gold"), ROLE(ring, "--select"), ROLE(line, "--lilac-2"), ROLE(white, "--white"), ROLE(snow, "--snow"),
-    ROLE(lilac, "--lilac-2"), ROLE(on_dark, "--bar-ink"), ROLE(muted, "--ink-2"), ROLE(wine, "--danger"),
+    ROLE(lilac, "--lilac-2"), ROLE(on_dark, "--bar-ink"), ROLE(muted, "--ink-2"), ROLE(wine, "--danger"), ROLE(wine_ink, "--danger"),
     ROLE(soft, "--lilac-1"), ROLE(edge, "--lilac-3"), ROLE(tag, "--lilac-1"), ROLE(vsoft, "--violet-soft"),
     ROLE(on_gold, "--gold-ink"), ROLE(pop_deep, "--violet-deep"), ROLE(pop_gold, "--gold"),
     ROLE(pop_white, "--white"), ROLE(pop_ink, "--ink"), ROLE(pop_lilac, "--lilac-0"), ROLE(pop_line, "--lilac-2"),
@@ -72,7 +72,7 @@ static void to_oklch(uint32_t rgb, double out[3]) {
  * (gold, the focus ring, the hue of its purple); the page, boxes, lines and text become dark ones tinted with the
  * hue of its darkest colour. The same sums as the launcher's (launcher/ui/themes.js darkTokens): change both. */
 static void darken(const Theme *src, Theme *t) {
-    double deep[3], violet[3], gold[3], sel[3], gi[3];
+    double deep[3], violet[3], gold[3], sel[3], gi[3], red[3];
     to_oklch(src->night, deep), to_oklch(src->plum, violet), to_oklch(src->gold, gold), to_oklch(src->ring, sel);
     double hn = deep[1] >= 0.01 ? deep[2] : violet[2];
     double cn = deep[1] >= 0.01 ? (deep[1] < 0.03 ? deep[1] : 0.03) : (violet[1] < 0.02 ? violet[1] : 0.02);
@@ -87,7 +87,10 @@ static void darken(const Theme *src, Theme *t) {
     t->ink = t->pop_ink = N(0.93, 0.4);
     t->muted = N(0.75, 0.6);
     t->plum = t->pop_border = t->hud_plot = oklch(0.66, vc, violet[2]);
-    t->vsoft = oklch(0.55, vc, violet[2]);
+    t->fill = oklch(0.47, vc, violet[2]), t->vsoft = oklch(0.52, vc, violet[2]);  /* snow text on both */
+    t->teal = 0x14727c;
+    to_oklch(src->wine, red);
+    t->wine_ink = oklch(0.74, red[1] > 0.13 ? 0.13 : red[1], red[2]);
     t->night = t->pop_deep = t->hud_card = N(0.12, 1);
     t->snow = t->title = t->hud_text = N(0.97, 0.3);
     t->on_dark = t->hud_label = N(0.88, 0.6);

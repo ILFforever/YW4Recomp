@@ -83,6 +83,7 @@ function darkTokens() {
   };
   const deep = lch('--violet-deep', [0.27, 0.09, 295]), violet = lch('--violet', [0.36, 0.11, 295]);
   const gold = lch('--gold', [0.8, 0.12, 85]), sel = lch('--select', [0.5, 0.11, 300]);
+  const red = lch('--danger', [0.42, 0.14, 12]);
   // the neutrals' tint: the title bar's hue, or the purple's when the bar is grey
   const [hn, cn] = deep[1] >= 0.01 ? [deep[2], Math.min(deep[1], 0.03)] : [violet[2], Math.min(violet[1], 0.02)];
   const n = (L, k = 1) => hex(oklchToRgb(L, cn * k, hn));
@@ -93,6 +94,7 @@ function darkTokens() {
     '--white': n(0.2), '--cream': at(0.235, Math.min(gold[1], 0.02), gold[2]),
     '--ink': n(0.93, 0.4), '--ink-2': n(0.75, 0.6), '--ink-3': n(0.6, 0.6),
     '--violet': at(0.66, vC, violet[2]), '--violet-soft': at(0.55, vC, violet[2]), '--violet-deep': n(0.12),
+    '--violet-fill': at(0.47, vC, violet[2]), '--danger-ink': at(0.74, Math.min(red[1], 0.13), red[2]),
     '--snow': n(0.97, 0.3), '--title-ink': n(0.97, 0.3),
     '--bar-btn': n(0.21), '--bar-btn-hover': n(0.28), '--bar-hover': n(0.25), '--bar-ink': n(0.88, 0.6),
     '--dot': n(0.12), '--track': n(0.33),

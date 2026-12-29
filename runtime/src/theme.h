@@ -16,7 +16,10 @@ typedef struct {
     uint32_t night;    /* the darkest: the side panel's header, the hint bar, titles, description boxes */
     uint32_t title;    /* the darkest TEXT on the page: titles, chosen values (night unless a theme sets --title-ink:
                         * a dark theme's night is a fill, too dark to read on its dark page) */
-    uint32_t plum;     /* headings, outlines of the chosen, filled chips */
+    uint32_t plum;     /* headings and accent text, outlines of the chosen */
+    uint32_t fill;     /* filled chips and keys, with snow text on them (plum; dark mode: darker than plum, which is light
+                        * enough there to read as text: white on it had a contrast of 2.8, owner, 2026-12-30) */
+    uint32_t teal;     /* the Controls views' move and camera keys, snow text on them */
     uint32_t paper;    /* the page and side panel background */
     uint32_t gold;     /* gold fills: the chosen side button, tags, the gold rules */
     uint32_t ring;     /* the focus: the rings and outlines of what is chosen */
@@ -26,7 +29,8 @@ typedef struct {
     uint32_t lilac;    /* hover fills */
     uint32_t on_dark;  /* soft text on the dark (descriptions, the version line) */
     uint32_t muted;    /* secondary text, greyed rows */
-    uint32_t wine;     /* Exit game, Quit, conflicts */
+    uint32_t wine;     /* Quit's fill, Exit game on gold */
+    uint32_t wine_ink; /* the same red as text on the page: Exit game, conflicts (wine; dark mode: lighter) */
     uint32_t shade;    /* the tint over the game */
     uint32_t soft;     /* soft fills: arrow boxes, the table's header, strips */
     uint32_t edge;     /* a darker edge: hover borders, check boxes */

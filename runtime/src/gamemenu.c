@@ -1484,6 +1484,8 @@ static const Theme *TH;
 #define NIGHT (TH->night)
 #define TITLE (TH->title)  /* the darkest text on the page: titles, chosen values (a dark theme: light) */
 #define PLUM (TH->plum)
+#define FILL (TH->fill)
+#define TEAL (TH->teal)
 #define PAPER (TH->paper)
 #define GOLD (TH->gold)
 #define RING (TH->ring)
@@ -1494,6 +1496,7 @@ static const Theme *TH;
 #define ON_DARK (TH->on_dark)
 #define MUTED (TH->muted)
 #define WINE (TH->wine)
+#define WINE_INK (TH->wine_ink)
 #define SHADE (TH->shade)
 #define SOFT (TH->soft)
 #define EDGE (TH->edge)
@@ -1552,7 +1555,7 @@ static const char *const ICON_CLOCK = "<circle cx=\"12\" cy=\"12\" r=\"8\"/><pat
 static void side_button(const UiCanvas *c, float x, float y, float w, const char *icon, const char *label, int on,
                         uint32_t ink) {
     ui_box(c, x, y, w, 56, 12, on ? GOLD : WHITE, 2, on ? GOLD : LINE);
-    uint32_t col = on && ink == PLUM ? ON_GOLD : ink;
+    uint32_t col = !on ? ink : ink == PLUM ? ON_GOLD : ink == WINE_INK ? WINE : ink;
     ui_icon(c, icon, x + 20, y + 16, 24, 2, col);
     ui_text_in(c, UI_ROUNDED_700, 18, x + 20 + 24 + 14, y, 0, 56, 0, label, col);
 }
@@ -1827,8 +1830,8 @@ static void draw_settings_page(const UiCanvas *c, const GameMenuInfo *in) {
         ui_text_in(c, UI_ROUNDED_700, 17, bx + 14 + 22 + 10, by, 0, 48, 0, "Preview", ink);
         float kx = bx + 14 + 22 + 10 + tw + 10;
         ui_box(c, kx, by + 11, kw, 26, 13, SOFT, 0, 0);
-        if (tri) ui_icon(c, hint_icons[3].icon[0], kx + 7, by + 13, 16, 2.4f, can ? NIGHT : MUTED);
-        else ui_text_in(c, UI_GOTHIC_700, 13, kx, by + 11, kw, 26, 1, key, can ? NIGHT : MUTED);
+        if (tri) ui_icon(c, hint_icons[3].icon[0], kx + 7, by + 13, 16, 2.4f, can ? TITLE : MUTED);
+        else ui_text_in(c, UI_GOTHIC_700, 13, kx, by + 11, kw, 26, 1, key, can ? TITLE : MUTED);
         if (can) hit_add(bx, by, bw, 48, HIT_PREVIEW, 0, 0);
     }
     float top = 76 + 34 * 1.25f + 22, bottom = 40 + 764 - 36;
@@ -1839,7 +1842,7 @@ static void draw_settings_page(const UiCanvas *c, const GameMenuInfo *in) {
         int on = !strcmp(rows[i].category, sec);
         if (on && focus && !in_rows) ui_box(c, 488 - 4, y - 4, 300 + 8, 52 + 8, 15, RING, 0, 0);  /* the focus */
         int hv = !on && hovered(HIT_SECTION, i, 0);  /* under the mouse: lighter lilac, a darker edge */
-        ui_box(c, 488, y, 300, 52, 12, on ? PLUM : hv ? SOFT : WHITE, 2, on ? PLUM : hv ? EDGE : LINE);
+        ui_box(c, 488, y, 300, 52, 12, on ? FILL : hv ? SOFT : WHITE, 2, on ? FILL : hv ? EDGE : LINE);
         hit_add(488, y, 300, 52, HIT_SECTION, i, 0);
         sentence_case(rows[i].category, t, sizeof t);
         ui_text_wrap(c, UI_GOTHIC_700, 17, 0, 488 + 16, y + 26 - 17 * 1.45f / 2, 300 - 32, 17 * 1.45f, 0, t,
@@ -2187,7 +2190,7 @@ static float kv_seg(const UiCanvas *c, float x, float y, const char *const *labe
     for (int i = 0; i < n; i++) {
         float bw = ui_text_w(UI_ROUNDED_700, 15, labels[i]) + 2 * pad;
         int hv = i != chosen && hovered(kind, i, 0);
-        if (i == chosen || hv) ui_box(c, bx, y + 4, bw, h, 9, i == chosen ? PLUM : LILAC, 0, 0);
+        if (i == chosen || hv) ui_box(c, bx, y + 4, bw, h, 9, i == chosen ? FILL : LILAC, 0, 0);
         ui_text_in(c, UI_ROUNDED_700, 15, bx, y + 4, bw, h, 1, labels[i], i == chosen ? SNOW : PLUM);
         hit_add(bx, y + 4, bw, h, kind, i, 0);
         bx += bw + 4;
@@ -2198,7 +2201,6 @@ static float kv_seg(const UiCanvas *c, float x, float y, const char *const *labe
 /* drawn at x0, top, W design units wide (the Controls page: 488, 1024; F2's quick look: bigger, centred) */
 static void draw_controls_overview(const UiCanvas *c, float x0, float top, float W, int peek) {
     static const char *const modes[3] = {"Exploring", "Battle", "Cutscene"};
-    const uint32_t TEAL = 0x1e9aa6;
     kv_seg(c, x0, top, modes, 3, KV_GET(), HIT_KV_MODE);
     /* the keyboard: 18.5 units wide with 18 gaps, beside the mouse */
     float mw = 120, g = 5, kbw = W - mw - 36, k = (kbw - g * 18) / 18.5f;
@@ -2219,7 +2221,7 @@ static void draw_controls_overview(const UiCanvas *c, float x0, float top, float
                 if (port) lit = 1, move = 0, snprintf(names, sizeof names, "%s", port);
                 int hv = lit && (hovered(HIT_KV_KEY, key->code, 0) || focus_key == key->code);
                 int down = kv_held[key->code >> 3 & 63] >> (key->code & 7) & 1;  /* held: the ring, lit or not */
-                uint32_t fill = !lit ? WHITE : port ? GOLD : move ? TEAL : PLUM;
+                uint32_t fill = !lit ? WHITE : port ? GOLD : move ? TEAL : FILL;
                 uint32_t ink = !lit ? MUTED : port ? ON_GOLD : SNOW;
                 if (hv || down) ui_box(c, kx - 3, y - 3, w + 6, k + 6, 10, port ? PLUM : RING, 0, 0);
                 ui_box(c, kx, y, w, k, 8, fill, lit ? 0 : 1.5f, LINE);
@@ -2269,7 +2271,7 @@ static void draw_controls_overview(const UiCanvas *c, float x0, float top, float
         char el[256];
         if (lit) snprintf(el, sizeof el, "<path d=\"%s\" fill=\"#000\"/>", mparts[p].path);
         else snprintf(el, sizeof el, "<path d=\"%s\" stroke=\"#000\" stroke-width=\"1.5\"/>", mparts[p].path);
-        ui_shape(c, el, mx, my, mw, 90, mw, lit ? (hv ? NIGHT : PLUM) : LINE);
+        ui_shape(c, el, mx, my, mw, 90, mw, lit ? (hv ? NIGHT : FILL) : LINE);
         /* the text between the body's edge and the wheel's slot: x 6..42 (left), 78..114 (right), in the keys' style
          * (their sizes from the key size k, their ink): the action in the middle, L / R under it (owner's pick A) */
         /* below y 36 the body's curve cuts into that strip (owner's screenshot: "Attack" ran past the edge), so the
@@ -2299,7 +2301,7 @@ static void draw_controls_overview(const UiCanvas *c, float x0, float top, float
         int hv = (lit || lit2) && (hovered(HIT_KV_KEY, KV_WHEEL, 0) || focus_key == MOUSE_BIND_MIDDLE || kv_mouse_held >> 2 & 1);
         /* coloured as the keys are (the legend below): what it does in the game is a game button (Scan, the
          * shortcuts), teal only if it all moves or turns the camera; never gold, the wheel has no window action */
-        uint32_t wfill = (!lit || move) && (!lit2 || move2) ? TEAL : PLUM;
+        uint32_t wfill = (!lit || move) && (!lit2 || move2) ? TEAL : FILL;
         ui_box(c, mx + mw / 2 - 11, my + 16, 22, 48, 11, lit || lit2 ? (hv ? NIGHT : wfill) : SOFT, 1.5f, LINE);
         if (lit || lit2) {
             hit_add(mx + mw / 2 - 14, my + 12, 28, 56, HIT_KV_KEY, KV_WHEEL, 0);
@@ -2338,7 +2340,7 @@ static void draw_controls_overview(const UiCanvas *c, float x0, float top, float
     /* the colours */
     float lx = x0, ly = by + bh + 16;
     static const char *const leg[3] = {"Game buttons", "Moving and the camera", "Menus and screenshots"};
-    uint32_t lc[3] = {PLUM, TEAL, GOLD};
+    uint32_t lc[3] = {FILL, TEAL, GOLD};
     for (int i = 0; i < 3; i++) {
         ui_box(c, lx, ly + 3, 16, 16, 4, lc[i], 0, 0);
         lx += 24 + ui_text(c, UI_GOTHIC_500, 15, lx + 24, ly, 22, leg[i], MUTED) + 26;
@@ -2514,7 +2516,7 @@ static uint32_t pv_mix(uint32_t a, uint32_t b, float t) {
  * on ex with the name under it. k: the drawing's scale. */
 static void pv_name(const UiCanvas *c, int part, const PvLabel *l, const char *chip, float ex, float ly, int dir, float k,
                     float lim, int dim) {
-    uint32_t fill = l->kind == 3 ? GOLD : l->kind == 2 ? 0x1e9aa6 : PLUM, ink = l->kind == 3 ? ON_GOLD : SNOW;
+    uint32_t fill = l->kind == 3 ? GOLD : l->kind == 2 ? TEAL : FILL, ink = l->kind == 3 ? ON_GOLD : SNOW;
     uint32_t nc = INK, sc = MUTED;
     if (dim) fill = pv_mix(fill, PAPER, 0.7f), ink = pv_mix(ink, PAPER, 0.5f), nc = pv_mix(nc, PAPER, 0.7f), sc = pv_mix(sc, PAPER, 0.7f);
     float cpx = 12 * k, cw = pv_chip_w(chip, cpx) + 14 * k, ch = 22 * k;
@@ -2550,7 +2552,7 @@ static uint32_t pv_button(const UiCanvas *c, int part, float cx, float cy, float
     if (PV_GET() >> part & 1)
         ui_box(c, cx - w / 2 - ring, cy - h / 2 - ring, w + 2 * ring, h + 2 * ring, r + ring, kind == 3 ? NIGHT : RING, 0, 0);
     if (!kind) fill = pv_mix(SOFT, bg, 0.45f), border = pv_mix(LINE, bg, 0.3f), bw = 1.5f * k, ink = pv_mix(MUTED, fill, 0.5f);
-    else fill = kind == 3 ? GOLD : kind == 2 ? 0x1e9aa6 : PLUM, ink = kind == 3 ? ON_GOLD : SNOW;
+    else fill = kind == 3 ? GOLD : kind == 2 ? TEAL : FILL, ink = kind == 3 ? ON_GOLD : SNOW;
     if (kind && dim) fill = pv_mix(fill, bg, 0.7f), ink = pv_mix(ink, bg, 0.5f);
     ui_box(c, cx - w / 2, cy - h / 2, w, h, r, fill, bw, border);
     if (text && *text) pv_chip_text(c, cx - w / 2, cy - h / 2, w, h, text, 15 * k, ink);
@@ -2563,7 +2565,7 @@ static uint32_t pv_button(const UiCanvas *c, int part, float cx, float cy, float
  * times at (320, 120)); k turns them into the design's. */
 static void draw_controls_pad(const UiCanvas *c, const GameMenuInfo *in, float x0, float top, float W, int peek) {
     static const char *const modes[3] = {"Exploring", "Battle", "Cutscene"};
-    const uint32_t TEAL = 0x1e9aa6, DGOLD = 0xb88a2a;
+    const uint32_t DGOLD = 0xb88a2a;
     const float S = 1.4f, PX = 320, PY = 120;
     int style = bindings_pad_style();
     float k = W / 1280, oy = top;
@@ -2718,7 +2720,7 @@ static void draw_controls_pad(const UiCanvas *c, const GameMenuInfo *in, float x
     /* the colours */
     float lx = x0, ly = by + bh + 16;
     static const char *const leg[3] = {"Game buttons", "Moving and the camera", "The port's own: overlay, Controls, HUD"};
-    uint32_t lc[3] = {PLUM, TEAL, GOLD};
+    uint32_t lc[3] = {FILL, TEAL, GOLD};
     for (int i = 0; i < 3; i++) {
         ui_box(c, lx, ly + 3, 16, 16, 4, lc[i], 0, 0);
         lx += 24 + ui_text(c, UI_GOTHIC_500, 15, lx + 24, ly, 22, leg[i], MUTED) + 26;
@@ -2812,7 +2814,7 @@ static void draw_mouse_page(const UiCanvas *c, const GameMenuInfo *in) {
         char el[200];
         snprintf(el, sizeof el, input >= 0 || on ? "<path d=\"%s\" fill=\"#000\"/>" : "<path d=\"%s\" stroke=\"#000\" stroke-width=\"1.5\"/>",
                  paths[p]);
-        ui_shape(c, el, mx, my, 120 * S, 90 * S, 120, on ? (input >= 0 ? NIGHT : GOLD) : input >= 0 ? PLUM : LINE);
+        ui_shape(c, el, mx, my, 120 * S, 90 * S, 120, on ? (input >= 0 ? NIGHT : GOLD) : input >= 0 ? FILL : LINE);
         float tx = mx + (p ? 77 : 7) * S, tw = 36 * S;
         uint32_t ink = input >= 0 ? SNOW : on ? ON_GOLD : MUTED;
         if (input >= 0) {
@@ -2825,7 +2827,7 @@ static void draw_mouse_page(const UiCanvas *c, const GameMenuInfo *in) {
     {  /* the wheel: pressed or turned; lit if any of the three is bound, darker when one of them is in focus */
         int any = 0, on = mb_row >= BMOUSE_MID;
         for (int p = BMOUSE_MID; p < MB_ROWS; p++) any |= bindings_mouse_get(mb_set, p) >= 0;
-        ui_box(c, mx + 49 * S, my + 16 * S, 22 * S, 48 * S, 11 * S, on ? (any ? NIGHT : GOLD) : any ? PLUM : SOFT, 2, LINE);
+        ui_box(c, mx + 49 * S, my + 16 * S, 22 * S, 48 * S, 11 * S, on ? (any ? NIGHT : GOLD) : any ? FILL : SOFT, 2, LINE);
         ui_icon(c, "<path d=\"M12 5l5 6H7z\" fill=\"#000\" stroke=\"none\"/>", mx + 49 * S + 11 * S - 9, my + 16 * S + 8, 18, 1,
                 any || on ? SNOW : MUTED);
         ui_icon(c, "<path d=\"M12 19l5-6H7z\" fill=\"#000\" stroke=\"none\"/>", mx + 49 * S + 11 * S - 9, my + 64 * S - 26, 18, 1,
@@ -2899,7 +2901,7 @@ static void draw_mouse_page(const UiCanvas *c, const GameMenuInfo *in) {
         }
         if (i == cur) {  /* the one bound now */
             float tw = ui_text_w(UI_GOTHIC_700, 12, "Now") + 14;
-            ui_box(c, ox + ow - tw - 10, oy + (oh - 22) / 2, tw, 22, 6, PLUM, 0, 0);
+            ui_box(c, ox + ow - tw - 10, oy + (oh - 22) / 2, tw, 22, 6, FILL, 0, 0);
             ui_text_in(c, UI_GOTHIC_700, 12, ox + ow - tw - 10, oy + (oh - 22) / 2, tw, 22, 1, "Now", SNOW);
         }
     }
@@ -3001,7 +3003,7 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
             float nw = 48, sw = 16 + aw + nw + aw + 16;
             int hv_pill = hovered(HIT_BIND, i, 0);
             if (on_state) {
-                ui_box(c, sx, sy, sw, sh, sh / 2, PLUM, 0, 0);
+                ui_box(c, sx, sy, sw, sh, sh / 2, FILL, 0, 0);
                 ui_text_in(c, UI_GOTHIC_700, 15, sx + 16 + aw, sy, nw, sh, 1, label, SNOW);
             } else {
                 ui_box(c, sx, sy, sw, sh, sh / 2, hv_pill ? LILAC : WHITE, 2, PLUM);
@@ -3023,7 +3025,7 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
             /* ‹ name ›: the arrows inside the pill, as the value Left / Right change */
             float sx = x + cw[0] + 22, sh = rh - 16, sy = y + 8, aw = 24;
             float nw = ui_text_w(UI_GOTHIC_700, 15, "Exploring"), sw = 16 + aw + nw + aw + 16;  /* as wide for both */
-            ui_box(c, sx, sy, sw, sh, sh / 2, PLUM, 0, 0);
+            ui_box(c, sx, sy, sw, sh, sh / 2, FILL, 0, 0);
             ui_text_in(c, UI_GOTHIC_700, 15, sx + 16 + aw, sy, nw, sh, 1, set, SNOW);
             for (int k = 0; k < 2; k++) {  /* ‹ and ›, a lighter circle behind under the mouse */
                 float ix = k ? sx + sw - 12 - aw : sx + 12, iy = sy + (sh - aw) / 2;
@@ -3063,7 +3065,7 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
             hit_add(kx - 10, y, tw + 20, rh, HIT_BIND, i, k);
             if (on && col == k && !r->disabled) ui_box(c, kx - 10, y + 8, tw + 20, rh - 16, 8, GOLD, 0, 0);
             cell_text(c, kx, y, rh, cell,
-                      r->disabled ? MUTED : r->conflict[k] ? WINE : !strcmp(r->cells[k], "-") ? MUTED : INK);
+                      r->disabled ? MUTED : r->conflict[k] ? WINE_INK : !strcmp(r->cells[k], "-") ? MUTED : INK);
         }
     }
     /* "WHAT IT IS|HOW TO CHANGE IT" (bindings.h BIND_HELP_SPLIT); a game input's first part is empty: its actions,
@@ -3096,7 +3098,7 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
 /* A choice chip (the design's chipStyle): the chosen one filled; ringed in gold where the focus is. */
 static void chip(const UiCanvas *c, float x, float y, float w, const char *label, int on, int ring) {
     if (ring) ui_box(c, x - 4, y - 4, w + 8, 60, 15, RING, 0, 0);
-    ui_box(c, x, y, w, 52, 12, on ? PLUM : WHITE, 2, on ? PLUM : LINE);
+    ui_box(c, x, y, w, 52, 12, on ? FILL : WHITE, 2, on ? FILL : LINE);
     ui_text_in(c, UI_GOTHIC_700, 17, x, y, w, 52, 1, label, on ? SNOW : PLUM);
 }
 
@@ -3176,7 +3178,7 @@ static void draw_perf_page(const UiCanvas *c, const GameMenuInfo *in) {
         int on = parts >> i & 1, ring = focus && prow == 2 + i, off = mode != 1;
         ui_box(c, x, y, lw, 52, 12, WHITE, ring ? 3 : 2, ring ? RING : LINE);
         hit_add(x, y, lw, 52, HIT_PART, i, 0);
-        ui_box(c, x + 18, y + 13, 26, 26, 7, on ? PLUM : WHITE, 2, on ? PLUM : EDGE);
+        ui_box(c, x + 18, y + 13, 26, 26, 7, on ? FILL : WHITE, 2, on ? FILL : EDGE);
         if (on) ui_text_in(c, UI_ROUNDED_800, 16, x + 18, y + 13, 26, 26, 1, "\xe2\x9c\x93", SNOW);  /* ✓ */
         ui_text_in(c, UI_GOTHIC_700, 17, x + 18 + 26 + 14, y, 0, 52, 0, names[i], off ? MUTED : PLUM);
     }
@@ -3247,7 +3249,7 @@ static void draw_online_page(const UiCanvas *c, const GameMenuInfo *in) {
     ui_text(c, locked ? UI_GOTHIC_700 : UI_GOTHIC_500, 15, x, y, 15 * 1.45f,
             locked ? "You're in a room now: leave it to change these."
                    : "The game's Online button plays through our servers. Local play stays local.",
-            locked ? WINE : MUTED);
+            locked ? WINE_INK : MUTED);
     y += 15 * 1.45f + 18;
 
     /* the servers, with their ping (measured when the page opens, again every 20 s while it shows) */
@@ -3284,7 +3286,7 @@ static void draw_online_page(const UiCanvas *c, const GameMenuInfo *in) {
         if (ms >= 0) snprintf(p, sizeof p, "%d ms", ms);
         else snprintf(p, sizeof p, "%s", ms == -1 ? "Measuring..." : "No answer");
         float pw = ui_text_w(UI_GOTHIC_700, 16, p);
-        ui_text_in(c, UI_GOTHIC_700, 16, rx + rw - 20 - pw, ry, pw, 52, 0, p, ms == -2 ? WINE : TITLE);
+        ui_text_in(c, UI_GOTHIC_700, 16, rx + rw - 20 - pw, ry, pw, 52, 0, p, ms == -2 ? WINE_INK : TITLE);
         if (i == best && n > 1) {
             float tw = tag(c, 0, 0, "Nearest", 0, 0, 1);
             tag(c, rx + rw - 20 - pw - 12 - tw, ry + 17, "Nearest", GOLD, ON_GOLD, 0);
@@ -3347,7 +3349,7 @@ static void draw_bug_page(const UiCanvas *c, const GameMenuInfo *in) {
     int on = focus;  /* rings only while the page has the focus */
     if (bug_page == 2) {  /* saved: where the zip is, what comes next, three buttons */
         ui_box(c, x, y, w, 96, 14, TAGFILL, 0, 0);
-        ui_box(c, x + 24, y + 24, 48, 48, 24, PLUM, 0, 0);
+        ui_box(c, x + 24, y + 24, 48, 48, 24, FILL, 0, 0);
         ui_text_in(c, UI_ROUNDED_800, 26, x + 24, y + 24, 48, 48, 1, "\xe2\x9c\x93", SNOW);  /* ✓ */
         ui_text(c, UI_ROUNDED_800, 22, x + 96, y + 16, 22 * 1.3f, "Report saved", TITLE);
         const char *name = strrchr(bug_zip, '\\') ? strrchr(bug_zip, '\\') + 1 : strrchr(bug_zip, '/') ? strrchr(bug_zip, '/') + 1 : bug_zip;
@@ -3440,7 +3442,7 @@ static void draw_bug_page(const UiCanvas *c, const GameMenuInfo *in) {
         if (ring) ui_box(c, rx - 4, ry - 4, rw + 8, 64, 16, RING, 0, 0);
         ui_box(c, rx, ry, rw, 56, 12, WHITE, 2, LINE);
         hit_add(rx, ry, rw, 56, HIT_BUG_TICK, i, 0);
-        ui_box(c, rx + 18, ry + 15, 26, 26, 7, tick ? PLUM : WHITE, 2, tick ? PLUM : EDGE);
+        ui_box(c, rx + 18, ry + 15, 26, 26, 7, tick ? FILL : WHITE, 2, tick ? FILL : EDGE);
         if (tick) ui_text_in(c, UI_ROUNDED_800, 16, rx + 18, ry + 15, 26, 26, 1, "\xe2\x9c\x93", SNOW);  /* ✓ */
         float lx = rx + 18 + 26 + 14;
         lx += ui_text(c, UI_GOTHIC_700, 17, lx, ry, 56, ticks[i], PLUM);
@@ -3899,7 +3901,7 @@ static void draw_pick(const UiCanvas *c, const GameMenuInfo *in, float W, float 
     ui_box(c, px, ty - 16, pw, tray + 16, 16, POP_LILAC, 0, 0);
     ui_rect(c, px, py + bar + 3, pw, ty - (py + bar + 3), POP_WHITE, 1);
     ui_rect(c, px, ty, pw, 1, POP_LINE, 1);
-    ui_text(c, UI_ROUNDED_800, 22, px + 28, py + 18, 22 * 1.3f, prompt_title, POP_WHITE);
+    ui_text(c, UI_ROUNDED_800, 22, px + 28, py + 18, 22 * 1.3f, prompt_title, SNOW);
     float bx = px + 28, bw = pw - 56, y = py + bar + 3 + 22;
     if (msg_h > 0) {
         ui_text_wrap(c, UI_GOTHIC_500, 17, 0, bx, y, bw, blh, 0, prompt_body, POP_INK);
@@ -3982,7 +3984,7 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
     ui_box(c, px, ty - 16, pw, tray + 16, 16, POP_LILAC, 0, 0);
     ui_rect(c, px, py + bar + 3, pw, ty - (py + bar + 3), POP_WHITE, 1);
     ui_rect(c, px, ty, pw, 1, POP_LINE, 1);
-    ui_text(c, UI_ROUNDED_800, 22, px + 28, py + 18, 22 * 1.3f, prompt_title, POP_WHITE);
+    ui_text(c, UI_ROUNDED_800, 22, px + 28, py + 18, 22 * 1.3f, prompt_title, SNOW);
     float bx = px + 28, bw = pw - 56, y = py + bar + 3 + 24;
     int typing = textin_has(&prompt_text);
     if (prompt_body[0]) {  /* a message (download codes): the text, then OK */
@@ -4001,7 +4003,7 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
     if (prompt_text.max_chars > 0) snprintf(count, sizeof count, "%d / %d", chars, prompt_text.max_chars);
     float cw = ui_text_w(UI_GOTHIC_700, 17, count);
     ui_text_in(c, UI_GOTHIC_700, 17, bx + bw - 20 - cw, y, cw, fh, 2, count, MUTED);
-    if (!text[0]) ui_text_in(c, UI_ROUNDED_800, 32, bx + 20 + 6, y, 0, fh, 0, prompt_fallback, LILAC);  /* the default */
+    if (!text[0]) ui_text_in(c, UI_ROUNDED_800, 32, bx + 20 + 6, y, 0, fh, 0, prompt_fallback, MUTED);  /* the default */
     ui_text_edit(c, UI_ROUNDED_800, 32, bx + 20, y + (fh - 32 * 1.3f) / 2, bw - 40 - cw - 16, 32 * 1.3f, 1, text,
                  typing ? cur : -1, typing ? sel : -1, INK, PLUM, RING);
     if (typing) {
@@ -4024,9 +4026,9 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
             float sh = 26, sy = ky + (tab_h - sh) / 2, aw = 52;
             float ax0 = bx + sw + kgap, ax1 = bx + bw - sw - kgap - aw;  /* the two arrows */
             float nx = ax0 + aw + kgap, nw = ax1 - kgap - nx;                /* the name between them */
-            ui_box(c, bx, sy, sw, sh, 8, PLUM, 0, 0);
+            ui_box(c, bx, sy, sw, sh, 8, FILL, 0, 0);
             ui_text_in(c, UI_ROUNDED_800, 13, bx, sy, sw, sh, 1, lb, SNOW);
-            ui_box(c, bx + bw - sw, sy, sw, sh, 8, PLUM, 0, 0);
+            ui_box(c, bx + bw - sw, sy, sw, sh, 8, FILL, 0, 0);
             ui_text_in(c, UI_ROUNDED_800, 13, bx + bw - sw, sy, sw, sh, 1, rb, SNOW);
             ui_box(c, ax0, ky, aw, tab_h, 10, WHITE, 2, LINE);
             ui_text_in(c, UI_ROUNDED_800, 24, ax0, ky, aw, tab_h, 1, "‹", PLUM);
@@ -4034,7 +4036,7 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
             ui_box(c, ax1, ky, aw, tab_h, 10, WHITE, 2, LINE);
             ui_text_in(c, UI_ROUNDED_800, 24, ax1, ky, aw, tab_h, 1, "›", PLUM);
             hit_add(ax1, ky, aw, tab_h, HIT_OSK_PAGE, 1, 0);
-            ui_box(c, nx, ky, nw, tab_h, 10, PLUM, 0, 0);
+            ui_box(c, nx, ky, nw, tab_h, 10, FILL, 0, 0);
             ui_text_in(c, UI_ROUNDED_800, 18, nx, ky, nw, tab_h, 1, osk_page ? "日本語" : "English", SNOW);
             ky += tab_h + 12;
         }
@@ -4052,7 +4054,7 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
                 int on = osk_row == r && osk_col >= c0 && osk_col < c1;
                 int shift_on = last && L[k].act == OSK_SHIFT && osk_caps, done = last && L[k].act == OSK_DONE;
                 int word = last && label[0] >= 'A' && label[0] <= 'Z';  /* Shift, Space...: smaller than letters */
-                uint32_t fill = on ? GOLD : done ? PLUM : shift_on ? LILAC : WHITE;
+                uint32_t fill = on ? GOLD : done ? FILL : shift_on ? LILAC : WHITE;
                 ui_box(c, kx, ky, w2, kh, 10, fill, on ? 0 : 2, LINE);
                 ui_text_in(c, UI_ROUNDED_800, word ? 17 : 22, kx, ky, w2, kh, 1, label,
                            on ? ON_GOLD : done ? SNOW : PLUM);
@@ -4131,7 +4133,7 @@ static void draw_side_panel(const UiCanvas *c, const GameMenuInfo *in, float H, 
     } else {  /* greyed out: no hover, no click, the keys pass over it */
         side_button_off(c, 20, ry, 356, ICON_TITLE, "Return to title", 0, NULL);
     }
-    side_button(c, 20, ey, 356, ICON_EXIT, "Exit game", sel == GM_EXIT, WINE);
+    side_button(c, 20, ey, 356, ICON_EXIT, "Exit game", sel == GM_EXIT, WINE_INK);
     hit_add(20, ey, 356, 56, HIT_SIDE, GM_EXIT, 0);
     char ver[48];
     snprintf(ver, sizeof ver, "YW4 Recomp %s", in->version);
@@ -4234,9 +4236,9 @@ static void draw_confirm_popup(const UiCanvas *c, float W, float H, float T, flo
     ui_rect(c, px, ty, pw, 1, POP_LINE, 1);
     /* the title bar: the side button's icon (house / power), then the question */
     float is = 20 * k;
-    ui_icon(c, title ? ICON_TITLE : ICON_EXIT, px + pad, py + 15 * k + (lh_title - is) / 2, is, 2.2f, POP_WHITE);
+    ui_icon(c, title ? ICON_TITLE : ICON_EXIT, px + pad, py + 15 * k + (lh_title - is) / 2, is, 2.2f, SNOW);
     ui_text(c, UI_ROUNDED_800, 17 * k, px + pad + is + 10 * k, py + 15 * k, lh_title,
-            title ? "Return to the title screen?" : "Quit the game?", POP_WHITE);
+            title ? "Return to the title screen?" : "Quit the game?", SNOW);
     ui_text(c, UI_GOTHIC_400, 14 * k, px + pad, py + bar + gold + gap, lh, "Progress since your last save is lost.",
             POP_INK);
     ui_text(c, UI_GOTHIC_400, 14 * k, px + pad, py + bar + gold + gap + lh, lh, age, POP_INK);
