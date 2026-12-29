@@ -7,8 +7,20 @@ replaces: none
 code: tools/yw4/upscale.py
 -->
 
-Status: built 2026-12-29. 507 of the 508 character models have a texture to upscale. Seen in the game: the ten in
+Status: built 2026-12-29; the tool is kept, the mod is not used (Outcome). 507 of the 508 character models have a texture to upscale. Seen in the game: the ten in
 the walk scene and those of the busy scene (with six other mods on); the rest are built the same way but not looked at.
+
+## Outcome (2026-12-30): not used
+
+The owner compared the same cutscene (Mystic Grove, 5120x2160) with and without the mod, thin ink lines (decision 0094)
+in both, and saw no benefit. Enlarged 2.4 times, HD has crisper collar, sleeve and hat edges and thinner seams; at
+normal size the two are hard to tell apart. Their mod folder (2.8 GB) is deleted; the tool stays and can make it again.
+
+- **The art is flat colour**: an upscaler sharpens edges and fine texture, and there is little of either.
+- **What looked low resolution was not the textures** but the ink lines and the game's FXAA, stepping in Switch pixels.
+  Decision 0094 fixes that for everyone, without a mod.
+- **The environment** (rock, ground, wood) was to be tried next; the owner finds the game's own good enough. Not tried.
+- For next time: compare the original textures with every other fix on before upscaling anything.
 
 ## Decision
 
