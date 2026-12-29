@@ -1603,6 +1603,12 @@ static void overlay_fit(float pw, float ph, float *s, float *ox, float *oy) {
     if (pw < 1600.0f * k) k = pw / 1600.0f, *oy = (ph - 900.0f * k) * 0.5f;
     *s = k;
 }
+/* The same for the shortcut wheel, whose place is the middle of a 1600 wide design: a wider picture has it in its
+ * middle too, not at 800 units from the left edge (the overlay's side panel is what starts there). */
+static void wheel_fit(float pw, float ph, float *s, float *ox, float *oy) {
+    overlay_fit(pw, ph, s, ox, oy);
+    *ox = (pw - 1600.0f * *s) * 0.5f;
+}
 
 /* ---- the overlay's pause (2026-11-05, F4 for now): the game's own pause (Plus: the world, timers and sound
  * stop) with its pause screen hidden (pause.c). Pausing presses Plus for the player and keeps the picture of that
@@ -2033,7 +2039,7 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
         if (!pv) memcpy(ov.px, ov.bg, (size_t)bw * bh * 4);  /* the bar is opaque: drawn over anything */
         if (peek || wheel || chip || live) memset(ov.px, 0, (size_t)bw * bh * 4);  /* see-through around the card, wheel, chip */
         float fs, fx, fy;
-        overlay_fit((float)bw, (float)bh, &fs, &fx, &fy);
+        (wheel ? wheel_fit : overlay_fit)((float)bw, (float)bh, &fs, &fx, &fy);
         UiCanvas c = {ov.px, (int)bw, (int)bh, fs, fx, fy};
         if (wheel) {
             swheel_draw(&c);
@@ -2067,7 +2073,7 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
     int32_t rx = 0, ry = 0, rw = (int32_t)bw, rh = (int32_t)bh;  /* the part shown: all, or the preview's bar */
     if (pv) {
         float r[4], s, fx, fy;
-        overlay_fit((float)bw, (float)bh, &s, &fx, &fy);
+        (wheel ? wheel_fit : overlay_fit)((float)bw, (float)bh, &s, &fx, &fy);
         if (wheel) swheel_rect(r);
         else if (live) gamemenu_live_rect(r);  /* the popup alone: blending the whole window each redraw cost frames */
         else gamemenu_preview_rect(r);
@@ -2171,7 +2177,7 @@ static void hud_onto(uint8_t *rgba, uint32_t w, uint32_t h) {
         return;
     /* the part shown: all, or in the preview only its bar (the rest of ov.px is an older drawing), as menu_draw */
     float fs, fx, fy, f = (float)h / (float)ov.img.h;  /* f: the overlay's pixels to the frame's */
-    overlay_fit((float)ov.img.w, (float)ov.img.h, &fs, &fx, &fy);
+    (wheel ? wheel_fit : overlay_fit)((float)ov.img.w, (float)ov.img.h, &fs, &fx, &fy);
     float r[4] = {-fx / fs, -fy / fs, (float)ov.img.w / fs, (float)ov.img.h / fs};  /* all of it */
     if (wheel) swheel_rect(r);
     else if (gamemenu_previewing() || gamemenu_peeking()) gamemenu_preview_rect(r);
