@@ -574,8 +574,20 @@ static const Setting player[] = {
 };
 /* The developer page (DEVELOPER OPTIONS): behind-the-scenes switches for testing the port, which the picture
  * doesn't show: who draws each part of it, and speed-ups that look the same. The defaults are the recommended
- * ones. */
+ * ones. First two that do show: how the characters' outlines and the game's own FXAA are drawn (decision 0094). */
 static const Setting developer[] = {
+    {"CHARACTERS", "INK LINES",
+     "THE DARK OUTLINES DRAWN OVER CHARACTERS. THE GAME'S ARE MADE FOR THE SWITCH'S SCREEN: AT A HIGHER RESOLUTION "
+     "THEY GET WIDE AND SOFT AND COVER DETAIL. OFF ALSO TAKES AWAY PARTS OF FACES, SUCH AS THE NOSE.",
+     {"OFF", "THIN", "MEDIUM", "GAME'S"},
+     {"NO OUTLINES", "ONE PIXEL WIDE, THE MOST DETAIL (RECOMMENDED)", "BOLDER, FEWER GAPS", "THE GAME'S WIDTH"}, 4,
+     gpu_ink_lines, gpu_ink_lines_cycle, "YW4_INK_LINES", {"off", "thin", "medium", "game"}},
+    {"CHARACTERS", "GAME'S EDGE BLUR",
+     "THE GAME'S OWN ANTI-ALIASING, MADE FOR THE SWITCH'S SCREEN. AT A HIGHER RESOLUTION IT SMEARS EYES AND HAIR. "
+     "AUTO LEAVES IT OUT WITH TAA, FSR, DLSS OR XESS AND MAKES IT FINE WITHOUT THEM.",
+     {"AUTO", "OFF", "GAME'S"},
+     {"ONLY WHERE IT HELPS (RECOMMENDED)", "NEVER", "ALWAYS, AT THE GAME'S WIDTH"}, 3,
+     gpu_game_fxaa, gpu_game_fxaa_cycle, "YW4_GAME_FXAA", {"auto", "off", "game"}},
     {"RENDERER", "SHADOW PASS",
      "WHO DRAWS WHAT CASTS SHADOWS: THE GAME OR OUR OWN RENDERER. THE PICTURE IS THE SAME.",
      {"GAME", "CUSTOM"},

@@ -102,6 +102,7 @@ static int dyn_hud_side;  /* HUD at the screen's edges (YW4_HUD_EDGES): -1 left,
  * game's, 1 half (w halved; the default, the owner's pick), 0 off (the draw skipped). */
 enum { DOF_SHADER = 0x27b63a2bf65deaf0ull, DOF_BLUR_SHADER = 0xb8856cfd2725bc25ull };  /* composite; the blur passes */
 enum { COMPOSITE_SHADER = 0x58b87f4410e7bc5dull };  /* the bloom composite: the scene is done (gpu_aa.c) */
+enum { INK_BLEND_SHADER = 0x89f685d562211bfbull };  /* the characters' ink lines, over the scene (gpu_ink_lines) */
 static int dof_level = -1;
 
 int gpu_dof(void) {
@@ -1660,6 +1661,66 @@ static int cb8_scaled_copy(uint64_t addr, VkDeviceSize range, const Shader *sh, 
     return 1;
 }
 
+/* Full-screen passes that keep their pixel step in cbuf 0 row 0, always the game's 1/1600 and 1/900 (or 1/1920 and
+ * 1/1080): at a higher YW4_RES that is several pixels (decision 0094).
+ * - The characters' ink lines (.zw): ace8e4 finds edges in the normals and depth, 4893be shapes them (89f685 then
+ *   multiplies them over the scene: skipped when the lines are off, draw_effects_prep).
+ * - The game's own FXAA (.xy, in both its programs): a step of 0 makes it a plain copy.
+ * The settings panel's INK LINES and GAME'S EDGE BLUR (developer options), YW4_INK_LINES and YW4_GAME_FXAA. */
+enum { INK_EDGES = 0xace8e42817db353eull, INK_SHAPE = 0x4893be871919f792ull,
+       GAME_FXAA_FS = 0x3f9fc96541a9bd43ull, GAME_FXAA_VS = 0x2e32916f21618e86ull };
+static int ink_mode = -1, fxaa_mode = -1;
+
+static int named_mode(int *mode, const char *env, const char *const *names, int n, int def) {
+    int m = __atomic_load_n(mode, __ATOMIC_ACQUIRE);
+    if (m < 0) {
+        const char *e = getenv(env);
+        m = def;
+        for (int i = 0; e && i < n; i++)
+            if (!strcmp(e, names[i])) m = i;
+        __atomic_store_n(mode, m, __ATOMIC_RELEASE);
+    }
+    return m;
+}
+
+static const char *const ink_names[] = {"off", "thin", "medium", "game"};
+static const char *const fxaa_names[] = {"auto", "off", "game"};
+int gpu_ink_lines(void) { return named_mode(&ink_mode, "YW4_INK_LINES", ink_names, 4, INK_THIN); }
+int gpu_game_fxaa(void) { return named_mode(&fxaa_mode, "YW4_GAME_FXAA", fxaa_names, 3, GAME_FXAA_AUTO); }
+void gpu_ink_lines_cycle(void) {
+    int m = (gpu_ink_lines() + 1) % 4;
+    __atomic_store_n(&ink_mode, m, __ATOMIC_RELEASE);
+    fprintf(stderr, "yw4: gpu: ink lines %s\n", ink_names[m]);
+}
+void gpu_game_fxaa_cycle(void) {
+    int m = (gpu_game_fxaa() + 1) % 3;
+    __atomic_store_n(&fxaa_mode, m, __ATOMIC_RELEASE);
+    fprintf(stderr, "yw4: gpu: the game's FXAA %s\n", fxaa_names[m]);
+}
+
+static int pixel_step_pass(const Shader *sh) {
+    return sh->key == INK_EDGES || sh->key == INK_SHAPE || sh->key == GAME_FXAA_FS || sh->key == GAME_FXAA_VS;
+}
+
+static int pixel_step_copy(uint64_t addr, VkDeviceSize range, const Shader *sh, VkBuffer *buf, VkDeviceSize *offset) {
+    int fxaa = sh->key == GAME_FXAA_FS || sh->key == GAME_FXAA_VS;
+    int mode = fxaa ? gpu_game_fxaa() : gpu_ink_lines();
+    if (mode == (fxaa ? (int)GAME_FXAA_GAME : (int)INK_GAME) || range < 16 || range > 65536) return 0;
+    uint8_t *p = ring_alloc(range, buf, offset);
+    if (!p) return 0;
+    memcpy(p, (const void *)(uintptr_t)addr, (size_t)range);
+    uint32_t wn, wd;
+    gpu_wide_factor(&wn, &wd);
+    float *step = (float *)p + (fxaa ? 0 : 2), y = 1.0f / (float)gpu_render_height();
+    float want[2] = {y * 9.0f / 16.0f * (float)wd / (float)wn, y};
+    for (int i = 0; i < 2; i++) {
+        if (fxaa && (mode == GAME_FXAA_OFF || gpu_aa() >= 3)) step[i] = 0;  /* TAA, FSR, DLSS, XeSS do its work */
+        else if (step[i] > want[i])  /* never longer than the game's: below its own resolution nothing changes */
+            step[i] = !fxaa && mode == INK_MEDIUM ? (step[i] + want[i]) * 0.5f : want[i];
+    }
+    return 1;
+}
+
 /* Soft shadows (PCSS, yw4_shadow in recomp/shader.py): off, or on with a strength. x2 by default
  * (the owner's pick, with 4096 maps); the settings panel (F1) changes it, YW4_PCSS=0..3 sets it at start. The settings go to each draw from the ring:
  *   mode  = on, (unused), largest radius, smallest radius
@@ -2008,6 +2069,8 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                     range = range < 32 ? range : 32;
                     memcpy(p6, (const void *)(uintptr_t)r.addr, (size_t)range);
                     ((float *)p6)[3] *= 0.5f;
+                } else if (b->kind == 'c' && b->slot == 0 && r.size && pixel_step_pass(sh) &&
+                           pixel_step_copy(r.addr, range, sh, &bi[i].buffer, &bi[i].offset)) {
                 } else if (b->kind == 'c' && b->slot == 8 && (sh->pcf_float >= 0 || sh->screen_taps || sh->inv_proj) &&
                            r.size &&
                     cb8_scaled_copy(r.addr, range < sh->cb8_bytes ? range : sh->cb8_bytes, sh, &bi[i].buffer,
@@ -2631,6 +2694,7 @@ static inline int draw_effects_prep(VkCommandBuffer cb, GpuState *s, Program *g)
         if (!g->sh[ST_FRAG]->dof && s->ncolor) gpu_keep_game_ratio(s->rt.color[0]);
         if (g->sh[ST_FRAG]->dof && !gpu_dof()) return 0;  /* distance blur off */
     }
+    if (g->sh[ST_FRAG] && g->sh[ST_FRAG]->key == INK_BLEND_SHADER && gpu_ink_lines() == INK_OFF) return 0;
     if (s->color[2] != 8) {
         static int logged;
         if (!logged++) fprintf(stderr, "yw4: gpu: alpha test %u ignored for now\n", s->color[2]);

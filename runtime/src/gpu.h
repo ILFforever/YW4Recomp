@@ -87,6 +87,14 @@ void shadow_mask_toggle(void);
 /* The screen passes (gpu_draw.c, decision 0046): our programs in the engine's draws (YW4_SCREEN_PASSES, the panel)? */
 int screen_passes_native(void);
 void screen_passes_toggle(void);
+/* The characters' ink lines and the game's own FXAA (gpu_draw.c, decision 0094; YW4_INK_LINES, YW4_GAME_FXAA, the
+ * panel's developer options). */
+enum { INK_OFF, INK_THIN, INK_MEDIUM, INK_GAME };
+enum { GAME_FXAA_AUTO, GAME_FXAA_OFF, GAME_FXAA_GAME };
+int gpu_ink_lines(void);
+void gpu_ink_lines_cycle(void);
+int gpu_game_fxaa(void);
+void gpu_game_fxaa_cycle(void);
 /* Its soft shadows' speed-ups (gpu_draw.c): one filter per pixel (YW4_MASK_FILTER=once), an 8-tap blocker
  * search (always: shadow_mask.frag). The panel switches the filter. */
 int gpu_mask_filter_once(void);
