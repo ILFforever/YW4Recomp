@@ -20,6 +20,8 @@
 #include "yw4load.h"
 #include "yw4rt.h"
 
+extern int yw4_replay_done;  /* svc_hid.c: the replay has handed over to the player */
+
 #define DEFAULT_NAME "Nate"
 #define DEFAULT_GIRL "Katie"  /* the girl's name (the second question of a new game) */
 
@@ -291,12 +293,14 @@ void yw4_swkbd_ShowKeyboard(CPUState *c) {
      * Diary slot is picked first (savefs.c, decision 0078) */
     if (token[0]) savefs_new_game_naming(token, girl);
     /* The player types it (board N1): the overlay's popup over the game's last frame, which this thread shows again
-     * while it waits (the game waits here too, as on the Switch). Not in replays (their clock counts frames, which
-     * stop here) or with YW4_PLAYER_NAME: those answer at once. */
+     * while it waits (the game waits here too, as on the Switch). Not while a replay plays (its clock counts frames,
+     * which stop here) or with YW4_PLAYER_NAME: those answer at once. A replay that only loads a save has handed over
+     * by then: the player is asked (owner, 2026-12-31: every Yo-kai from the Crank-a-kai was named "Nate"). */
     static char typed[TEXTIN_MAX];
     int checked = 0;
     const char *replay = getenv("YW4_REPLAY"), *force = getenv("YW4_NAME_PROMPT");  /* =1: the popup in replays too */
-    if ((!name || !*name) && (!(replay && *replay) || (force && *force == '1')) && window_repaint(1) == 0) {
+    int replaying = replay && *replay && !__atomic_load_n(&yw4_replay_done, __ATOMIC_ACQUIRE);
+    if ((!name || !*name) && (!replaying || (force && *force == '1')) && window_repaint(1) == 0) {
         char title[200];
         int n = 0;
         for (int i = 0; i < 64 && n < (int)sizeof title - 4; i++) {  /* the game's question, UTF-16 to UTF-8 */

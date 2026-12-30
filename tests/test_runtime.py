@@ -599,6 +599,7 @@ GuestFn yw4_resolve(uint64_t target) {
     if (target == 0x12345678) return mock_callback;
     return NULL;
 }
+int yw4_replay_done;  /* svc_hid.c */
 /* the Diary's New Game slot picker (savefs.c): not tested here */
 void savefs_new_game_naming(const char *token, int girl) { (void)token; (void)girl; }
 
@@ -636,6 +637,8 @@ int main(int argc, char **argv) {
     c.x[0] = (uint64_t)(uintptr_t)out_struct;
     c.x[1] = (uint64_t)(uintptr_t)a;
 
+    CPUState c_replay = c;  /* 4b's own calls */
+
     /* 1. With textcheck disabled */
     a[0x3d0] = 0;
     *(uint64_t *)(a + 0x3d8) = 0x12345678;
@@ -664,6 +667,21 @@ int main(int argc, char **argv) {
     if (c.x[0] != 0) return 10; /* ShowKeyboard should succeed after retry */
     if (strcmp(buf, "GoodName") != 0) return 11;
     if (strcmp(last_message_body, "This name cannot be used.") != 0) return 12;
+
+    /* 4b. A replay answers at once while it plays; when it has handed over to the player, the popup asks */
+    static char replay_env[] = "YW4_REPLAY=load_save.txt", replay_off[] = "YW4_REPLAY=";
+    putenv(replay_env);
+    prompt_step = 0;
+    memset(buf, 0, sizeof(buf));
+    yw4_swkbd_ShowKeyboard(&c_replay);
+    if (c_replay.x[0] != 0 || strcmp(buf, "Nate") != 0 || prompt_step != 0) return 18;
+    yw4_replay_done = 1;
+    memset(buf, 0, sizeof(buf));
+    c_replay.x[0] = (uint64_t)(uintptr_t)out_struct;
+    c_replay.x[1] = (uint64_t)(uintptr_t)a;
+    yw4_swkbd_ShowKeyboard(&c_replay);
+    if (c_replay.x[0] != 0 || strcmp(buf, "GoodName") != 0) return 19;
+    putenv(replay_off);
 
     /* 5. Profanity filter native overrides */
     CPUState pf_ctx = {0};
