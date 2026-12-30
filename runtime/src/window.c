@@ -38,6 +38,7 @@
 #include "gpu_fg.h"
 #include "gbuffer.h"
 #include "gpu.h"
+#include "gpu_internal.h"
 #include "hud.h"
 #include "gamemenu.h"
 #include "relay.h"
@@ -72,6 +73,7 @@ static int have_vulkan;
 static HostLock present_lock = HOST_LOCK_INIT;
 
 static VkSurfaceKHR surface;
+static int surface_lost;  /* the window system took it away: made again with the next swapchain (present_lock) */
 static VkCommandPool pool;
 static VkCommandBuffer cmd;
 static void window_notice(int high, const char *title, const char *fmt, ...);  /* a fading card (below, with the HUD) */
@@ -85,12 +87,12 @@ static VkSemaphore acquired;
 
 static VkSwapchainKHR swapchain;
 static VkExtent2D swap_extent;
-static VkImage swap_images[8];
-static VkImageView swap_views[9];  /* to draw into (the HUD, blended); [UI_VIEW]: the UI layer's (uil) */
-enum { UI_VIEW = 8 };
+enum { SWAP_MAX = 16, UI_VIEW = SWAP_MAX };
+static VkImage swap_images[SWAP_MAX];
+static VkImageView swap_views[SWAP_MAX + 1];  /* to draw into (the HUD, blended); [UI_VIEW]: the UI layer's (uil) */
 int battle_active(void);        /* battle.c */
 int battle_blur_running(void);  /* post.h (dof.c) */
-static VkSemaphore rendered[8];  /* one per swapchain image: reused only after that image is presented */
+static VkSemaphore rendered[SWAP_MAX];  /* one per swapchain image: reused only after that image is presented */
 static uint32_t nswap;
 static VkFormat swap_format;
 static int swap_readable;  /* the window's images can be copied from (the quick look's blur) */
@@ -143,6 +145,12 @@ static int vk_fail(const char *what, VkResult r) {
     return -1;
 }
 
+void vk_wait_idle(void) {
+    host_lock(&vk.queue_lock);
+    vkDeviceWaitIdle(vk.device);
+    host_unlock(&vk.queue_lock);
+}
+
 uint32_t vk_memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
     VkPhysicalDeviceMemoryProperties p;
     vkGetPhysicalDeviceMemoryProperties(vk.gpu, &p);
@@ -151,11 +159,41 @@ uint32_t vk_memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
     return UINT32_MAX;
 }
 
+/* The window's surface; through Streamline too when it runs (SDL would make it with its own loader). 0, or -1 */
+static int make_surface(void) {
+    surface = VK_NULL_HANDLE;
+#ifdef _WIN32
+    surface = dlssg_create_surface(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL));
+#endif
+    if (surface || SDL_Vulkan_CreateSurface(window, vk.instance, NULL, &surface)) return 0;
+    surface = VK_NULL_HANDLE;
+    fprintf(stderr, "yw4: window: SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
+    return -1;
+}
+
+/* A step of create_swapchain failed: tried again at the next frame, and told once until one works */
+static int swap_failed;
+static int swap_fail(const char *what, VkResult r) {
+    if (r == VK_ERROR_DEVICE_LOST) gpu_fatal(what, r);
+    if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost = 1;
+    swapchain_stale = 1;
+    return swap_failed++ ? -1 : vk_fail(what, r);
+}
+
 static int create_swapchain(uint64_t frame) {  /* frame: the game frame being presented, for the log */
     int64_t t0 = host_now_ns();
-    vkDeviceWaitIdle(vk.device);
+    vk_wait_idle();
+    if (surface_lost) {  /* a surface's swapchain goes before it */
+        if (swapchain) vkDestroySwapchainKHR(vk.device, swapchain, NULL), swapchain = VK_NULL_HANDLE;
+        if (surface) vkDestroySurfaceKHR(vk.instance, surface, NULL);
+        if (make_surface()) return -1;
+        surface_lost = 0;
+        fprintf(stderr, "yw4: window: the window's surface was lost: made again\n");
+    }
     VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk.gpu, surface, &caps);
+    VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk.gpu, surface, &caps);
+    if (r != VK_SUCCESS) return swap_fail("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == UINT32_MAX) {
         int w, h;
@@ -167,7 +205,8 @@ static int create_swapchain(uint64_t frame) {  /* frame: the game frame being pr
     VkSurfaceFormatKHR fmts[64];
     vkGetPhysicalDeviceSurfaceFormatsKHR(vk.gpu, surface, &nfmt, NULL);
     if (nfmt > 64) nfmt = 64;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(vk.gpu, surface, &nfmt, fmts);
+    r = vkGetPhysicalDeviceSurfaceFormatsKHR(vk.gpu, surface, &nfmt, fmts);
+    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || !nfmt) return swap_fail("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
     /* UNORM in the plain sRGB colour space: the game's bytes are shown as they are, as on the Switch. The same
      * UNORM format can be listed again with other colour spaces (HDR, extended or linear ones: Linux compositors
      * with colour management); those make the screen read the bytes differently, and an _SRGB format would encode
@@ -230,33 +269,37 @@ static int create_swapchain(uint64_t frame) {  /* frame: the game frame being pr
         .clipped = VK_TRUE,
         .oldSwapchain = old,
     };
-    VkResult r = vkCreateSwapchainKHR(vk.device, &ci, NULL, &swapchain);
+    r = vkCreateSwapchainKHR(vk.device, &ci, NULL, &swapchain);
     if (old) vkDestroySwapchainKHR(vk.device, old, NULL);
     if (r != VK_SUCCESS) {
         swapchain = VK_NULL_HANDLE;
-        return vk_fail("vkCreateSwapchainKHR", r);
+        return swap_fail("vkCreateSwapchainKHR", r);
     }
     /* the count first, then the images (Streamline's version, DLSS frame generation, wants it this way) */
     nswap = 0;
-    vkGetSwapchainImagesKHR(vk.device, swapchain, &nswap, NULL);
-    if (nswap > 8) nswap = 8;
-    vkGetSwapchainImagesKHR(vk.device, swapchain, &nswap, swap_images);
-    for (uint32_t i = 0; i < 8; i++) {  /* the views of the images, made again with them */
+    r = vkGetSwapchainImagesKHR(vk.device, swapchain, &nswap, NULL);
+    if (nswap > SWAP_MAX) nswap = SWAP_MAX;  /* then the next call says VK_INCOMPLETE: an image without its place here */
+    if (r == VK_SUCCESS) r = vkGetSwapchainImagesKHR(vk.device, swapchain, &nswap, swap_images);
+    if (r != VK_SUCCESS) return swap_fail("vkGetSwapchainImagesKHR", r);
+    for (uint32_t i = 0; i < SWAP_MAX; i++) {  /* the views of the images, made again with them */
         if (swap_views[i]) vkDestroyImageView(vk.device, swap_views[i], NULL), swap_views[i] = VK_NULL_HANDLE;
         if (i >= nswap) continue;
         VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = swap_images[i],
                                     .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt.format,
                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-        vkCreateImageView(vk.device, &vi, NULL, &swap_views[i]);
+        r = vkCreateImageView(vk.device, &vi, NULL, &swap_views[i]);
+        if (r != VK_SUCCESS) return swap_views[i] = VK_NULL_HANDLE, swap_fail("vkCreateImageView (window)", r);
     }
     for (uint32_t i = 0; i < nswap; i++) {
-        if (rendered[i]) vkDestroySemaphore(vk.device, rendered[i], NULL);
+        if (rendered[i]) vkDestroySemaphore(vk.device, rendered[i], NULL), rendered[i] = VK_NULL_HANDLE;
         VkSemaphoreCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        vkCreateSemaphore(vk.device, &si, NULL, &rendered[i]);
+        r = vkCreateSemaphore(vk.device, &si, NULL, &rendered[i]);
+        if (r != VK_SUCCESS) return rendered[i] = VK_NULL_HANDLE, swap_fail("vkCreateSemaphore (window)", r);
     }
     swap_extent = extent;
     swap_format = fmt.format;
     swapchain_stale = 0;
+    swap_failed = 0;
     fprintf(stderr, "yw4: window: swapchain %ux%u, %u images, %s%s, frame %" PRIu64 ", %.1f ms\n", extent.width,
             extent.height, nswap,
             mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (waits for the refresh)" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX"
@@ -405,14 +448,7 @@ static int vk_init_instance(int *sl_out) {
     yw4_boot_mark("Vulkan instance");
 #define LOAD_INSTANCE(f) f = (PFN_##f)gipa(vk.instance, #f);
     VK_INSTANCE_FNS(LOAD_INSTANCE)
-    if (sl)  /* the surface through Streamline too (SDL would make it with its own loader) */
-        surface = dlssg_create_surface(
-            SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL));
-    if (!surface && !SDL_Vulkan_CreateSurface(window, vk.instance, NULL, &surface)) {
-        fprintf(stderr, "yw4: window: SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
-        return -1;
-    }
-    return 0;
+    return make_surface();
 }
 
 /* Phase 2 of vk_init: enumerate GPUs, pick Auto or YW4_GPU, require Vulkan 1.3 and log driver info; returns 0 or -1. */
@@ -816,14 +852,18 @@ static int vk_init_sync(int sl) {
     VkCommandPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                                    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
                                    .queueFamilyIndex = vk.queue_family};
-    vkCreateCommandPool(vk.device, &pci, NULL, &pool);
+    VkResult r = vkCreateCommandPool(vk.device, &pci, NULL, &pool);
+    if (r != VK_SUCCESS) return vk_fail("vkCreateCommandPool", r);
     VkCommandBufferAllocateInfo cai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
                                        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-    vkAllocateCommandBuffers(vk.device, &cai, &cmd);
+    r = vkAllocateCommandBuffers(vk.device, &cai, &cmd);
+    if (r != VK_SUCCESS) return vk_fail("vkAllocateCommandBuffers", r);
     VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
-    vkCreateFence(vk.device, &fci, NULL, &fence);
+    r = vkCreateFence(vk.device, &fci, NULL, &fence);
+    if (r != VK_SUCCESS) return vk_fail("vkCreateFence", r);
     VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    vkCreateSemaphore(vk.device, &sci, NULL, &acquired);
+    r = vkCreateSemaphore(vk.device, &sci, NULL, &acquired);
+    if (r != VK_SUCCESS) return vk_fail("vkCreateSemaphore", r);
     int failed = create_swapchain(0) < 0;  /* minimised at the start isn't a failure: made at the first frame it can */
     yw4_boot_mark("swapchain");
     return failed ? -1 : 0;
@@ -852,7 +892,7 @@ static void frame_free(void) {  /* destroys what there is and zeroes the handles
 
 static int frame_resources(uint32_t w, uint32_t h) {
     if (frame && w == frame_w && h == frame_h) return 0;
-    vkDeviceWaitIdle(vk.device);
+    vk_wait_idle();
     frame_free();
     VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)w * h * 4,
                               .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
@@ -1151,7 +1191,7 @@ static int quad_make(BlendedQuad *q, uint32_t w, uint32_t h) {
     if (q->set && q->w == w && q->h == h) return 0;
     if (q->failed) return -1;
     if (q->set) {
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         quad_free(q);
     }
     q->failed = 1;  /* until everything below is made */
@@ -1762,7 +1802,7 @@ static void pause_keep(VkImage src, VkImageLayout layout, int32_t sx, int32_t sy
     if (!PKEEP_GET()) return;
     PKEEP_SET(0);
     if (kept.image && (kept.w != w || kept.h != h || kept.format != format)) {
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         vkDestroyImage(vk.device, kept.image, NULL), vkFreeMemory(vk.device, kept.mem, NULL);
         kept.image = VK_NULL_HANDLE;
     }
@@ -1819,7 +1859,7 @@ const uint8_t *game_logo(int *w, int *h);  /* gamelogo.c */
 static void kept_read_back(uint32_t w, uint32_t h) {
     VkDeviceSize need = (VkDeviceSize)w * h * 4;
     if (ov.buf && ov.size < need) {
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         vkDestroyBuffer(vk.device, ov.buf, NULL), vkFreeMemory(vk.device, ov.mem, NULL);
         ov.buf = VK_NULL_HANDLE;
     }
@@ -1930,7 +1970,7 @@ static struct {
 static VkFormat pb_format;
 
 static void pb_reset(void) {
-    vkDeviceWaitIdle(vk.device);
+    vk_wait_idle();
     for (int i = 0; i < PB_LEVELS; i++) {  /* destroying or freeing a null handle does nothing */
         vkDestroyImage(vk.device, pb[i].img, NULL);
         vkFreeMemory(vk.device, pb[i].mem, NULL);
@@ -2019,7 +2059,7 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
     if (peek) peek_blur(dst, x0, y0, bw, bh);
     if (!pv && overlay_background(bw, bh)) return;
     if (ov.img.image && (ov.img.w != bw || ov.img.h != bh)) {  /* the window changed size */
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         vkDestroyImage(vk.device, ov.img.image, NULL), vkFreeMemory(vk.device, ov.img.image_mem, NULL);
         vkDestroyBuffer(vk.device, ov.img.buffer, NULL), vkFreeMemory(vk.device, ov.img.buffer_mem, NULL);
         memset(&ov.img, 0, sizeof ov.img);
@@ -2209,7 +2249,7 @@ static struct {
 static int hudless_window_image(uint32_t w, uint32_t h) {
     if (hlw.image && hlw.w == w && hlw.h == h && hlw.format == swap_format) return 1;
     if (hlw.image) {
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         vkDestroyImageView(vk.device, hlw.view, NULL);
         vkDestroyImage(vk.device, hlw.image, NULL);
         vkFreeMemory(vk.device, hlw.mem, NULL);
@@ -2257,7 +2297,7 @@ static int ui_layer_image(uint32_t w, uint32_t h) {
     if (uil.image && uil.w == w && uil.h == h && uil.format == swap_format) return 1;
     if (uil.failed || hb_resources()) return 0;
     if (uil.image) {
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         vkDestroyImageView(vk.device, swap_views[UI_VIEW], NULL), swap_views[UI_VIEW] = VK_NULL_HANDLE;
         vkDestroyImage(vk.device, uil.image, NULL), uil.image = VK_NULL_HANDLE;
         vkFreeMemory(vk.device, uil.mem, NULL), uil.mem = VK_NULL_HANDLE;
@@ -2335,7 +2375,7 @@ static int flash_setup(uint32_t w, uint32_t h, VkFormat format) {
     if (th < 1) th = 1;
     if (fl.image && fl.h == th && fl.format == format) return 1;
     if (fl.image) {
-        vkDeviceWaitIdle(vk.device);
+        vk_wait_idle();
         vkDestroyImage(vk.device, fl.image, NULL), vkFreeMemory(vk.device, fl.mem, NULL);
         vkDestroyBuffer(vk.device, fl.buf, NULL), vkFreeMemory(vk.device, fl.buf_mem, NULL);
         fl.image = VK_NULL_HANDLE, fl.pending = 0, fl.have = 0;
@@ -2480,20 +2520,21 @@ static void flash_collect(void) {
 static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int readback) {
     uint32_t w = r0.extent.width, h = r0.extent.height;
     int32_t sx = r0.offset.x, sy = r0.offset.y;
-    vkWaitForFences(vk.device, 1, &fence, VK_TRUE, UINT64_MAX);
+    CHECK(vkWaitForFences(vk.device, 1, &fence, VK_TRUE, UINT64_MAX));
     if (ov.state == 1) ov.state = 2;  /* the kept picture's read-back copy is done */
     flash_collect();
     uint32_t index;
     host_crumb("present: acquire", 0, 0);
     VkResult r = vkAcquireNextImageKHR(vk.device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &index);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-        swapchain_stale = 1;
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {  /* no image: index says nothing */
+        if (r == VK_ERROR_OUT_OF_DATE_KHR) swapchain_stale = 1;
+        else swap_fail("vkAcquireNextImageKHR", r);
         return -1;
     }
-    vkResetFences(vk.device, 1, &fence);
+    CHECK(vkResetFences(vk.device, 1, &fence));
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    vkBeginCommandBuffer(cmd, &bi);
+    CHECK(vkBeginCommandBuffer(cmd, &bi));
     if (layout == VK_IMAGE_LAYOUT_UNDEFINED) {
         barrier(src, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
         VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
@@ -2583,7 +2624,7 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
         dlssg_ui(VK_NULL_HANDLE, VK_NULL_HANDLE, swap_format, 0, 0);
     }
     barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_WRITE_BIT, 0);
-    vkEndCommandBuffer(cmd);
+    CHECK(vkEndCommandBuffer(cmd));
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1, .pWaitSemaphores = &acquired,
@@ -2594,7 +2635,11 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
                            .pImageIndices = &index};
     host_lock(&vk.queue_lock);
     host_crumb("present: submit", index, 0);
-    vkQueueSubmit(vk.queue, 1, &si, fence);
+    r = vkQueueSubmit(vk.queue, 1, &si, fence);
+    if (r != VK_SUCCESS) {  /* the fence would never come: the next present would wait for ever */
+        host_unlock(&vk.queue_lock);
+        gpu_fatal("vkQueueSubmit (present)", r);
+    }
     int64_t pt0 = host_now_ns();
     dlssg_present_begin(x0, y0, bw, bh, swap_format, nswap);  /* DLSS frame generation: the game's rectangle */
     int64_t pt1 = host_now_ns();
@@ -2607,6 +2652,7 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
                 (double)(pt1 - pt0) / 1e6, (double)(pt2 - pt1) / 1e6, (double)(host_now_ns() - pt2) / 1e6);
     host_unlock(&vk.queue_lock);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_stale = 1;
+    else if (r != VK_SUCCESS) swap_fail("vkQueuePresentKHR", r);
     if (readback) vkWaitForFences(vk.device, 1, &fence, VK_TRUE, UINT64_MAX);
     return 0;
 }
@@ -2671,9 +2717,7 @@ void window_present_image(VkImage image, VkFormat format, VkRect2D rect, uint64_
     if (swap_free != free_running() || swap_dlssg != dlssg_chosen()) swapchain_stale = 1;
     flash_n = n, flash_format = format;
     if (gpu_fg_switching()) {  /* frame generation is switching: the GPU finishes everything first (gpu_fg.h) */
-        host_lock(&vk.queue_lock);
-        vkDeviceWaitIdle(vk.device);
-        host_unlock(&vk.queue_lock);
+        vk_wait_idle();
     }
     if (!(swapchain_stale && create_swapchain(n)) && !frame_resources(w, h) &&
         !present_image(image, VK_IMAGE_LAYOUT_GENERAL, rect, shot) && shot) {

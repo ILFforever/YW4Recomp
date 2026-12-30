@@ -3,7 +3,7 @@
  *
  * Functions are global pointers named like the Vulkan functions (VK_NO_PROTOTYPES, so they
  * don't clash); window.c defines and loads them. One queue for everything; vkQueueSubmit
- * and vkQueuePresentKHR are called with vk.queue_lock held.
+ * and vkQueuePresentKHR are called with vk.queue_lock held, and vkDeviceWaitIdle uses the queue too: vk_wait_idle.
  */
 #ifndef YW4_VK_H
 #define YW4_VK_H
@@ -20,7 +20,7 @@
     X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceMemoryProperties) X(vkCreateDevice)          \
     X(vkGetDeviceProcAddr) X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceFeatures2)            \
     X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceFormatProperties)                                  \
-    X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkGetPhysicalDeviceMemoryProperties2)
+    X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkDestroySurfaceKHR) X(vkGetPhysicalDeviceMemoryProperties2)
 #define VK_DEVICE_FNS(X)                                                                                      \
     X(vkGetDeviceQueue) X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR)          \
     X(vkAcquireNextImageKHR) X(vkQueuePresentKHR) X(vkCreateCommandPool) X(vkAllocateCommandBuffers)         \
@@ -81,6 +81,9 @@ typedef struct {
 extern VkContext vk;
 
 /* A memory type index in `bits` with the properties `want`; UINT32_MAX if none. */
+/* vkDeviceWaitIdle with the queue lock held (don't call it with it held): no thread may use the queue meanwhile, and frame
+ * generation presents from its own. */
+void vk_wait_idle(void);
 uint32_t vk_memory_type(uint32_t bits, VkMemoryPropertyFlags want);
 
 #endif

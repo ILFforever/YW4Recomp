@@ -2338,9 +2338,7 @@ static void size_change_check(void) {
             /* frame generation: the last frame's depth and motion were tagged for Streamline until its present
              * (synchronous, gpu_present -> window_present_image, done by now) and FSR's work is on the queue too:
              * all of it finishes first, as when frame generation switches (window.c) */
-            host_lock(&vk.queue_lock);
-            vkDeviceWaitIdle(vk.device);
-            host_unlock(&vk.queue_lock);
+            vk_wait_idle();
         }
         int n = evict_resized_images();
         destroy_some(INT_MAX);
