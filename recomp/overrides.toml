@@ -1048,6 +1048,85 @@ symbol = "_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS
 native = "yw4_web_ShowOfflineHtmlPage"
 why = "starts the system's web applet on the game's own manual pages (an applet we don't have: the run stopped); here they open in the PC's browser from work/manual (tools/yw4/manual.py)"
 
+# nn::nfc: the Yo-kai Pad's Ark Scan reads the Ark toys; no NFC reader here (runtime/src/nfc.c, issue #52)
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc10InitializeEv"
+native = "yw4_nfc_Initialize"
+why = "opens the nfc:user service, which we don't have (the run stopped, #52): started without it (runtime/src/nfc.c)"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc8FinalizeEv"
+native = "yw4_nfc_Finalize"
+why = "the counterpart of nn::nfc::Initialize"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE"
+native = "yw4_nfc_AttachAvailabilityChangeEvent"
+why = "needs the nfc service: an event that is never signalled"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc11ListDevicesEPNS0_12DeviceHandleEPii"
+native = "yw4_nfc_ListDevices"
+why = "no NFC reader: the game shows its own message"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc14StartDetectionERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc13StopDetectionERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc22KeepPassThroughSessionERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc25ReleasePassThroughSessionERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc24SendCommandByPassThroughEPvPmRKNS0_12DeviceHandleEPKvmmNS_8TimeSpanE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc9GetNpadIdEPjRKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
+[[override]]
+module = "sdk"
+symbol = "_ZN2nn3nfc21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE"
+native = "yw4_nfc_no_device"
+why = "a call on an NFC reader: there is none"
+
 # nn::ssl: the game's internet (Online) menu starts it; no ssl service, no servers to reach (decision 0082)
 [[override]]
 module = "sdk"

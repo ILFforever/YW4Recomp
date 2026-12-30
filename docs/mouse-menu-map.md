@@ -23,7 +23,7 @@ do nothing.
 | 0 | Soulmates | 2 x 2 tile menu: Matching, Training, Custom Equip, Soul List (measured on work/mouse_map_proof/runJ_frame_004661.png: centres (440, 216), (840, 216), (440, 448), (840, 448); tiles about 328 x 200, so a 2 x 2 grid with dx 400, dy 232) | 0x14c0838 | 0x500ef853 (4 items) | not in screens[]: a click on a tile falls through to the Pad (run H); B closes it | work/mouse_map_proof/runC_frame_004631.png |
 | 1 | Slimey Mark | "Slimey Marks" list (Found card on the right) | 0x14c2348, list view class 0x14c20d0 | 0xff59842f, then 0x795f8b82 (10 items) | not in screens[] (screens[] "trophies" is vt 0x14c9658, a different class); click opens it, B closes it | work/mouse_map_proof/runC_frame_004961.png |
 | 2 | Ark Swap | message "The Ark Swap App isn't available right now." | 0x14bfa78 | 0x31092732, 0xf51efb06 | locked on this save; the message does not close on a right click (B) and no left click is taken | work/mouse_map_proof/runC_frame_005291.png |
-| 3 | Ark Scan | run I: not checked (see the note on the locked boxes; its click came under the Diary message) | ? | ? | ? | ? |
+| 3 | Ark Scan | locked by the story: message "The Ark Scan App isn't available right now."; unlocked: a notice (A), then the page opens and, with no NFC reader, says "NFC device not found." (A: back on the Pad; `runtime/src/nfc.c`, issue #52) | 0x14c3190 (yw::CMenuNfc) | ? | not checked | |
 | 4 | Treasure | "Treasure Photos" grid: 5 columns x 3 rows of photo cards on screen (Clue, Beginner Searcher, 30 cards in all, rows scroll) | 0x14c9488 | 0x14cc3aa3 (138 = 30), 0xafdaecc2 (lv 0x72299b9c80, vt 0x14c9210) | in screens[] as a 1 x 4 list: WRONG, it is a 5 x 3 grid; that is why only the Y axis works | work/mouse_map_proof/runH_frame_005350.png |
 
 Soulmates' "Soul List" (under the tile menu) and the rest of the tile menu: not reached yet.
@@ -87,7 +87,7 @@ positions on a screenshot before writing them (grid: `work/mouse_map_proof/runF_
 - Switch Moves page: which list the rows belong to (the equipment or the moves list), and which control takes the focus.
 - Trophies (page 2) rows: whether a click opens a detail page or only focuses the row.
 - Watch Skills characters: the focus index for each character (not measured yet; the characters fell through to the Pad).
-- Ark Scan and Ukiukipedia's inner lists: not reached (Ark Scan is a locked box most likely).
+- Ukiukipedia's inner lists: not reached.
 - Play Record: a stats page, no list.
 
 ## Notes from runs H to J
