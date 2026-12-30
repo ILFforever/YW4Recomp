@@ -21,6 +21,7 @@
 
 #include "bugreport.h"
 #include "savefs.h"
+#include "private_text.h"
 #include "settings.h"
 #include "version.h"
 #include "vk.h"
@@ -132,6 +133,17 @@ static void zip_file(Zip *z, const char *name, const char *path) {
     Buf b = {0};
     if (read_file(path, &b) == 0) zip_add(z, name, b.p, b.n);
     free(b.p);
+}
+
+/* a log or settings.ini, without the account name and the room codes */
+static void zip_text(Zip *z, const char *name, const char *path) {
+    Buf b = {0};
+    const char *account = getenv("USERNAME");
+    if (!account || !*account) account = getenv("USER");
+    size_t n = 0;
+    char *t = read_file(path, &b) == 0 ? private_text((const char *)b.p, b.n, account ? account : "", &n) : NULL;
+    if (t) zip_add(z, name, (const uint8_t *)t, n);
+    free(t), free(b.p);
 }
 
 /* every file under dir, as prefix/<path inside dir> */
@@ -272,8 +284,8 @@ int bugreport_save(const BugReport *r, char *path, size_t n) {
         free(bmp.p);
     }
     if (r->attach & BUG_ATTACH_LOG) {
-        if (yw4_log_path()[0]) zip_file(&z, "log.txt", yw4_log_path());
-        if (settings_file_name()[0]) zip_file(&z, "settings.ini", settings_file_name());
+        if (yw4_log_path()[0]) zip_text(&z, "log.txt", yw4_log_path());
+        if (settings_file_name()[0]) zip_text(&z, "settings.ini", settings_file_name());
     }
     if ((r->attach & BUG_ATTACH_SAVE) && savefs_root()[0]) zip_dir(&z, savefs_root(), "save", 0);
     zip_end(&z);

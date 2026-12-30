@@ -749,7 +749,7 @@ void settings_load(void) {
 #endif
                     n++;
                 }
-                fprintf(stderr, "yw4: settings: %s=%s (added by hand)\n", line, value);
+                fprintf(stderr, "yw4: settings: %s=%s (added by hand)\n", line, strcmp(line, "YW4_ROOM") ? value : "(hidden)");  /* a log gets shared */
             }
     }
     fclose(f);

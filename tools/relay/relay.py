@@ -305,7 +305,7 @@ class Client:
         relay = self.relay
         if kind == HELLO:
             self.code = p[:64].rstrip(b"\0").strip()  # case counts; "KEY " and "KEY" are the same room
-            self.log(f"hello, room code {self.code.decode(errors='replace')!r}")
+            self.log("hello, " + ("a private room" if self.code else "no room code"))
             relay.tokens[self.token] = self
             await self.send(HELLO, struct.pack("<I", PROTOCOL) + self.token)  # older games read the version only
         elif kind == PING:

@@ -116,6 +116,9 @@ static const char *room_code(void) {
     return e ? e : "";  /* private without a code yet: the public lobby too (the overlay says "Not set") */
 }
 
+/* for the log, which players share: whether there is a code, never the code */
+static const char *room_kind(void) { return room_code()[0] ? "a private room" : "no room code"; }
+
 int relay_enabled(void) { return target() != NULL; }
 
 void relay_choose(int on, int what) {
@@ -131,8 +134,8 @@ void relay_choose(int on, int what) {
     }
     host_unlock(&lock);
     const char *t = target();
-    fprintf(stderr, "yw4: relay: the menu chose %s: %s, room code \"%s\"\n", on ? "Online" : "Local",
-            t ? t : "no relay (alone in the room; set YW4_RELAY for a home-network one)", room_code());
+    fprintf(stderr, "yw4: relay: the menu chose %s: %s, %s\n", on ? "Online" : "Local",
+            t ? t : "no relay (alone in the room; set YW4_RELAY for a home-network one)", room_kind());
 }
 
 void relay_settings_changed(void) {
@@ -149,8 +152,8 @@ void relay_settings_changed(void) {
     host_unlock(&lock);
     if (was) {
         const char *t = target();
-        fprintf(stderr, "yw4: relay: settings changed, the next request connects to %s, room code \"%s\"\n",
-                t ? t : "no relay", room_code());
+        fprintf(stderr, "yw4: relay: settings changed, the next request connects to %s, %s\n",
+                t ? t : "no relay", room_kind());
     }
 }
 
@@ -430,7 +433,7 @@ static int connect_locked(void) {
         return -1;
     }
     if (host_thread_start(heartbeat, h, 1 << 15) != 0) free(h);
-    fprintf(stderr, "yw4: relay: connected to %s:%s, room code \"%s\"\n", host, port, code ? code : "");
+    fprintf(stderr, "yw4: relay: connected to %s:%s, %s\n", host, port, room_kind());
     return 0;
 }
 
