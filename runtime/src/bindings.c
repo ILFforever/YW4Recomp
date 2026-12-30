@@ -535,6 +535,9 @@ static const char *key_name(int scancode) {
     }
 }
 
+/* On the Controls page: the minus key by name, as "-" there is an empty slot */
+static const char *key_shown(int sc) { return sc == SDL_SCANCODE_MINUS ? "MINUS" : key_name(sc); }
+
 static const char *key_save_name(int sc) {
     switch (sc) {
     case MOUSE_BIND_LEFT: return "MOUSE_LEFT";
@@ -1634,7 +1637,7 @@ static void input_row(BindRow *r, int i) {
     r->group = inputs[i].group, r->name = inputs[i].name, r->id = inputs[i].id;
     host_lock(&sets_lock);  /* only this file's own helpers below: key_name, pad_label, also_used */
     for (int k = 0; k < BIND_KEYS; k++) {
-        snprintf(r->cells[k], BIND_NAME, "%s", key_name(bound[i].keys[k]));
+        snprintf(r->cells[k], BIND_NAME, "%s", key_shown(bound[i].keys[k]));
         r->conflict[k] = also_used(i, bound[i].keys[k], PAD_NONE) >= 0;
     }
     snprintf(r->cells[BIND_KEYS], BIND_NAME, "%s", pad_label(bound[i].pad));
@@ -1801,7 +1804,7 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
                  what, title);
     else if (o >= 0)
         snprintf(help, (size_t)help_size, "%s|%s ALSO PRESSES %s. BOTH WORK, BUT THE GAME SEES THEM TOGETHER.", what,
-                 col < BIND_KEYS ? key_name(key) : pad_label(pad), other);
+                 col < BIND_KEYS ? key_shown(key) : pad_label(pad), other);
     else
         snprintf(help, (size_t)help_size, "%s|ENTER OR A: CHANGE. DELETE OR X: CLEAR.%s", what,
                  in == RUN_INPUT && run_mode() == RUN_DEFAULT ? " DISABLED WHILE RUNNING MODE IS DEFAULT."
