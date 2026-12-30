@@ -89,3 +89,6 @@ start costs nothing measurable.
 ## Open
 
 - The old F1 panel stays in its own colours (its pixel font and look are separate).
+
+Found with YW1's copy of the overlay (2026-12-30): the key's name in the Controls views' info bar, seen only while a key is
+pointed at, was `snow` on `vsoft` (Happierre: 1.8). It is on `fill` now, as the rule above says.

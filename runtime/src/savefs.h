@@ -8,6 +8,8 @@
 
 #define YW4_PROGRAM_ID 0x010086C00AF7C000ull  /* Yo-kai Watch 4++ (CLAUDE.md) */
 
+void yw4_show_message(const char *text);   /* main.c: a window with a message; not in test runs */
+
 /* The folder all saves go under (yw4's third argument). 0 on success. */
 int savefs_init(const char *dir);
 /* The folder the saves are in (savefs_init's): the bug report copies it. */

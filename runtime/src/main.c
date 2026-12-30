@@ -19,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#include <windows.h>  /* MessageBoxA */
+#undef GPTR  /* ours: hle.h */
 #include <direct.h>  /* _chdir, _getcwd */
 #else
 #include <limits.h>
@@ -136,6 +138,17 @@ static const char *default_save_dir(void) {
         return NULL;
 #endif
     return buf;
+}
+
+/* For what the player has to know and the log alone would keep to itself. In front of the game's window too, which may be full
+ * screen. Not in test runs: nobody would close it. Any thread; waits for the OK. */
+void yw4_show_message(const char *text) {
+    if (getenv("YW4_REPLAY")) return;
+#ifdef _WIN32
+    MessageBoxA(NULL, text, "YW4 Recomp", MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+#else
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "YW4 Recomp", text, NULL);
+#endif
 }
 
 int main(int argc, char **argv) {

@@ -2319,7 +2319,7 @@ static void draw_controls_overview(const UiCanvas *c, float x0, float top, float
         ui_text_in(c, UI_GOTHIC_500, 16, x0 + 22, by, W - 44, bh, 0, "Point at a key, or press one, to see what it does.", ON_DARK);
     } else {
         float cw = ui_text_w(UI_GOTHIC_700, 16, hcap) + 24;
-        ui_box(c, x0 + 18, by + 13, cw, bh - 26, 8, VSOFT, 0, 0);
+        ui_box(c, x0 + 18, by + 13, cw, bh - 26, 8, FILL, 0, 0);
         ui_text_in(c, UI_GOTHIC_700, 16, x0 + 18, by + 13, cw, bh - 26, 1, hcap, SNOW);
         int move, sc = 0;
         const char *port = hcode > 0 ? kv_port(hcode) : NULL;
@@ -2701,7 +2701,7 @@ static void draw_controls_pad(const UiCanvas *c, const GameMenuInfo *in, float x
         const char *chip = pv_chip(hot, style);
         char keys[200];
         float cw = pv_chip_w(chip, 16) + 24, tx = x0 + 18 + cw + 16;
-        ui_box(c, x0 + 18, by + 13, cw, bh - 26, 8, VSOFT, 0, 0);
+        ui_box(c, x0 + 18, by + 13, cw, bh - 26, 8, FILL, 0, 0);
         pv_chip_text(c, x0 + 18, by + 13, cw, bh - 26, chip, 16, SNOW);
         ui_text_in(c, UI_GOTHIC_500, 17, tx, by, 0, bh, 0, lab[hot].n1, SNOW);
         tx += ui_text_w(UI_GOTHIC_500, 17, lab[hot].n1);

@@ -22,6 +22,8 @@ DRIVER = r"""
 #endif
 
 /* What savefs.c needs of the rest */
+static char said[2000];
+void yw4_show_message(const char *text) { snprintf(said, sizeof said, "%s", text); }
 uint64_t yw4_image_base;
 int yw4_replay_done;
 GuestFn yw4_lookup(uint64_t addr) { (void)addr; return NULL; }
@@ -86,7 +88,7 @@ int main(int argc, char **argv) {
     f->close(f->state);
     CloseHandle(h);
     uint32_t r = call(fs, 10, NULL, 0, 0, 0, NULL);
-    printf("commit %#x logged\n", r);
+    printf("commit %#x told %d\n", r, !!strstr(said, "couldn't save"));
     FILE *now = fopen(p, "rb");
     char text[16] = "";
     if (now) text[fread(text, 1, 15, now)] = 0, fclose(now);
@@ -114,7 +116,7 @@ class SaveFsTest(unittest.TestCase):
             self.assertEqual(got.returncode, 0, got.stderr)
             lines = ["make 0", "first 0"]
             if sys.platform == "win32":  # 0x3c02: not enough space
-                lines += ["write 0", "commit 0x3c02 logged", "now first"]
+                lines += ["write 0", "commit 0x3c02 told 1", "now first"]
             self.assertEqual(got.stdout.splitlines(), lines + ["third 0"], got.stderr)
             files = [p for p in (t / "save").rglob("*") if p.is_file()]
             self.assertEqual([p.name for p in files], ["head.yw"])  # no backup left behind

@@ -901,6 +901,10 @@ static void save_fs(Service *s, IpcRequest *req, IpcResponse *resp) {
             if (undone != -1) __atomic_store_n(&write_failed, 0, __ATOMIC_RELEASE);
             fprintf(stderr, "yw4: fs: this save FAILED (disk full or gone?); the last one %s\n",
                     !undone ? "is kept" : undone == -1 ? "comes back at the next start" : "had no backup and may be damaged");
+            yw4_show_message(undone == -2 ? "The game couldn't save: the disk may be full, or the save folder can't be reached.\n\n"
+                                            "Your last save may be damaged. Don't close the game: make room, then save again."
+                                          : "The game couldn't save: the disk may be full, or the save folder can't be reached.\n\n"
+                                            "Your last save is kept. Make room, then save again before you close the game.");
             resp->result = FS_NO_SPACE;
             return;
         }
@@ -958,6 +962,8 @@ uint32_t savefs_open(uint64_t program_id, const uint8_t uid[16], int create, Ser
     if (put_back < 0) {  /* going on would load the half save, and the next save would overwrite the good backup with it */
         fprintf(stderr, "yw4: fs: the last save didn't finish, and the one before it can't be put back yet: another program is "
                         "using the save files (a virus scan, OneDrive?). Nothing is lost: close it, then start the game again\n");
+        yw4_show_message("Your last save didn't finish, and the one before it can't be put back yet: another program is using the save files.\n\n"
+                         "Nothing is lost. Close programs that may use them (a virus scan, OneDrive), then start the game again.");
         yw4_exit(1, __FILE__, __LINE__);
     }
     if (put_back) fprintf(stderr, "yw4: fs: %d save file(s) back to the last finished save\n", put_back);
