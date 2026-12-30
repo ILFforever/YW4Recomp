@@ -354,6 +354,24 @@ def _resolve_deps(cfg: config.Config, args: argparse.Namespace, cc: str) -> _Bui
     return _BuildDeps(includes, feature_defs, sdl_libs, sdl_libdir, sdl, fsr, dlss, sl, xess)
 
 
+def compiler_changed(stamp: Path, objdir: Path, cc: str) -> bool:
+    """Linux: were the objects made by another compiler than `cc`? Then all are made again, so one game never holds two
+    compilers' code (launcher builds went from the system's compiler to ours, decision 0083). `stamp` names the objects'
+    compiler. Builds from before it: objects not made by Zig, when `cc` is ours; a build by hand keeps its own."""
+    if stamp.is_file():
+        return stamp.read_text().strip() != compiler_id(cc)
+    sample = next(iter(sorted(objdir.glob("rt_*.o"))), None)
+    return system.is_own(cc) and sample is not None and ZIG_MARK not in sample.read_bytes()
+
+
+# in every object our Zig makes (.comment); a distribution's Clang adds its own package's name after the number
+ZIG_MARK = f"clang version {deps.ZIG_CLANG}\0".encode()
+
+
+def compiler_id(cc: str) -> str:
+    return " ".join(map(str, ("zig" if system.is_own(cc) else "system", *(system.version_of(cc) or (cc,)))))
+
+
 def _plan_build(cfg: config.Config, objdir: Path, cc: str, feature_defs: list[str]) -> _BuildPlan | None:
     """Phase 2: decide which objects are stale and build Windows resources (returns None if windres fails)."""
     hdr = newest_header(cfg)
@@ -378,6 +396,10 @@ def _plan_build(cfg: config.Config, objdir: Path, cc: str, feature_defs: list[st
             digest.update(f.name.encode() + b"\0" + f.read_bytes())
     sources_now = digest.hexdigest()
     stale_features = stale_features or not source_stamp.exists() or source_stamp.read_text().strip() != sources_now
+    compiler_stamp = objdir / "compiler.txt"
+    new_compiler = sys.platform != "win32" and compiler_changed(compiler_stamp, objdir, cc)
+    if new_compiler:
+        print("the last build used another compiler: compiling everything again", flush=True)
     todo, objs = [], []
     for src in sources(cfg):
         rt = src.parent == RUNTIME / "src"
@@ -385,13 +407,13 @@ def _plan_build(cfg: config.Config, objdir: Path, cc: str, feature_defs: list[st
         obj = objdir / (("rt_" if rt else "musl_" if musl else "") + src.stem + ".o")
         objs.append(obj)
         dep = musl_hdr if musl else rt_hdr if rt else generated_header(cfg, src)
-        if not obj.exists() or obj.stat().st_mtime < max(src.stat().st_mtime, dep) or (stale_flags and not musl) or (stale_features and rt):
+        if not obj.exists() or obj.stat().st_mtime < max(src.stat().st_mtime, dep) or (stale_flags and not musl) or (stale_features and rt) or new_compiler:
             todo.append((src, obj))
     # small generated files, each its own object: a new commit or DLC table recompiles only them
     for gsrc in (version_source(cfg), dlc_source(cfg), wheel_icons_source(cfg)):
         gobj = objdir / (gsrc.stem + ".o")
         objs.append(gobj)
-        if not gobj.exists() or gobj.stat().st_mtime < gsrc.stat().st_mtime:
+        if new_compiler or not gobj.exists() or gobj.stat().st_mtime < gsrc.stat().st_mtime:
             todo.append((gsrc, gobj))
     # Windows resources: the application manifest (runtime/yw4.manifest: UTF-8 as the process's code page, so paths
     # with non-ASCII characters work), and the game's icon (decision 0048) only when tools.yw4.icon made it from the
@@ -422,7 +444,10 @@ def _plan_build(cfg: config.Config, objdir: Path, cc: str, feature_defs: list[st
             objs.append(res)
     else:
         res.unlink(missing_ok=True)
-    return _BuildPlan(todo, objs, ((stamp, flags_now), (feature_stamp, features_now), (source_stamp, sources_now)))
+    stamps = [(stamp, flags_now), (feature_stamp, features_now), (source_stamp, sources_now)]
+    if sys.platform != "win32":
+        stamps.append((compiler_stamp, compiler_id(cc)))
+    return _BuildPlan(todo, objs, tuple(stamps))
 
 
 def _compile_all(todo: list[tuple[Path, Path]], n_objs: int, objdir: Path, cc: str, includes: list[str],

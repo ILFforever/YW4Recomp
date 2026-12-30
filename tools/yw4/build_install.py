@@ -28,6 +28,11 @@ import os
 import shutil
 import subprocess
 import sys
+
+if sys.version_info < (3, 11, 4):  # before tomllib (3.11) and tarfile's filter (3.11.4): Linux has the system's Python
+    sys.exit(f"error: the build needs Python 3.11.4 or newer; this PC's python3 is {sys.version.split()[0]}. "
+             "Update your system, or install a newer Python as python3, then build again.")
+
 import tomllib
 from pathlib import Path
 
@@ -46,7 +51,7 @@ def steps(mode: str, toolchain: bool, linux_download: bool = False) -> list[dict
         out.append({"id": "tools", "label": "Downloading the compiler", "seconds": 30,
                     "parts": {"compiler": [0, 0.6, "Downloading the compiler", "bytes"],
                               "compilerunpack": [0.6, 1, "Unpacking the compiler", "bytes"]}})
-    elif sys.platform != "win32":  # Linux: the distribution's tools, else our own, downloaded (decisions 0071, 0083)
+    elif sys.platform != "win32":  # Linux: our own tools, downloaded once (decision 0083)
         out.append({"id": "tools", "label": "Getting the build tools" if linux_download else "Checking the build tools",
                     "seconds": 30 if linux_download else 1,
                     "parts": {"compiler": [0, 0.5, "Downloading the compiler", "bytes"],
@@ -284,7 +289,7 @@ def game_runtime_files(work: Path) -> list[str]:
 
 
 def tools(args: argparse.Namespace, cfg: config.Config) -> None:
-    """Windows: the compiler, downloaded. Linux: the system's tools, what it lacks downloaded (system.check); the
+    """Windows: the compiler, downloaded. Linux: the compiler and glslang, downloaded (system.check); the
     compiler goes to every later step through CC (recomp/check.py host_cc reads it first), a downloaded glslang
     through PATH."""
     if args.toolchain and sys.platform == "win32":
@@ -335,6 +340,8 @@ def main() -> int:
 
     cfg = config.load(require_exefs=False)
     windows_toolchain = bool(args.toolchain) and sys.platform == "win32"
+    if sys.platform != "win32":
+        system.use_own_tools(cfg)
     linux_download = sys.platform != "win32" and system.will_download(cfg, linux_tools_dir(args, cfg))
     plan = steps(args.mode, windows_toolchain, linux_download)
     say("@steps " + json.dumps(plan))

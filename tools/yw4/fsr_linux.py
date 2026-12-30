@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 from . import config, deps, progress
@@ -227,6 +228,16 @@ def generate_shaders(src: Path, sc: Path, glslang: str, shaders: Path) -> None:
     progress.report("fsrshaders", len(jobs), len(jobs))
 
 
+def static_cxx_runtime(cxx: str) -> bool:
+    """Can `cxx` put GCC's C++ runtime inside a library? Fedora has the static one in a package of its own
+    (libstdc++-static), which neither gcc-c++ nor clang brings: FSR's library failed to link there."""
+    with tempfile.TemporaryDirectory() as d:
+        test = Path(d) / "test.cpp"
+        test.write_text("#include <string>\nint size(int n) { return (int)std::string(n, 'x').size(); }\n")
+        return subprocess.run([cxx, "-shared", "-fPIC", str(test), "-o", str(Path(d) / "test.so"), "-static-libstdc++",
+                               "-static-libgcc"], capture_output=True).returncode == 0
+
+
 def build_library(src: Path, build: Path, shaders: Path, cxx: str, out: Path) -> None:
     sdk = src / "sdk"
     common = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden", "-w", "-include", str(PORT / "ffx_linux_compat.h"),
@@ -262,8 +273,10 @@ def build_library(src: Path, build: Path, shaders: Path, cxx: str, out: Path) ->
         exports = build / "exports.map"
         exports.write_text("{ global: ffx*; yw4*; local: *; };\n")
         runtime = [f"-Wl,--version-script={exports}"]
-    else:
+    elif static_cxx_runtime(cxx):
         runtime = ["-static-libstdc++", "-static-libgcc", "-Wl,--exclude-libs,ALL"]  # the C++ runtime inside, hidden
+    else:
+        runtime = ["-Wl,--exclude-libs,ALL"]  # the system's libstdc++.so.6: the library is only for the PC it is built on
     run([cxx, "-shared", "-o", str(out / "lib" / LIB), *objs, *(f"-Wl,--wrap={f}" for f in WRAPPED),
          *runtime, "-Wl,--no-undefined", "-pthread", "-lm"])
     shutil.rmtree(out / "include", ignore_errors=True)

@@ -2,27 +2,31 @@
 
     python -m tools.yw4.system [--tools DIR]
 
-On Windows the launcher downloads the compiler and ships its own tools (decision 0052). On Linux the build uses the
-distribution's own packages where it has them, as README.md "Building on Linux" lists them: a C compiler with #embed
-(Clang 19+ or GCC 15+), glslang, SDL3, and Python 3.11+ (this script's own). What the system lacks of the compiler
+The launcher downloads our own compiler and glslang on both systems (decisions 0052, 0083: tools/yw4/build_install.py
+sets YW4_OWN_TOOLS=1), so every player builds with the same ones. The rest is for builds by hand on Linux: they use the
+distribution's own packages where it has them, as README.md "Building on Linux" lists them: a C and C++ compiler with
+#embed (Clang 19+ or GCC 15+; tried on a small C++ program first, builds_cpp), glslang, SDL3, and Python 3.11+ (this script's own). What the system lacks of the compiler
 and glslang is downloaded instead (decision 0083: Zig and Khronos' glslang, tools/yw4/deps.py), so a read-only
 system such as Bazzite or SteamOS builds with nothing installed. SDL3 is the system's (pkg-config sdl3) or the
 launcher's own copy (YW4_SDL3_DIR), read directly, so pkg-config isn't needed either. check() raises one error
 naming whatever is still missing, with the install line for the common distributions, instead of a build that stops
 halfway with a compiler error.
 
-YW4_OWN_TOOLS=1 uses the downloaded compiler and glslang even where the system has its own (to test them).
+YW4_OWN_TOOLS=1 uses the downloaded compiler and glslang even where the system has its own; =0 lets a launcher's build
+use the system's.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from . import config, deps
@@ -63,23 +67,74 @@ def good(cc: str) -> bool:
     return bool(v) and v[1] >= (MIN_CLANG if v[0] == "clang" else MIN_GCC)
 
 
-def find_compiler(configured: str = "") -> str | None:
-    """The configured compiler if it is new enough, else the newest clang-NN / clang / gcc-NN / gcc on the PATH."""
+CPP_TEST = """#include <stdio.h>
+#include <string>
+int main(int argc, char **argv) { std::string s(argv[0]); s += "x"; return printf("%d%s", argc, s.c_str()) < 0; }
+"""
+
+
+@functools.lru_cache(maxsize=None)
+def builds_cpp(cc: str) -> bool:
+    """Does `cc` compile and link a small C++ program? The version alone doesn't say: Fedora and its relatives (Bazzite)
+    package gcc's C++ half (cc1plus, libstdc++'s headers) apart as gcc-c++, and with gcc alone the build compiled for 20
+    minutes and then stopped on the runtime's one C++ file (issue #53). The same half is needed for FSR's library (the
+    standard headers) and DLSS (-lstdc++). A system without the C library's headers fails here too."""
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "test.cpp"
+        src.write_text(CPP_TEST)
+        try:
+            return subprocess.run([cc, "-std=c++17", str(src), "-o", str(Path(d) / "test"), "-lstdc++"],
+                                  capture_output=True, timeout=120).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+
+def find_compiler(configured: str = "", no_cpp: list[str] | None = None) -> str | None:
+    """The configured compiler if it is new enough and builds C++, else the newest such clang-NN / clang / gcc-NN / gcc
+    on the PATH. Those new enough that can't build C++ are added to `no_cpp`."""
+    def usable(cc: str) -> bool:
+        if not good(cc):
+            return False
+        if not builds_cpp(cc):
+            if no_cpp is not None:
+                no_cpp.append(cc)
+            return False
+        return True
+
     if configured:
-        return configured if good(configured) else None
+        return configured if usable(configured) else None
     names = [f"clang-{n}" for n in range(30, MIN_CLANG - 1, -1)] + ["clang"]
     names += [f"gcc-{n}" for n in range(30, MIN_GCC - 1, -1)] + ["gcc"]
     for name in names:
         path = shutil.which(name)
-        if path and good(path):
+        if path and usable(path):
             return path
     return None
 
 
+GLSL_TEST = "#version 460\nlayout(local_size_x = 1) in;\nvoid main() {}\n"
+
+
+@functools.lru_cache(maxsize=None)
+def compiles_glsl(exe: str) -> bool:
+    """Does this glslang do what the build asks of it: Vulkan 1.3 (our own shaders) and -Os (FSR's; a glslang built
+    without the SPIR-V optimizer refuses it)?"""
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "test.comp"
+        src.write_text(GLSL_TEST)
+        try:
+            return subprocess.run([exe, "-V", "-Os", "--target-env", "vulkan1.3", "-o", str(Path(d) / "test.spv"), str(src)],
+                                  capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+
 def find_glslang(cfg: config.Config) -> str | None:
+    """The configured glslang, else the PATH's if it works (the one recomp/shader.py glslang() then takes)."""
     if cfg.glslang and cfg.glslang.is_file():
         return str(cfg.glslang)
-    return shutil.which("glslangValidator") or shutil.which("glslang")
+    exe = shutil.which("glslangValidator") or shutil.which("glslang")
+    return exe if exe and compiles_glsl(exe) else None
 
 
 def is_own(cc: str) -> bool:
@@ -118,12 +173,20 @@ def default_tools_dir(cfg: config.Config) -> Path:
     return cfg.work_dir / "deps" / "linux-tools"
 
 
-def own_forced() -> bool:
-    return os.environ.get("YW4_OWN_TOOLS") == "1"
-
-
 def can_download() -> bool:
     return platform.machine() in ("x86_64", "AMD64")
+
+
+def own_forced() -> bool:
+    """Our tools even where the system has its own: every launcher build (use_own_tools), or by hand to test them."""
+    return os.environ.get("YW4_OWN_TOOLS") == "1" and can_download()
+
+
+def use_own_tools(cfg: config.Config) -> None:
+    """A launcher's build uses our compiler and glslang, as on Windows (decision 0083, issue #53), unless the config names
+    a compiler (a launcher run from the repo) or the player set YW4_OWN_TOOLS (0: the system's, where they work)."""
+    if not cfg.cc:
+        os.environ.setdefault("YW4_OWN_TOOLS", "1")
 
 
 def will_download(cfg: config.Config, tools_dir: Path) -> bool:
@@ -142,14 +205,17 @@ def check(cfg: config.Config, tools_dir: Path | None = None) -> str:
     RuntimeError naming whatever is still missing and how to install it."""
     tools_dir = tools_dir or default_tools_dir(cfg)
     missing = []
-    cc = None if own_forced() else find_compiler(cfg.cc)
+    no_cpp: list[str] = []
+    cc = None if own_forced() else find_compiler(cfg.cc, no_cpp)
+    for c in no_cpp:
+        print(f"{c} can't build C++ programs (its C++ part isn't installed): not used", flush=True)
     if not cc and can_download():
         cc = str(deps.fetch_zig(tools_dir))
         if not good(cc):
             raise RuntimeError(f"the downloaded compiler ({cc}) doesn't run on this PC")
     if not cc:
-        missing.append(f"a C compiler: Clang {MIN_CLANG} or newer (or GCC {MIN_GCC} or newer)"
-                       + (f"; [tools] cc = {cfg.cc} is older or doesn't run" if cfg.cc else ""))
+        missing.append(f"a C and C++ compiler: Clang {MIN_CLANG} or newer (or GCC {MIN_GCC} or newer with g++)"
+                       + (f"; [tools] cc = {cfg.cc} is older, doesn't run or can't build C++" if cfg.cc else ""))
     if (own_forced() or not find_glslang(cfg)) and can_download():
         exe = deps.fetch_glslang_linux(tools_dir)
         os.environ["PATH"] = os.pathsep.join([str(exe.parent), os.environ.get("PATH", "")])

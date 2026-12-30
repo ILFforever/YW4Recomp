@@ -293,7 +293,8 @@ def fetch_toolchain(dest: Path) -> Path:
 # holding Clang and the C library's headers for every glibc version, so it builds on any distribution with nothing
 # installed; two small scripts (bin/zig-clang, bin/zig-clang++) run `zig cc` / `zig c++` and look like any other Clang
 # to the build. glslang: Khronos' Linux release of the version the Windows download ships (launcher/package.py).
-ZIG_VERSION = "0.17.1"  # Clang 22.1.8
+ZIG_VERSION = "0.17.1"
+ZIG_CLANG = "22.1.8"  # the Clang in it (recomp/build.py tells its objects by this)
 ZIG_NAME = f"zig-x86_64-linux-{ZIG_VERSION}"
 ZIG_URL = f"https://ziglang.org/download/{ZIG_VERSION}/{ZIG_NAME}.tar.xz"
 ZIG_SHA256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"

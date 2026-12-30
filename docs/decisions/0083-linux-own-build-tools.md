@@ -55,6 +55,32 @@ script does the same job: the library exports only `ffx*` and `yw4*`.
 
 `YW4_OWN_TOOLS=1` uses the downloaded tools even where the system has its own, to test them.
 
+**Has a compiler means: builds C++ (2026-12-31, issue #53).** The first version went by the compiler's version alone. A
+player on Bazzite had GCC without its C++ half (Fedora packages it apart, `gcc-c++`): 844 of 845 files compiled, then
+`gpu_dlssg.cpp` stopped on the missing `cc1plus`. `system.builds_cpp` now compiles and links a small C++ program with
+the standard library first; a compiler that can't is passed over, and with no other one ours is downloaded. Checked in
+a Fedora container: GCC 16 alone is refused, with `gcc-c++` it is used.
+
+The other packages were gone through the same day. glslang is tried on a small shader the same way
+(`system.compiles_glsl`). FSR's library had never linked with Fedora's own compilers: the static C++ runtime is a
+package of its own there (`libstdc++-static`), so without it the library now uses the system's `libstdc++.so.6`. A
+Python older than 3.11.4 stops with a message that says so. SDL3: the runtime uses nothing newer than 3.2.0.
+
+**Changed 2026-12-31: a launcher's build always uses our tools (owner).** The system's compiler was the default to leave
+working builds alone. Issue #53 and FSR on Fedora showed that "installed" doesn't mean "complete", and each
+distribution splits its packages differently. So Linux now does what Windows does (decision 0052): the first build
+downloads the compiler and glslang (63 MB, 385 MB unpacked), and every player builds with the same ones.
+`YW4_OWN_TOOLS=0` goes back to the system's. Builds by hand from the repo keep using the system's, with the
+checks above. Python is still the system's.
+
+Objects of two compilers are never mixed: `obj/compiler.txt` names the one they were made with, and another one
+compiles everything again. Builds from before that file are told apart by the compiler's name inside an object, so
+players who already had ours (Bazzite, SteamOS) don't recompile for this.
+
+Checked the same day in WSL (Ubuntu 24.04), with the launcher's settings: both downloads from our mirror (7 s), an
+object of the system's GCC left in place made everything compile again, the whole build 913 s on 16 threads with FSR
+and DLSS, a second build compiled nothing, and the game booted on Lavapipe to frame 450 and exited cleanly.
+
 ## Checked (2026-11-19)
 
 - WSL, Ubuntu 24.04, `YW4_OWN_TOOLS=1`, no `cc` or `glslang` in the config, SDL3 from a launcher-style folder (no
@@ -70,7 +96,7 @@ script does the same job: the library exports only `ffx*` and `yw4*`.
 
 ## Why not the alternatives
 
-- **Always our compiler, as on Windows.** That would give every player the same compiler, but it would change
+- **Always our compiler, as on Windows** (chosen after all on 2026-12-31, above). That would give every player the same compiler, but it would change
   working builds on Arch, Fedora and Debian for no gain to them. Kept for later if a distribution's compiler causes
   trouble.
 - **LLVM's official Clang release.** About 1 GB, and it brings no C library headers: a bare system still couldn't
@@ -82,6 +108,4 @@ script does the same job: the library exports only `ffx*` and `yw4*`.
 
 - Not tried on a real Bazzite or SteamOS PC yet: the container has the same missing pieces, but not the same GPU
   drivers or desktop.
-- Our copies on the `deps-mirror` release (tried first, as for the other downloads) are not uploaded yet, so the
-  official addresses are used.
 - A system without `libstdc++.so.6` builds without DLSS. None is known.

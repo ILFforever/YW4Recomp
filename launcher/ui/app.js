@@ -364,13 +364,13 @@ let bundled = false;
 if (invoke) invoke('builder_bundled').then((b) => { bundled = b; renderSwitches(); renderSummary(); });
 // What the install folder takes: the copied RomFS (8.5 GB) + ExeFS, the tools (1.5 GB) and build files (0.7 GB),
 // the game itself, and the downloads (target.toml [extracted], measured sizes: FSR 240 MB, DLSS + Streamline 325 MB)
-// Linux downloads no compiler: the system's builds (tools/yw4/system.py)
+// Linux: the compiler and glslang are 63 MB, 385 MB unpacked (decision 0083)
 // Linux (decision 0073): DLSS is NVIDIA's library alone (no Streamline: upscaling only); FSR is AMD's SDK source, built
 // on the PC in about a minute
 // Intel XeSS (decision 0089): Intel's SDK archive, 77 MB, Windows only
-const downloadMB = () => (bundled && !LINUX ? 182 : 0) + (options.fsr ? (LINUX ? 200 : 240) : 0) + (options.dlss ? (LINUX ? 60 : 325) : 0)
+const downloadMB = () => (bundled ? (LINUX ? 63 : 182) : 0) + (options.fsr ? (LINUX ? 200 : 240) : 0) + (options.dlss ? (LINUX ? 60 : 325) : 0)
   + (options.xess && !LINUX ? 77 : 0);
-const diskNeeded = () => (usingFound() && options.install === inst.install ? 0 : 8.5 * GB) + 2.4 * GB + (bundled && !LINUX ? 737 * 1024 ** 2 : 0) + downloadMB() * 1024 ** 2;
+const diskNeeded = () => (usingFound() && options.install === inst.install ? 0 : 8.5 * GB) + 2.4 * GB + (bundled ? (LINUX ? 385 : 737) * 1024 ** 2 : 0) + downloadMB() * 1024 ** 2;
 
 const SWITCHES = [
   { key: 'fsr', title: 'AMD FSR', note: () => `Upscaling and frame generation, any graphics card · about ${LINUX ? 200 : 240} MB` },
