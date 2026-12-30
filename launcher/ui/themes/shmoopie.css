@@ -14,12 +14,13 @@
   --gold-deep: #d98aa6;
   --gold-hi: #fde0ea;
   --gold-press: #f3b3c9;
+  --gold-ink: #3a1a2a;  /* text on primary buttons: the title-bar colour is too light for it */
   --cream: #fdf1f5;
   --white: #ffffff;
   --ok: #3f7a2e;
   --ok-bg: #e6f1e0;
-  --danger: #b3261e;
-  --danger-hi: #c9302a;
+  --danger: #9e1f18;
+  --danger-hi: #b3261e;
   --danger-press: #8e1c17;
   --select: #e0649a;      /* selected: outline, on-toggle, chosen radio (the heart pink) */
   --select-ink: var(--ink);  /* text on --select (the Mods tab's Used tag): this --select is too light for white */
@@ -28,6 +29,7 @@
   --bar-btn-hover: #d55d96;
   --bar-hover: #cc528d;
   --bar-ink: #fff4f7;
+  --step-ink: var(--bar-text);  /* the steps to come, on the title bar: its softer text is too faint here */
   --dot: #b8336f;
   --track: #f2c4d4;
   --ink-soft: #fbe3ec;

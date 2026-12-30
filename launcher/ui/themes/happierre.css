@@ -5,7 +5,7 @@
   --lilac-1: #fbf1c6;   /* hover, soft fills */
   --lilac-2: #efe0a0;   /* lines */
   --lilac-3: #c4a53a;   /* card and button outlines */
-  --violet: #8a6a10;    /* headings: dark gold */
+  --violet: #846510;    /* headings: dark gold */
   --violet-deep: #e8b923; /* title bar: his yellow */
   --violet-soft: #9bcf4a; /* the leaf green, a small accent */
   --ink: #2e2a14;       /* body text */
@@ -19,8 +19,8 @@
   --white: #ffffff;
   --ok: #3f7a2e;
   --ok-bg: #e6f1e0;
-  --danger: #b3261e;
-  --danger-hi: #c9302a;
+  --danger: #9e1f18;
+  --danger-hi: #b3261e;
   --danger-press: #8e1c17;
   --select: #e8b923;      /* selected: outline, on-toggle, chosen radio (his yellow) */
   --select-ink: var(--ink);  /* text on --select (the Mods tab's Used tag): this --select is too light for white */
@@ -29,8 +29,11 @@
   --bar-btn-hover: #e8b923;
   --bar-hover: #e0b02a;
   --bar-ink: #2e2a14;
+  --bar-text: #2e2a14;  /* text on the title bar: dark (white on his yellow can't be read) */
   --dot: #e8b923;
   --track: #efe0a0;
+  --step-now: #fffbe6;    /* the current step: cream, his gold vanished on the gold bar */
+  --toggle-off: #ddd3ac;  /* a switch that is off: paler than --lilac-3, which looked switched on */
   --ink-soft: #f8f0c4;
   --ink-art: #fffdf2;
   --ink-welcome: #f8f0c4;

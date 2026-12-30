@@ -12,7 +12,7 @@
 
 /* the built-in look: the overlay's design colours (gamemenu.c's before themes) and the HUD's (hud_style.c) */
 static const Theme recomp = {
-    .ink = 0x2b2338, .night = 0x2a1b4c, .title = 0x2a1b4c, .plum = 0x3e2a6e, .fill = 0x3e2a6e, .teal = 0x1e9aa6, .paper = 0xf8f4fc, .gold = 0xe3be5c, .ring = 0xe3be5c, .line = 0xe2d5ef,
+    .ink = 0x2b2338, .night = 0x2a1b4c, .title = 0x2a1b4c, .plum = 0x3e2a6e, .fill = 0x3e2a6e, .teal = 0x177f8a, .paper = 0xf8f4fc, .gold = 0xe3be5c, .ring = 0xe3be5c, .line = 0xe2d5ef,
     .white = 0xffffff, .snow = 0xfdfcfe, .lilac = 0xd9cdea, .on_dark = 0xd9cdea, .muted = 0x605673, .wine = 0x8c1f3f, .wine_ink = 0x8c1f3f,
     .shade = 0x160e26, .soft = 0xefe7f7, .edge = 0xc6b2da, .tag = 0xe8dff4, .vsoft = 0x5b4691, .on_gold = 0x2a1b4c,
     .pop_deep = 0x2b1a4d, .pop_gold = 0xe1b75c, .pop_white = 0xfdfcff, .pop_ink = 0x231e33, .pop_lilac = 0xf8f5fd,
@@ -198,6 +198,15 @@ static int load_file(const char *path, Theme *t, char *name, size_t nn) {
             if (parse_colour(q + 1, &c)) *(uint32_t *)((char *)t + roles[r].at) = c;
             break;
         }
+    }
+    /* A light title bar (Happierre's yellow, 2026-12-30): night is also text on the page and the fill under white text
+     * here, and white on it had a contrast of 1.8. A dark brown of the same hue instead, with light text on it. */
+    double deep[3];
+    to_oklch(t->night, deep);
+    if (deep[0] > 0.65) {
+        double c = deep[1] < 0.06 ? deep[1] : 0.06;
+        t->night = t->pop_deep = t->hud_card = oklch(0.31, c, deep[2]);
+        t->on_dark = t->hud_label = oklch(0.91, c * 0.6, deep[2]);
     }
     if (t->title == UNSET) t->title = t->night;
     if (t->snow == UNSET) t->snow = t->white;

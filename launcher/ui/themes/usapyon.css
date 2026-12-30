@@ -14,12 +14,13 @@
   --gold-deep: #c99a2b;
   --gold-hi: #fbe59a;
   --gold-press: #e8c44e;
+  --gold-ink: #1a2a3a;  /* text on primary buttons: the title-bar colour is too light for it */
   --cream: #f4f8fd;
   --white: #ffffff;
   --ok: #3f7a2e;
   --ok-bg: #e6f1e0;
-  --danger: #b3261e;
-  --danger-hi: #c9302a;
+  --danger: #9e1f18;
+  --danger-hi: #b3261e;
   --danger-press: #8e1c17;
   --select: #f2b630;      /* selected: outline, on-toggle, chosen radio (the helmet yellow) */
   --select-ink: var(--ink);  /* text on --select (the Mods tab's Used tag): this --select is too light for white */
@@ -28,6 +29,7 @@
   --bar-btn-hover: #5290c4;
   --bar-hover: #3a78a8;
   --bar-ink: #f2f7fd;
+  --step-ink: var(--bar-text);  /* the steps to come, on the title bar: its softer text is too faint here */
   --dot: #2f6f9a;
   --track: #c3d8ee;
   --ink-soft: #e0ecf8;

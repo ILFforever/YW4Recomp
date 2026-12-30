@@ -18,8 +18,8 @@
   --white: #ffffff;
   --ok: #3f7a2e;
   --ok-bg: #e6f1e0;
-  --danger: #b3261e;
-  --danger-hi: #c9302a;
+  --danger: #9e1f18;
+  --danger-hi: #b3261e;
   --danger-press: #8e1c17;
   --select: #e9a92b;      /* selected: outline, on-toggle, chosen radio (the stripe yellow) */
   --select-ink: var(--ink);  /* text on --select (the Mods tab's Used tag): this --select is too light for white */

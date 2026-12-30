@@ -9,7 +9,7 @@
   --violet-deep: #5a3d1c; /* title bar */
   --violet-soft: #9a6b32;
   --ink: #3a2a14;       /* body text */
-  --ink-2: #7a6546;     /* secondary text */
+  --ink-2: #756041;     /* secondary text */
   --gold: #f0d27a;      /* primary buttons: his tan */
   --gold-deep: #c79a3b;
   --gold-hi: #f8e4a0;
@@ -18,10 +18,10 @@
   --white: #ffffff;
   --ok: #3f7a2e;
   --ok-bg: #e6f1e0;
-  --danger: #b3261e;
-  --danger-hi: #c9302a;
+  --danger: #9e1f18;
+  --danger-hi: #b3261e;
   --danger-press: #8e1c17;
-  --select: #2f9aa6;      /* selected: outline, on-toggle, chosen radio (the scarf teal) */
+  --select: #38a8b5;      /* selected: outline, on-toggle, chosen radio (the scarf teal) */
   --select-ink: var(--ink);  /* text on --select (the Mods tab's Used tag): this --select is too light for white */
   --bar: rgb(90 61 28 / .92);
   --bar-btn: #6e4b23;

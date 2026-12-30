@@ -65,6 +65,22 @@ text's contrast against the pixels behind it: in dark mode all of it is at least
 gold, 3.6) and the New Game slot list, which copies the game's own Diary colours. The launcher's pages were not looked
 at after the change. Found on the way, not changed: in light mode Happierre has yellow text on white (contrast 1.8).
 
+## Light themes: readable text (2026-12-30)
+
+Nine of the ten theme files had text under a contrast of 4.5 (3 for large text) in light mode. Causes and fixes:
+
+- **One colour, two jobs.** `--violet-deep` is the title bar and, in the game, also text on the page. Happierre's is
+  yellow. The launcher has `--bar-text` for text on the bar; the game takes a dark brown of the same hue when a
+  theme's bar is light (`theme.c` `load_file`).
+- **Fixed greys on a theme's bar.** The setup steps' colours now come from the theme (`--step-ink`, `--step-line`,
+  `--step-done-text`, `--step-now`).
+- **The selection colour as text** (Settings' subheadings): now `--ink-2`.
+- Small shifts: Jibanyan's red, the delete red, Komasan's and Komajiro's secondary text and selection, the game's teal
+  keys. `--gold-ink` is set where the bar's colour was too light for a gold button's text.
+
+Measured after: the launcher's 11 screens, 11 themes, light and dark, none under. The game's menus: only the selected
+Exit game in dark Happierre (4.28), and the Diary's slot list, which copies the game's own colours.
+
 ## Why not build them in
 
 Built in, a new theme needs a rebuild of the game, and the two lists drift apart. Reading about ten small files at
