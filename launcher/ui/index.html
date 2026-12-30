@@ -365,7 +365,7 @@
   </main>
 
   <!-- Settings › Cheats › Manage (design canvas https://claude.ai/artifact/XcwzdE1gju4aNQJgxgE2e5, launcher boards):
-       cheats that only the launcher can set (none yet), then the ones the game's menu switches too, written to the
+       cheats that only the launcher can set, then the ones the game's menu switches too, written to the
        game's settings.ini; every switch locked while the game runs -->
   <main class="screen setup" data-screen="cheats" hidden>
     <div class="setup-body settings-body">
@@ -389,8 +389,9 @@
         <div class="settings-col">
         <section class="card">
           <h2>Launcher only (needs game restart)</h2>
-          <div class="switch-row off-limits">
-            <span><b>None yet</b></span>
+          <div class="switch-row">
+            <span><b>Post-game prizes</b><small>The Crank-a-kai's after-story Yo-kai, souls and items, from the start.</small></span>
+            <button class="toggle" type="button" role="switch" aria-label="Post-game prizes" data-cheat="YW4_CHEAT_PRIZES"></button>
           </div>
         </section>
         </div>

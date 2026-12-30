@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "host.h"
+#include "crankprizes.h"
 #include "diaryrows.h"
 #include "modmerge.h"
 
@@ -865,7 +866,7 @@ static File *tree_file(Dir *root, const char *path) {
             File *f = calloc(1, sizeof *f);
             File **nf = realloc(d->files, sizeof *d->files * (size_t)(d->nfiles + 1));
             if (!f || !nf) yw4_exit(3, __FILE__, __LINE__);
-            f->name = name, f->path = dup_str("(made in memory: the Diary's stacked rows)"), f->parent = d;
+            f->name = name, f->path = dup_str("(made in memory at start)"), f->parent = d;
             d->files = nf, d->files[d->nfiles++] = f;
             qsort(d->files, (size_t)d->nfiles, sizeof *d->files, by_file_name);
             return f;
@@ -1013,6 +1014,15 @@ static void diary_save_hint(Dir *root) {
     fprintf(stderr, "yw4: diary save hint: %d of %d system texts\n", done, np);
 }
 
+/* The "Post-game prizes" cheat (crankprizes.h): the Crank-a-kai's prize table, changed the same way. */
+static void crank_prizes(Dir *root) {
+    if (!crankprizes_enabled()) return;
+    static const char *const path[1] = {CRANKPRIZES_TABLE};
+    static const Change change[1] = {crankprizes_unlock};
+    int freed = memory_patch(root, "post-game prizes", path, change, 1, 0);
+    fprintf(stderr, "yw4: cheat: post-game prizes %s\n", freed ? "on" : "not on, the prize table is as it was");
+}
+
 int romfs_open(const char *dir) {
     Dir *root = scan(dir, "", NULL, 0);
     if (!root) {
@@ -1022,6 +1032,7 @@ int romfs_open(const char *dir) {
     apply_mods(root);
     diary_rows(root);
     diary_save_hint(root);
+    crank_prizes(root);
     build(&game, root, dir);
     game_root = root;
     return 0;
