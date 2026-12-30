@@ -835,8 +835,8 @@ def _run_bindings_driver(case: unittest.TestCase, name: str, main_body: str) -> 
                         f"-I{check.REPO / 'third_party' / 'vulkan' / 'include'}",
                         *POSIX, *sdl_flags,
                         "-o", str(exe), str(src), *sdl_libs], check=True, capture_output=True)
-        got = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
-        case.assertEqual(got.returncode, 0)
+        got = subprocess.run([str(exe)], capture_output=True, text=True)
+        case.assertEqual(got.returncode, 0, got.stdout[-3000:])
 
 
 class HidVibrationTest(unittest.TestCase):
@@ -937,6 +937,70 @@ int main(void) {
 }
 """
         _run_bindings_driver(self, "toggle", main_body)
+
+    def test_every_binding_survives_a_restart(self):
+        """Each key and each button of a controller, bound, saved, and read back as at the next start (issue #50)."""
+        main_body = r"""
+static void restart(char *out, size_t n) {  /* what bindings_save writes, read by a game that has just started */
+    static FILE *f;
+    if (!f) f = tmpfile();
+    rewind(f), bindings_save(f);
+    size_t wrote = (size_t)ftell(f);
+    rewind(f);
+    if (wrote >= n || fread(out, 1, wrote, f) != wrote) exit(90);
+    out[wrote] = 0;
+    reset();
+    battle_set_known = battle_from_file = keys_version = file_keys = file_run = hints_migrated = 0;
+    char line[256];
+    for (const char *p = out; *p; p += strcspn(p, "\n") + 1) {
+        snprintf(line, sizeof line, "%.*s", (int)strcspn(p, "\n"), p);
+        char *eq = strchr(line, '=');
+        if (line[0] == '#' || !eq) continue;
+        *eq = 0, bindings_load_line(line, eq + 1);
+    }
+    sets_ready();
+}
+static char text[16384];
+static int keys_back(int set, int i, int k, int sc) {
+    sets[set][i].keys[k] = sc;
+    restart(text, sizeof text);
+    if (sets[set][i].keys[k] == sc) return 1;
+    printf("set %d %s key %d: scancode %d (%s) came back as %d\n", set, inputs[i].id, k + 1, sc, key_name(sc), sets[set][i].keys[k]);
+    return 0;
+}
+static int pad_back(int set, int i, int pad) {
+    sets[set][i].pad = pad;
+    restart(text, sizeof text);
+    if (sets[set][i].pad == pad) return 1;
+    printf("set %d %s: pad %d (%s) came back as %d\n", set, inputs[i].id, pad, pad_name(pad), sets[set][i].pad);
+    return 0;
+}
+int main(void) {
+    int bad = 0;
+    sets_ready();
+    for (int set = 0; set < NSETS; set++)
+        for (int i = 0; i < NINPUTS; i++) {
+            for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++) bad += !pad_back(set, i, b);
+            for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT * 2; a++)
+                if (a / 2 < SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a & 1) bad += !pad_back(set, i, AXIS(a / 2, a & 1));
+            for (int b = 0; b < 4; b++) bad += !pad_back(set, i, PAD_FACE + b);
+            bad += !pad_back(set, i, PAD_NONE);
+            for (int k = 0; k < BIND_KEYS; k++) bad += !keys_back(set, i, k, SDL_SCANCODE_MINUS) + !keys_back(set, i, k, 0);
+        }
+    for (int k = 0; k < BIND_KEYS; k++)
+        for (int sc = 1; sc < SDL_SCANCODE_COUNT; sc++) bad += !keys_back(SET_FIELD, IN_X, k, sc) + !keys_back(SET_BATTLE, IN_RS_UP, k, sc);
+    for (int set = 0; set < NSETS; set++)
+        for (int p = 0; p < BMOUSE_PARTS; p++)
+            for (int i = -1; i < NINPUTS; i++) {
+                mouse_map[set][p] = i;
+                restart(text, sizeof text);
+                if (mouse_map[set][p] != i) printf("mouse %d %s\n", set, mouse_save[p]), bad++;
+            }
+    printf("%d lost\n", bad);
+    return bad != 0;
+}
+"""
+        _run_bindings_driver(self, "restart", main_body)
 
 
 class BattleScrollTest(unittest.TestCase):

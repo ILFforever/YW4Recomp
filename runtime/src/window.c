@@ -3616,8 +3616,8 @@ static void panel_pad_button(SDL_GamepadButton button) {
         gamemenu_toggle(), yw4_hid_note_key("MENU");
         return;
     }
-    if (button == SDL_GAMEPAD_BUTTON_MISC1) {  /* the DualSense's mic button: the HUD */
-        window_hud_toggle();
+    if (button == SDL_GAMEPAD_BUTTON_MISC1) {  /* the DualSense's mic button: the HUD, saved as F3's */
+        window_hud_toggle(), settings_save();
         return;
     }
     if (gamemenu_open() && !settings_legacy_open()) {  /* the overlay's side panel */

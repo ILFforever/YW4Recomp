@@ -408,6 +408,9 @@ static const struct {
     {SDL_GAMEPAD_BUTTON_MISC1, "SHARE"}, {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "R PADDLE 1"},
     {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "L PADDLE 1"}, {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "R PADDLE 2"},
     {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "L PADDLE 2"}, {SDL_GAMEPAD_BUTTON_TOUCHPAD, "TOUCHPAD"},
+    /* extra buttons some pads have: one missing here was saved as "?", which reads as none */
+    {SDL_GAMEPAD_BUTTON_MISC2, "MISC 2"}, {SDL_GAMEPAD_BUTTON_MISC3, "MISC 3"}, {SDL_GAMEPAD_BUTTON_MISC4, "MISC 4"},
+    {SDL_GAMEPAD_BUTTON_MISC5, "MISC 5"}, {SDL_GAMEPAD_BUTTON_MISC6, "MISC 6"},
     {AXIS(SDL_GAMEPAD_AXIS_LEFTX, 0), "L STICK LEFT"}, {AXIS(SDL_GAMEPAD_AXIS_LEFTX, 1), "L STICK RIGHT"},
     {AXIS(SDL_GAMEPAD_AXIS_LEFTY, 0), "L STICK UP"}, {AXIS(SDL_GAMEPAD_AXIS_LEFTY, 1), "L STICK DOWN"},
     {AXIS(SDL_GAMEPAD_AXIS_RIGHTX, 0), "R STICK LEFT"}, {AXIS(SDL_GAMEPAD_AXIS_RIGHTX, 1), "R STICK RIGHT"},
@@ -541,7 +544,15 @@ static const char *key_save_name(int sc) {
     case MOUSE_BIND_X2: return "MOUSE_5";
     case MOUSE_BIND_WHEEL_UP: return "WHEEL_UP";
     case MOUSE_BIND_WHEEL_DOWN: return "WHEEL_DOWN";
-    default: return key_name(sc);
+    default: {
+        /* a key without a name, one whose name is another key's, and the minus key, whose name is the "-" that stands for no
+         * key here: by number, or the binding was gone at the next start */
+        static char number[24];  /* settings_save writes one file at a time */
+        const char *n = key_name(sc);
+        if (!sc || (strcmp(n, "-") && SDL_GetScancodeFromName(n) == (SDL_Scancode)sc)) return n;
+        snprintf(number, sizeof number, "SCANCODE_%d", sc);
+        return number;
+    }
     }
 }
 
@@ -554,6 +565,8 @@ static int key_from_name(const char *name) {
     if (!strcmp(name, "MOUSE_5") || !strcmp(name, "MOUSE 5")) return MOUSE_BIND_X2;
     if (!strcmp(name, "WHEEL_UP") || !strcmp(name, "WHEEL UP")) return MOUSE_BIND_WHEEL_UP;
     if (!strcmp(name, "WHEEL_DOWN") || !strcmp(name, "WHEEL DOWN")) return MOUSE_BIND_WHEEL_DOWN;
+    int sc = 0;
+    if (sscanf(name, "SCANCODE_%d", &sc) == 1) return sc > 0 && sc < SDL_SCANCODE_COUNT ? sc : 0;
     return (int)SDL_GetScancodeFromName(name);
 }
 

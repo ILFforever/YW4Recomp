@@ -56,6 +56,9 @@ int game_ini_load(void) {
         *eq = 0;
         const char *value = eq + 1;
         if (getenv(line)) continue;  /* the environment wins */
+        /* the launcher wrote this line into some installs: the default anyway, but as part of the environment it won over the
+         * player's saved choice, and rumble turned off came back at every start */
+        if (!strcmp(line, "YW4_RUMBLE") && !strcmp(value, "1")) continue;
         char full[2200];
         if (is_path(line) && *value && !is_absolute(value) && strcmp(value, "none") != 0) {
             snprintf(full, sizeof full, "%s%s", base ? base : "", value);
