@@ -269,11 +269,23 @@ static void migrate_target_keys(void) {
     }
 }
 
+/* The first defaults (before 2026-10-27) went by the Switch's positions (A on the right button): in a file from then those
+ * become the controller's own A, B, X, Y. Files since 2026-11-01 have battle keys, and there EAST is what the player chose, or
+ * battles' own Y on WEST: turned into names at every start, they moved to other buttons (issue #50). */
+static unsigned old_places;  /* the exploring set's face inputs the file has on their old default */
+static void migrate_places(void) {
+    if (!battle_from_file)
+        for (int i = 0; i < 4; i++)
+            if (old_places & 1u << i) sets[SET_FIELD][i].pad = PAD_FACE + i;
+    old_places = 0;
+}
+
 /* After the settings file: a battle set it didn't have gets the battle set's starting keys. */
 static void sets_ready(void) {
     ready();
     migrate_hints();
     migrate_target_keys();
+    migrate_places();
     if (!battle_set_known) {
         battle_starting_set();
         battle_set_known = 1;
@@ -1859,10 +1871,8 @@ int bindings_load_line(const char *name, const char *value) {
         snprintf(want, sizeof want, "PAD_%s", inputs[i].id);
         if (!strcmp(name, want)) {
             b[i].pad = pad_from_name(value);
-            /* the first defaults went by the Switch's positions (A on the right button): those become the
-             * controller's own A, B, X, Y */
             static const char *const old[4] = {"EAST", "SOUTH", "NORTH", "WEST"};
-            if (i < 4 && !strcmp(value, old[i])) b[i].pad = PAD_FACE + i;
+            if (set == SET_FIELD && i < 4 && !strcmp(value, old[i])) old_places |= 1u << i;  /* migrate_places */
             return 1;
         }
     }

@@ -734,9 +734,11 @@ void settings_load(void) {
         for (int i = 0; i < NSETTINGS; i++)  /* only the panel's settings, and never over the environment */
             if (!strcmp(line, setting(i)->env) && !getenv(line)) set_env(line, value), n++;
         n += bindings_load_line(line, value);
-        if ((!strcmp(line, "YW4_THEME") || !strcmp(line, "YW4_WINDOW_SIZE") || !strcmp(line, "YW4_KEYBOARD")) &&
-            !getenv(line))
-            set_env(line, value), n++;
+        /* what write_settings adds to the panel's rows: a name missing here is saved but lost at the next start (issue #50) */
+        static const char *const more[] = {"YW4_THEME", "YW4_WINDOW_SIZE", "YW4_KEYBOARD", "YW4_HUD", "YW4_HUD_CORNER",
+                                           "YW4_HUD_PARTS"};
+        for (size_t i = 0; i < sizeof more / sizeof *more; i++)
+            if (!strcmp(line, more[i]) && !getenv(line)) set_env(line, value), n++;
         for (int i = 0; i < BY_HAND; i++)
             if (!strcmp(line, by_hand[i])) {
                 snprintf(by_hand_value[i], sizeof by_hand_value[i], "%s", value);
