@@ -2145,10 +2145,9 @@ static int kv_mask_names(uint32_t m, char *out, size_t n, int *move, int *shortc
 static float key_cell(const UiCanvas *c, float x, float y, float h, const char *cell, uint32_t rgb) {
     int minus = !strcmp(cell, "MINUS"), mark = cell[0] > ' ' && cell[0] < 0x7f && !cell[1] && !isalnum((unsigned char)cell[0]);
     if (!minus && (!mark || cell[0] == '-')) return cell_text(c, x, y, h, cell, rgb);
-    const float w = 30, kh = 26, ky = y + (h - kh) / 2 - 1;
+    const float w = 30, kh = 26, ky = y + (h - kh) / 2;
     if (c) {
-        ui_box(c, x, ky + 3, w, kh, 7, EDGE, 0, 0);  /* the key's side, below its top */
-        ui_box(c, x, ky, w, kh, 7, WHITE, 1.5f, EDGE);
+        ui_box(c, x, ky, w, kh, 7, WHITE, 2, LINE);  /* flat, as the Keyboard view's keys */
         ui_text_in(c, UI_GOTHIC_700, 17, x, ky, w, kh, 1, minus ? "\xe2\x88\x92" : cell, rgb);  /* − */
     }
     return w + 3;  /* off the comma after it */
