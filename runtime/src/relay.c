@@ -15,15 +15,20 @@
 typedef SOCKET RSock;
 #define RBAD INVALID_SOCKET
 #define rclose closesocket
+#define rpoll WSAPoll
 #else
+#include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int RSock;
 #define RBAD (-1)
 #define rclose close
+#define rpoll poll
 #endif
 
 #include "host.h"
@@ -35,6 +40,7 @@ static HostLock lock = HOST_LOCK_INIT;      /* the connection and the answer slo
 static HostLock send_lock = HOST_LOCK_INIT; /* whole frames out */
 static HostCond answered = HOST_COND_INIT;
 static RSock sock = RBAD;
+static RSock open_sock = RBAD;              /* the one frames may go to (send_lock): its reader takes it back before closing it */
 static unsigned generation;                 /* +1 per connection: the reader of an old one stops */
 static int server_protocol;                 /* the relay's, from its hello's answer (0 until it comes) */
 static int64_t last_rx;                     /* when a frame last came from the relay (host_now_ns) */
@@ -121,17 +127,31 @@ static const char *room_kind(void) { return room_code()[0] ? "a private room" : 
 
 int relay_enabled(void) { return target() != NULL; }
 
+/* Ends a connection from another thread: its recv() and a send() that waits for room fail. Not closed yet (its reader does that). */
+static void hang_up(RSock s) {
+#ifdef _WIN32
+    shutdown(s, SD_BOTH);
+    CancelIoEx((HANDLE)s, NULL);  /* on Windows a waiting send() doesn't notice the shutdown */
+#else
+    shutdown(s, SHUT_RDWR);
+#endif
+}
+
+/* The connection is over for us, and the next request makes a new one (lock held). Its readers close it, without reporting a
+ * lost room: closed here, their next recv() could be from whatever got its number. */
+static void drop_locked(void) {
+    generation++;
+    hang_up(sock);
+    sock = usock = RBAD;
+    __atomic_store_n(&udp_ok, 0, __ATOMIC_RELEASE);
+    host_cond_broadcast(&answered);
+}
+
 void relay_choose(int on, int what) {
     host_lock(&lock);
     int changed = on != online || (on && what != activity);
     online = on, activity = what;
-    if (changed && sock != RBAD) {  /* open to the other server: the next request connects to this one */
-        generation++;               /* its reader ends without reporting a lost room */
-        rclose(sock);
-        sock = RBAD;
-        if (usock != RBAD) rclose(usock), usock = RBAD;
-        host_cond_broadcast(&answered);
-    }
+    if (changed && sock != RBAD) drop_locked();  /* open to the other server: the next request connects to this one */
     host_unlock(&lock);
     const char *t = target();
     fprintf(stderr, "yw4: relay: the menu chose %s: %s, %s\n", on ? "Online" : "Local",
@@ -142,13 +162,7 @@ void relay_settings_changed(void) {
     if (ldn_in_room()) return;
     host_lock(&lock);
     int was = sock != RBAD;
-    if (was) {  /* as relay_choose: its reader ends without reporting a lost room */
-        generation++;
-        rclose(sock);
-        sock = RBAD;
-        if (usock != RBAD) rclose(usock), usock = RBAD;
-        host_cond_broadcast(&answered);
-    }
+    if (was) drop_locked();
     host_unlock(&lock);
     if (was) {
         const char *t = target();
@@ -166,24 +180,41 @@ static int read_all(RSock s, uint8_t *p, size_t n) {
     return 0;
 }
 
-/* one frame from two pieces (a header and a payload), sent whole under send_lock */
-static int write_frame2(RSock s, uint8_t type, const void *a, size_t an, const void *b, size_t bn) {
+/* one frame from two pieces (a header and a payload), sent whole; send_lock held */
+static int write_locked(RSock s, uint8_t type, const void *a, size_t an, const void *b, size_t bn) {
     uint8_t head[5];
     uint32_t len = (uint32_t)(an + bn) + 1;
     memcpy(head, &len, 4);
     head[4] = type;
     const struct { const void *p; size_t n; } parts[3] = {{head, 5}, {a, an}, {b, bn}};
-    host_lock(&send_lock);
-    int ok = 1;
+    int ok = s == open_sock;
     for (int i = 0; ok && i < 3; i++)
         for (size_t done = 0; ok && done < parts[i].n;) {
             int r = send(s, (const char *)parts[i].p + done, (int)(parts[i].n - done), 0);
             if (r <= 0) ok = 0; else done += (size_t)r;
         }
-    host_unlock(&send_lock);
     return ok ? 0 : -1;
 }
+static int write_frame2(RSock s, uint8_t type, const void *a, size_t an, const void *b, size_t bn) {
+    host_lock(&send_lock);
+    int r = write_locked(s, type, a, an, b, bn);
+    host_unlock(&send_lock);
+    return r;
+}
 static int write_frame(RSock s, uint8_t type, const void *p, size_t n) { return write_frame2(s, type, p, n, NULL, 0); }
+
+/* The heartbeat's PING, only if it can go right now. With a relay that vanished, the game's thread waits in send() for room (it
+ * has send_lock): waiting for it here kept the heartbeat from ever seeing the silence, and the game stood still until TCP gave up. */
+static void write_ping(RSock s) {
+    if (!host_trylock(&send_lock)) return;
+#ifdef _WIN32
+    WSAPOLLFD p = {.fd = s, .events = POLLOUT};
+#else
+    struct pollfd p = {.fd = s, .events = POLLOUT};
+#endif
+    if (rpoll(&p, 1, 0) > 0) write_locked(s, RELAY_PING, NULL, 0, NULL, 0);
+    host_unlock(&send_lock);
+}
 
 typedef struct { RSock s; unsigned gen; } Reader;
 
@@ -267,7 +298,11 @@ static void udp_start(unsigned gen, const uint8_t *token) {
     usock = u;
     __atomic_store_n(&udp_ok, 0, __ATOMIC_RELEASE);
     a->s = u, a->gen = gen;
-    host_thread_start(udp_reader, a, 1 << 16);
+    if (host_thread_start(udp_reader, a, 1 << 16)) {
+        free(a);
+        rclose(u);
+        usock = RBAD;
+    }
     udp_bind_locked();
     host_unlock(&lock);
 }
@@ -316,8 +351,9 @@ static void reader(void *arg) {
     host_lock(&lock);
     int current = r.gen == generation;
     if (current) {
-        rclose(sock);
         sock = RBAD;
+        usock = RBAD;  /* its reader closes it; the next connection makes its own */
+        __atomic_store_n(&udp_ok, 0, __ATOMIC_RELEASE);
         host_cond_broadcast(&answered);  /* a waiting request gives up */
     }
     host_unlock(&lock);
@@ -325,6 +361,12 @@ static void reader(void *arg) {
         fprintf(stderr, "yw4: relay: connection lost\n");
         ldn_relay_closed(6);  /* SignalLost */
     }
+    /* Closed here only, once nobody can be sending: its number is free for any other file or connection after that */
+    hang_up(r.s);
+    host_lock(&send_lock);
+    if (open_sock == r.s) open_sock = RBAD;
+    rclose(r.s);
+    host_unlock(&send_lock);
 }
 
 /* The heartbeat (protocol 2, 2026-11-20): a PING every 3 s, which the relay answers; it drops a game silent for 15 s
@@ -343,14 +385,10 @@ static void heartbeat(void *arg) {
             if (quiet > 12000000000LL) {
                 fprintf(stderr, "yw4: relay: nothing from the relay for %lld s: the connection is gone\n",
                         (long long)(quiet / 1000000000));
-#ifdef _WIN32
-                shutdown(r.s, SD_BOTH);  /* the reader's recv fails: the usual "connection lost" */
-#else
-                shutdown(r.s, SHUT_RDWR);
-#endif
+                hang_up(r.s);  /* the reader's recv fails: the usual "connection lost" */
                 current = 0;
             } else {
-                write_frame(r.s, RELAY_PING, NULL, 0);
+                write_ping(r.s);
                 udp_bind_locked();  /* keeps the home router's UDP mapping open; the answer says UDP still works */
                 if (__atomic_load_n(&udp_ok, __ATOMIC_ACQUIRE) &&
                     host_now_ns() - __atomic_load_n(&udp_rx, __ATOMIC_ACQUIRE) > 10000000000LL) {
@@ -374,6 +412,45 @@ static void net_start(void) {
 #endif
 }
 
+/* connect() for at most 5 s (the system tries for 20 s to over two minutes, with the game and the overlay waiting) */
+static int connect_soon(RSock s, const struct sockaddr *a, int n) {
+#ifdef _WIN32
+    u_long on = 1, off = 0;
+    ioctlsocket(s, FIONBIO, &on);
+    int bad = connect(s, a, n) != 0;
+    if (bad && WSAGetLastError() == WSAEWOULDBLOCK) {
+        fd_set done, failed;  /* not WSAPoll: before Windows 10 2004 it doesn't tell of a refused connection */
+        struct timeval to = {5, 0};
+        FD_ZERO(&done);
+        FD_ZERO(&failed);
+        FD_SET(s, &done);
+        FD_SET(s, &failed);
+        bad = select(0, NULL, &done, &failed, &to) <= 0 || !FD_ISSET(s, &done);
+    }
+    ioctlsocket(s, FIONBIO, &off);
+#else
+    int flags = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    int bad = connect(s, a, (socklen_t)n) != 0;
+    if (bad && errno == EINPROGRESS) {
+        struct pollfd p = {.fd = s, .events = POLLOUT};
+        int e = -1;
+        socklen_t en = sizeof e;
+        bad = poll(&p, 1, 5000) <= 0 || getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &en) || e;
+    }
+    fcntl(s, F_SETFL, flags);
+#endif
+    return bad ? -1 : 0;
+}
+
+/* A connection that got no reader */
+static void close_unused(RSock s) {
+    host_lock(&send_lock);
+    open_sock = RBAD;
+    rclose(s);
+    host_unlock(&send_lock);
+}
+
 /* the connection, made on first use; lock held */
 static int connect_locked(void) {
     if (sock != RBAD) return 0;
@@ -392,7 +469,7 @@ static int connect_locked(void) {
     RSock s = RBAD;
     for (struct addrinfo *a = res; a && s == RBAD; a = a->ai_next) {
         s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (s != RBAD && connect(s, a->ai_addr, (int)a->ai_addrlen)) {
+        if (s != RBAD && connect_soon(s, a->ai_addr, (int)a->ai_addrlen)) {
             rclose(s);
             s = RBAD;
         } else if (s != RBAD && a->ai_addrlen <= sizeof peer) {
@@ -410,14 +487,18 @@ static int connect_locked(void) {
     uint8_t room[64] = {0};
     const char *code = room_code();
     memcpy(room, code, strlen(code) < 64 ? strlen(code) : 64);
-    if (write_frame(s, RELAY_HELLO, room, sizeof room)) {
-        rclose(s);
+    host_lock(&send_lock);
+    open_sock = s;
+    int refused = write_locked(s, RELAY_HELLO, room, sizeof room, NULL, 0);
+    host_unlock(&send_lock);
+    if (refused) {
+        close_unused(s);
         return -1;
     }
     Reader *r = malloc(sizeof *r), *h = malloc(sizeof *h);  /* each thread frees its own */
     if (!r || !h) {
         free(r), free(h);
-        rclose(s);
+        close_unused(s);
         return -1;
     }
     sock = s;
@@ -428,7 +509,7 @@ static int connect_locked(void) {
     *h = *r;
     if (host_thread_start(reader, r, 1 << 16) != 0) {
         free(r), free(h);
-        rclose(s);
+        close_unused(s);
         sock = RBAD;
         return -1;
     }
@@ -510,7 +591,7 @@ static int ping_once(const char *addr) {
     if (lookup(host, port, SOCK_STREAM, &res)) return -2;
     RSock s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     int ms = -2;
-    if (s != RBAD && !connect(s, res->ai_addr, (int)res->ai_addrlen)) {
+    if (s != RBAD && !connect_soon(s, res->ai_addr, (int)res->ai_addrlen)) {
 #ifdef _WIN32
         DWORD to = 3000;
 #else
@@ -519,9 +600,9 @@ static int ping_once(const char *addr) {
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof to);
         int one = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
-        uint8_t room[64] = "ping", ans[9];
+        uint8_t hello[5 + 64] = {65, 0, 0, 0, RELAY_HELLO, 'p', 'i', 'n', 'g'}, ans[9];  /* not the game's own connection (open_sock) */
         int64_t t0 = host_now_ns();
-        if (!write_frame(s, RELAY_HELLO, room, sizeof room) && !read_all(s, ans, sizeof ans) && ans[4] == RELAY_HELLO)
+        if (send(s, (const char *)hello, sizeof hello, 0) == sizeof hello && !read_all(s, ans, sizeof ans) && ans[4] == RELAY_HELLO)
             ms = (int)((host_now_ns() - t0 + 500000) / 1000000);
     }
     if (s != RBAD) rclose(s);

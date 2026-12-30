@@ -160,6 +160,19 @@ static void make_network(const uint8_t *nc, const uint8_t *sc, const uint8_t *uc
     memcpy(security_param + 16, network + 0x10, 16);
 }
 
+/* A room as another player's game (or anything that talks to the relay) made it: the counts and lengths the game's own code
+ * trusts, as the Switch's service only ever gives them out. Too long advertise data was copied past the game's buffer. */
+static void check_network(uint8_t *info) {
+    uint8_t *ldn = info + 0x50;
+    if (info[0x26] > 0x20) info[0x26] = 0x20;  /* the SSID's length */
+    if (ldn[0x16] > 8) ldn[0x16] = 8;          /* most nodes */
+    if (ldn[0x17] > 8) ldn[0x17] = 8;          /* nodes now */
+    for (int i = 0; i < 8; i++) ldn[0x18 + 0x40 * i + 0xC + 0x20] = 0;  /* a name's end */
+    uint16_t n;
+    memcpy(&n, ldn + 0x21A, 2);
+    if (n > 0x180) n = 0x180, memcpy(ldn + 0x21A, &n, 2);
+}
+
 /* the network we just made, opened on the relay (lock held): its node table and our address come back. Without
  * a relay, or if it can't be reached, the network stays on this PC alone. */
 static void host_on_relay(void) {
@@ -174,6 +187,7 @@ static void host_on_relay(void) {
     uint32_t a;
     memcpy(&a, ans, 4);
     memcpy(network, ans + 4, 0x480);
+    check_network(network);
     __atomic_store_n(&my_addr, a, __ATOMIC_RELEASE);
     via_relay = 1;
     LOG("  room open on the relay\n");
@@ -368,8 +382,10 @@ static void scan(CPUState *c, const char *name) {
         if (n >= 4) {
             uint32_t total;
             memcpy(&total, ans, 4);
-            for (uint32_t i = 0; i < total && found < cap && 4 + (i + 1) * 0x480 <= (uint32_t)n; i++)
+            for (uint32_t i = 0; i < total && found < cap && 4 + (i + 1) * 0x480 <= (uint32_t)n; i++) {
+                check_network(ans + 4 + 0x480 * i);
                 memcpy((uint8_t *)GPTR(c->x[0]) + 0x480 * (size_t)found++, ans + 4 + 0x480 * i, 0x480);
+            }
         }
         host_unlock(&scan_lock);
         LOG("  %d room(s) found on the relay\n", found);
@@ -400,6 +416,7 @@ static uint32_t join(const uint8_t *session, const uint8_t *user, int version) {
         uint32_t a;
         memcpy(&a, ans + 1, 4);
         memcpy(network, ans + 5, 0x480);
+        check_network(network);
         memcpy(security_param, network + 0x50, 16);
         memcpy(security_param + 16, network + 0x10, 16);
         memcpy(net_config, network, 0x10);
@@ -497,6 +514,7 @@ void ldn_relay_netinfo(const uint8_t *info) {
     host_lock(&lock);
     if (via_relay && (state == ST_AP_CREATED || state == ST_STATION_CONNECTED)) {
         memcpy(network, info, 0x480);
+        check_network(network);
         LOG("the room changed: %u player(s)\n", network[0x50 + 0x17]);
         if (state_event) yw4_event_signal_from_host(state_event);
     }

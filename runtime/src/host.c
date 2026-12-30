@@ -544,7 +544,13 @@ void host_cond_wait(HostCond *c, HostLock *l, int64_t timeout_ns) {
     int64_t ns = ts.tv_nsec + timeout_ns % 1000000000;
     ts.tv_sec += (time_t)(timeout_ns / 1000000000 + ns / 1000000000);
     ts.tv_nsec = (long)(ns % 1000000000);
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 30)
+    /* the clock said here: a condition made with HOST_COND_INIT counts by the wall clock, where this time is long past, and
+     * every wait on it came back at once */
+    pthread_cond_clockwait(c, l, CLOCK_MONOTONIC, &ts);
+#else
     pthread_cond_timedwait(c, l, &ts);
+#endif
 }
 
 typedef struct {
@@ -693,6 +699,9 @@ void host_install_crash_handler(void (*report)(const char *, uint64_t, uint64_t)
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
+    /* Writing to a connection the other side closed (the relay's, or the terminal behind the log) is an error to handle, not
+     * the end of the game */
+    signal(SIGPIPE, SIG_IGN);
 }
 
 void host_timer_init(void) {}
