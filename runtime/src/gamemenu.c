@@ -2141,14 +2141,16 @@ static int kv_mask_names(uint32_t m, char *out, size_t n, int *move, int *shortc
 }
 
 /* A key's cell in the Controls table. A key that is only a mark (- , . ; and so on) is drawn as a key: as bare text it is lost
- * between the names, and "-" is an empty slot. Draws (c not NULL) or measures, as cell_text. */
-static float key_cell(const UiCanvas *c, float x, float y, float h, const char *cell, uint32_t rgb) {
-    int minus = !strcmp(cell, "MINUS"), mark = cell[0] > ' ' && cell[0] < 0x7f && !cell[1] && !isalnum((unsigned char)cell[0]);
-    if (!minus && (!mark || cell[0] == '-')) return cell_text(c, x, y, h, cell, rgb);
+ * between the names, and "-" is an empty slot. */
+static int key_mark(const char *cell) {
+    return !strcmp(cell, "MINUS") || (cell[0] > ' ' && cell[0] < 0x7f && !cell[1] && cell[0] != '-' && !isalnum((unsigned char)cell[0]));
+}
+/* Draws (c not NULL) or measures, as cell_text. chosen: the key itself is gold, with nothing around it. */
+static float key_cell(const UiCanvas *c, float x, float y, float h, const char *cell, uint32_t rgb, int chosen) {
     const float w = 30, kh = 26, ky = y + (h - kh) / 2;
     if (c) {
-        ui_box(c, x, ky, w, kh, 7, WHITE, 2, LINE);  /* flat, as the Keyboard view's keys */
-        ui_text_in(c, UI_GOTHIC_700, 17, x, ky, w, kh, 1, minus ? "\xe2\x88\x92" : cell, rgb);  /* − */
+        ui_box(c, x, ky, w, kh, 7, chosen ? GOLD : WHITE, 2, chosen ? GOLD : LINE);  /* flat, as the Keyboard view's keys */
+        ui_text_in(c, UI_GOTHIC_700, 17, x, ky, w, kh, 1, !strcmp(cell, "MINUS") ? "\xe2\x88\x92" : cell, rgb);  /* − */
     }
     return w + 3;  /* off the comma after it */
 }
@@ -3069,18 +3071,22 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
         for (int k = 0; k < 3; k++) {
             float kx = k < 2 ? x + cw[0] + 22 : x + cw[0] + cw[1] + 22;
             if (k == 1) {  /* after the first key: "E, Enter" */
-                kx += key_cell(NULL, kx, y, rh, r->cells[0], 0);
+                kx += key_mark(r->cells[0]) ? key_cell(NULL, kx, y, rh, r->cells[0], 0, 0) : cell_text(NULL, kx, y, rh, r->cells[0], 0);
                 ui_text_in(c, UI_GOTHIC_500, 17, kx, y, 0, rh, 0, ",", MUTED);
                 kx += ui_text_w(UI_GOTHIC_500, 17, ", ") + 6;
             }
             const char *cell = r->cells[k];
             if (on && col == k && bindings_capturing()) cell = "PRESS...";
-            float (*draw)(const UiCanvas *, float, float, float, const char *, uint32_t) = k < 2 ? key_cell : cell_text;
-            float tw = draw(NULL, kx, y, rh, cell, 0);
+            int mark = k < 2 && key_mark(cell), chosen = on && col == k && !r->disabled;
+            uint32_t ink = r->disabled ? MUTED : r->conflict[k] ? WINE_INK : !strcmp(r->cells[k], "-") ? MUTED : INK;
+            float tw = mark ? key_cell(NULL, kx, y, rh, cell, 0, 0) : cell_text(NULL, kx, y, rh, cell, 0);
             hit_add(kx - 10, y, tw + 20, rh, HIT_BIND, i, k);
-            if (on && col == k && !r->disabled) ui_box(c, kx - 10, y + 8, tw + 20, rh - 16, 8, GOLD, 0, 0);
-            draw(c, kx, y, rh, cell,
-                      r->disabled ? MUTED : r->conflict[k] ? WINE_INK : !strcmp(r->cells[k], "-") ? MUTED : INK);
+            if (mark) {
+                key_cell(c, kx, y, rh, cell, ink, chosen);
+                continue;
+            }
+            if (chosen) ui_box(c, kx - 10, y + 8, tw + 20, rh - 16, 8, GOLD, 0, 0);
+            cell_text(c, kx, y, rh, cell, ink);
         }
     }
     /* "WHAT IT IS|HOW TO CHANGE IT" (bindings.h BIND_HELP_SPLIT); a game input's first part is empty: its actions,
