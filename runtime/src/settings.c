@@ -736,7 +736,7 @@ void settings_load(void) {
         n += bindings_load_line(line, value);
         /* what write_settings adds to the panel's rows: a name missing here is saved but lost at the next start (issue #50) */
         static const char *const more[] = {"YW4_THEME", "YW4_WINDOW_SIZE", "YW4_KEYBOARD", "YW4_HUD", "YW4_HUD_CORNER",
-                                           "YW4_HUD_PARTS"};
+                                           "YW4_HUD_PARTS", "YW4_CHEAT_PRIZES"};
         for (size_t i = 0; i < sizeof more / sizeof *more; i++)
             if (!strcmp(line, more[i]) && !getenv(line)) set_env(line, value), n++;
         for (int i = 0; i < BY_HAND; i++)
@@ -839,6 +839,8 @@ static void write_settings(FILE *f) {
     if (ww && wh) fprintf(f, "YW4_WINDOW_SIZE=%dx%d\n", ww, wh);
     const char *kb = getenv("YW4_KEYBOARD");  /* the name keyboard's last language (gamemenu.c) */
     if (kb && *kb) fprintf(f, "YW4_KEYBOARD=%s\n", kb);
+    const char *prizes = getenv("YW4_CHEAT_PRIZES");  /* a cheat only the launcher switches (crankprizes.h) */
+    if (prizes && *prizes) fprintf(f, "YW4_CHEAT_PRIZES=%s\n", prizes);
     for (int i = 0; i < BY_HAND; i++)  /* the lines added by hand, as they were */
         if (by_hand_value[i][0]) fprintf(f, "%s=%s\n", by_hand[i], by_hand_value[i]);
     bindings_save(f);

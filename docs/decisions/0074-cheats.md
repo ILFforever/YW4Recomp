@@ -4,7 +4,7 @@
 state: accepted
 date: 2026-11-15
 replaces: none
-code: runtime/src/cheats.c, runtime/src/cheats.h, runtime/src/settings.c, runtime/src/gamemenu.c, recomp/overrides.toml, launcher/ui/app.js, launcher/ui/index.html, launcher/src-tauri/src/ready.rs
+code: runtime/src/cheats.c, runtime/src/cheats.h, runtime/src/crankprizes.c, runtime/src/romfs.c, runtime/src/settings.c, runtime/src/gamemenu.c, recomp/overrides.toml, launcher/ui/app.js, launcher/ui/index.html, launcher/src-tauri/src/ready.rs
 -->
 
 Status: accepted. The crank cheat was checked in the owner's play (late-game save, 2026-11-15): the count stayed at
@@ -71,6 +71,45 @@ on.
 Tested in the owner's play, 2026-11-17: with the cheat on, two cranks (Crank-a-Coin, One-Star) took 0 coins; after
 it was turned off, the next crank took one. The switch is read at every call, so it changes while the game runs.
 
+## Post-game prizes
+
+Added 2026-12-30 (`YW4_CHEAT_PRIZES`): the Crank-a-kai gives the prizes it keeps for after the main story from the
+start.
+
+**What holds them back.** Each prize in `capsule_config.cfg.bin` is an entry `CPSL_PRIZE_TABLE_INFO_DATA`: prize id,
+weight, two more values, and a condition (a string) or the int 0 for none. The conditions are expressions in base64.
+In 129 of the 1,237 entries it is `GetGlobalBitFlag(0x2cb86a25) == 1`, a flag that chapter 10's script sets after the
+final scenes. They are 8 Yo-kai (Arachnus, Azure Dragon, Insomni, Kyubi, Shirokuma, Tamamo, Toadal Dude, Venoct; 56
+entries), souls (61) and 2 items (12), spread over the machines and coins.
+
+**The cheat** (`runtime/src/crankprizes.c`) writes the int 0 over that condition and nothing else: 129 bytes of the
+table change and its size stays. Prizes that wait for a chapter or a side quest keep their conditions. It is done as
+the Diary's rows are (decision 0078): in memory at start, from the player's own copy, after the mods. So no game data
+is in the repo, a mod's changes to the table are kept, and turning it off leaves nothing behind. A table with no such
+condition, as a mod that unlocks everything makes, is left alone and the log says so.
+
+More prizes in a machine means a smaller share for each of the others, as after the story.
+
+**Launcher only.** The table is changed before the game runs, so a switch while playing would do nothing until the next
+start. It is the first cheat in the launcher's "needs game restart" list; the game only carries its line over when it
+rewrites settings.ini.
+
+**Not setting the flag itself.** Going by the game's scripts and tables (not tried in play), the same flag also opens a
+post-game map whose way back needs chapter 10 finished, and puts the final battle's rematch where the story's own
+battle is. It decides shops, map items and battle drops too.
+
+**Tested.**
+
+- `RomfsTest.test_post_game_prizes`, on a made-up table: only that condition goes, a mod's copy keeps its other
+  changes, and `YW4_CHEATS=0` or no such condition leaves everything as it was.
+- `romfs_open` on the real 2.2.0 `gamedata.cpk` and `cpk_list`, alone and with the English patch and another mod: one
+  list entry changes, and the table is byte for byte the one of a loose-file mod with the same edit.
+- That mod was played on 2.5.0 (2026-12-29, chapter 2, Special Coins): 11 cranks gave Kyubi and Azure Dragon among
+  others. Worked out from the save's random numbers, the same 11 give neither with the game's own table.
+
+**Not tested:** this code in the running game, and the launcher's switch end to end (the page was only looked at in a
+browser, where the switch sends the right key).
+
 ## Where the switch is
 
 The owner chose option B of the design canvas (<https://claude.ai/artifact/XcwzdE1gju4aNQJgxgE2e5>): a **Cheats**
@@ -84,7 +123,7 @@ acts whatever the settings file says.
 The card's **Manage** button opens **Manage cheats** (owner, 2026-11-15): "Toggleable in game" lists the cheats the
 game's page also switches, read from and written to the game's settings.ini (the same `YW4_CHEAT_CRANK` line, so the
 last change wins; `ready.rs` `game_cheats` / `set_game_cheat`, which write only the known cheat lines); "Launcher
-only (needs game restart)" is for cheats that can't change while playing (none yet). While any `yw4` runs, its
+only (needs game restart)" is for cheats that can't change while playing (Post-game prizes). While any `yw4` runs, its
 switches are locked (the game rewrites the file as it plays); the page looks every 2 s, so a game started from a
 shortcut locks it too.
 

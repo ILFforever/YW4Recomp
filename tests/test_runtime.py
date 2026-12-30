@@ -321,7 +321,8 @@ class RomfsTest(unittest.TestCase):
             # host.c: romfs.c's own lock around file reads and yw4_exit (every exit names its source line)
             subprocess.run([check.host_cc(), "-std=c11", "-O1", "-Wall", *POSIX, f"-I{RUNTIME / 'src'}", "-o", str(exe),
                             str(t / "drv.c"), str(RUNTIME / "src" / "romfs.c"), str(RUNTIME / "src" / "modmerge.c"),
-                            str(RUNTIME / "src" / "diaryrows.c"), str(RUNTIME / "src" / "host.c"),
+                            str(RUNTIME / "src" / "diaryrows.c"), str(RUNTIME / "src" / "crankprizes.c"),
+                            str(RUNTIME / "src" / "host.c"),
                             "-pthread", *(["-lwinmm"] if sys.platform == "win32" else [])],
                            check=True, capture_output=True)
             subprocess.run([str(exe), str(root), str(t / "image.bin")], capture_output=True, check=True)
@@ -378,7 +379,8 @@ class RomfsTest(unittest.TestCase):
             exe = t / "romfs.exe"
             subprocess.run([check.host_cc(), "-std=c11", "-O1", "-Wall", *POSIX, f"-I{RUNTIME / 'src'}", "-o", str(exe),
                             str(t / "drv.c"), str(RUNTIME / "src" / "romfs.c"), str(RUNTIME / "src" / "modmerge.c"),
-                            str(RUNTIME / "src" / "diaryrows.c"), str(RUNTIME / "src" / "host.c"),
+                            str(RUNTIME / "src" / "diaryrows.c"), str(RUNTIME / "src" / "crankprizes.c"),
+                            str(RUNTIME / "src" / "host.c"),
                             "-pthread", *(["-lwinmm"] if sys.platform == "win32" else [])],
                            check=True, capture_output=True)
             r = subprocess.run([str(exe), str(t / "romfs"), str(t / "image.bin")], capture_output=True, text=True,
@@ -431,7 +433,8 @@ class RomfsTest(unittest.TestCase):
                 (t / path).write_bytes(data)
             (t / "drv.c").write_text(ROMFS_DRIVER)
             (t / "clash.c").write_text(drv_clash)
-            srcs = [str(RUNTIME / "src" / n) for n in ("romfs.c", "modmerge.c", "diaryrows.c", "host.c")]
+            names = ("romfs.c", "modmerge.c", "diaryrows.c", "crankprizes.c", "host.c")
+            srcs = [str(RUNTIME / "src" / n) for n in names]
             libs = ["-pthread", *(["-lwinmm"] if sys.platform == "win32" else [])]
             for drv, exe in (("drv.c", "romfs.exe"), ("clash.c", "clash.exe")):
                 subprocess.run([check.host_cc(), "-std=c11", "-O1", "-Wall", *POSIX, f"-I{RUNTIME / 'src'}", "-o",
@@ -450,6 +453,83 @@ class RomfsTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(sorted(r.stdout.splitlines()),
                              ["clash\tdata/pic.bin\tA\tC", "clash\tdata/shop.cfg.bin\tA\tC"])
+
+    def test_post_game_prizes(self):
+        """The "Post-game prizes" cheat (decision 0074): only the story's end is taken off the Crank-a-kai's prizes, in
+        a mod's copy of the table too, and the table is freed from its archive in the list."""
+        import struct as st
+        import zlib
+
+        table = "data/common/gamedata/capsule/capsule_config.cfg.bin"
+        story, chapter = "AAAAABgFNSo9RUMACgEoAAYCNCy4aiUyAAAAAXg=", "AAAAABgFNb4EpZgACgEoAAYCNA3hFXcyAAAA/3g="
+
+        def cfg(entries):  # Level-5 cfg.bin: (name, values), a value a string or an int
+            strs, body = b"", b""
+            for name, vals in entries:
+                types, raw = bytearray((len(vals) + 3) // 4), []
+                for i, v in enumerate(vals):
+                    if isinstance(v, str):
+                        raw.append(len(strs))
+                        strs += v.encode() + b"\0"
+                    else:
+                        types[i // 4] |= 1 << 2 * (i % 4)
+                        raw.append(v)
+                head = st.pack("<IB", zlib.crc32(name.encode()), len(vals)) + types
+                body += head + b"\xff" * (-len(head) % 4) + st.pack(f"<{len(raw)}I", *raw)
+            return st.pack("<4I", len(entries), 16 + len(body), len(strs), 0) + body + strs
+
+        def values(b):
+            n, st_off, _, _ = st.unpack_from("<4I", b)
+            out, p = [], 16
+            for _ in range(n):
+                k = b[p + 4]
+                types, p = b[p + 5:], (p + 5 + (k + 3) // 4 + 3) & ~3
+                raw = st.unpack_from(f"<{k}I", b, p)
+                out.append([v if types[i // 4] >> 2 * (i % 4) & 3 else
+                            b[st_off + v:b.index(b"\0", st_off + v)].decode() for i, v in enumerate(raw)])
+                p += 4 * k
+            return out
+
+        prize = "CPSL_PRIZE_TABLE_INFO_DATA"
+        game = [(prize, [1, 20, 0, 0, 0]), (prize, [2, 20, 0, 0, story]), (prize, [3, 20, 0, 0, chapter]),
+                ("SOMETHING_ELSE", [4, 20, 0, 0, story])]
+        mod = [game[0], (prize, [2, 99, 0, 0, story]), *game[2:]]
+        listed = lambda arch: cfg([("CPK_ITEM", ["data/other", "x.cpk", 4]),
+                                   ("CPK_ITEM", [table, arch, len(cfg(game))])])
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            files = {f"romfs/{table}": cfg(game), "romfs/data/cpk_list.cfg.bin": listed("x.cpk"),
+                     f"mods/Weights/romfs/{table}": cfg(mod), "mods/Weights/romfs/data/cpk_list.cfg.bin": listed("")}
+            for path, data in files.items():
+                (t / path).parent.mkdir(parents=True, exist_ok=True)
+                (t / path).write_bytes(data)
+            (t / "drv.c").write_text(ROMFS_DRIVER)
+            exe = t / "romfs.exe"
+            names = ("romfs.c", "modmerge.c", "diaryrows.c", "crankprizes.c", "host.c")
+            srcs = [str(RUNTIME / "src" / n) for n in names]
+            subprocess.run([check.host_cc(), "-std=c11", "-O1", "-Wall", *POSIX, f"-I{RUNTIME / 'src'}", "-o", str(exe),
+                            str(t / "drv.c"), *srcs, "-pthread", *(["-lwinmm"] if sys.platform == "win32" else [])],
+                           check=True, capture_output=True)
+
+            def start(**env):
+                r = subprocess.run([str(exe), str(t / "romfs"), str(t / "image.bin")], capture_output=True, text=True,
+                                   env={**os.environ, "YW4_MODS": "none", **env})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                img = (t / "image.bin").read_bytes()
+                return (values(romfs_lookup(img, table)), values(romfs_lookup(img, "data/cpk_list.cfg.bin"))[1][1],
+                        "cheat: post-game prizes on" in r.stderr)
+
+            as_it_was = ([v for _, v in game], "x.cpk", False)
+            self.assertEqual(start(), as_it_was)
+            self.assertEqual(start(YW4_CHEAT_PRIZES="0"), as_it_was)
+            self.assertEqual(start(YW4_CHEAT_PRIZES="1", YW4_CHEATS="0"), as_it_was)
+            unlocked = [[1, 20, 0, 0, 0], [2, 20, 0, 0, 0], [3, 20, 0, 0, chapter], [4, 20, 0, 0, story]]
+            self.assertEqual(start(YW4_CHEAT_PRIZES="1"), (unlocked, "", True))
+            unlocked[1][1] = 99  # the mod's weight is kept
+            self.assertEqual(start(YW4_CHEAT_PRIZES="1", YW4_MODS=str(t / "mods")), (unlocked, "", True))
+            # a table where nothing waits for the story (a mod that unlocks it all) stays as it is
+            (t / "romfs" / table).write_bytes(cfg([game[0], game[2]]))
+            self.assertEqual(start(YW4_CHEAT_PRIZES="1"), ([game[0][1], game[2][1]], "x.cpk", False))
 
 
 SWKBD_DRIVER = r"""
