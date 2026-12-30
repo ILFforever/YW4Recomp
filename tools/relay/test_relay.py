@@ -69,16 +69,25 @@ def network(lcid: int, name: bytes, session: bytes = bytes(range(16))) -> bytes:
 
 
 def main() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    while True:  # a port free for TCP and UDP (Windows keeps ranges of either for itself, Hyper-V's)
+        with socket.socket() as probe, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            try:
+                udp.bind(("127.0.0.1", port))
+                break
+            except OSError:
+                pass
     # YW4_RELAY_CMD: the relay to test (the C one: a path to yw4-relay); else relay.py
     cmd = [os.environ["YW4_RELAY_CMD"]] if os.environ.get("YW4_RELAY_CMD") else \
         [sys.executable, str(Path(__file__).with_name("relay.py"))]
     relay = subprocess.Popen(cmd + ["--port", str(port), "--host", "127.0.0.1"], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True)
     try:
-        for _ in range(50):
+        for i in range(150):
+            if relay.poll() is not None or i == 149:  # say why, not "connection refused" further down
+                relay.kill()
+                raise SystemExit(f"the relay didn't start (exit code {relay.poll()}):\n{relay.communicate()[0]}")
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
                 break

@@ -18,6 +18,7 @@ that differ, expected vs actual.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import lzma
 import os
@@ -217,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("forms", nargs="*")
     ap.add_argument("--show", type=int, default=8, help="mismatches to print per form")
     ap.add_argument("--opt", default="-O2", help="host compiler optimisation level")
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2), help="forms checked at a time")
     ap.add_argument("--ubsan", action="store_true", help="trap on undefined behaviour in the lifted C")
     args = ap.parse_args(argv)
     names = args.forms or sorted(p.name[:-len(".in.xz")] for p in GOLDEN.glob("*.in.xz"))
@@ -226,9 +228,9 @@ def main(argv: list[str] | None = None) -> int:
 
     flags = [args.opt, *target_flags()] + (["-fsanitize=undefined", "-fsanitize-undefined-trap-on-error"] if args.ubsan else [])
     failed = 0
-    with tempfile.TemporaryDirectory() as t:
-        for name in names:
-            total, nbad, bad = check_form(name, Path(t), flags)
+    with tempfile.TemporaryDirectory() as t, concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        musl_fma_objects(Path(t))  # shared by all the forms: made before they start
+        for name, (total, nbad, bad) in zip(names, pool.map(lambda n: check_form(n, Path(t), flags), names)):
             status = "ok" if nbad == 0 else f"{nbad} MISMATCHES"
             print(f"{name:15} {total:6} cases  {status}")
             for line in bad[:args.show]:
