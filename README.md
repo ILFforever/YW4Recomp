@@ -91,7 +91,7 @@ The same street, the game's shadows against ours:
 
 21:9 at 4K height, from play, with the HUD at the screen's edges (HUD LAYOUT in the settings, off at first):
 
-![21:9 exploring a shrine in watch mode, a mansion hall, a battle and the town map, all filling the whole width](docs/screenshots/83-ultrawide-play.jpg)
+![21:9 exploring a shrine in watch mode, a mansion hall, a battle and the town map](docs/screenshots/83-ultrawide-play.jpg)
 
 **[See every feature with before/after sliders →](https://ilfforever.github.io/YW4Recomp/compare/)**
 
