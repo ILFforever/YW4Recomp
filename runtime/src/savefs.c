@@ -504,6 +504,16 @@ static int find_first_used_slot_locked(void) {
 #define FS_TARGET_NOT_FOUND 0x7D402u   /* description 1002 */
 #define FS_INVALID_PATH 0x2EE602u      /* description 6003 (invalid path format) */
 #define FS_OUT_OF_RANGE 0x3EA02u       /* description 3001 */
+#define FS_NO_SPACE 0x3C02u            /* description 30 (not enough space) */
+
+/* atomic: something of this save didn't reach the disk (full, unplugged...), which a buffered write may only find out when the
+ * file is flushed or closed. Commit then keeps the last save instead. */
+static int write_failed;
+static void check_write(int bad, const char *what, const char *path) {
+    if (!bad) return;
+    fprintf(stderr, "yw4: fs: couldn't %s %s\n", what, path);
+    __atomic_store_n(&write_failed, 1, __ATOMIC_RELEASE);
+}
 
 static char save_root[1024];
 const char *savefs_root(void) { return save_root; }
@@ -613,8 +623,9 @@ static void save_file_close(void *state) {
     else open_files = sf->next;
     if (sf->next) sf->next->prev = sf->prev;
     host_unlock(&open_lock);
-    if (sf->changed) host_file_sync(sf->f);
-    fclose(sf->f);
+    int changed = sf->changed, bad = changed && host_file_sync(sf->f);
+    bad = fclose(sf->f) || bad;
+    if (changed) check_write(bad, "write", sf->path);
     free(sf);
 }
 
@@ -636,17 +647,24 @@ static void save_file(Service *s, IpcRequest *req, IpcResponse *resp) {
         const IpcBuffer *in = req->na ? &req->a[0] : &req->x[0];
         if (size > in->size) { resp->result = FS_OUT_OF_RANGE; return; }
         before_change(sf);
-        if (file_seek(sf->f, off) || fwrite(GPTR(in->addr), 1, (size_t)size, sf->f) != size)
-            resp->result = FS_OUT_OF_RANGE;
+        if (file_seek(sf->f, off) || fwrite(GPTR(in->addr), 1, (size_t)size, sf->f) != size) {
+            check_write(1, "write", sf->path);
+            resp->result = FS_NO_SPACE;
+        }
         return;
     }
     case 2:  /* Flush */
-        fflush(sf->f);
+        if (__atomic_load_n(&sf->changed, __ATOMIC_ACQUIRE) && fflush(sf->f)) {
+            check_write(1, "write", sf->path);
+            resp->result = FS_NO_SPACE;
+        }
         return;
     case 3:  /* SetSize(u64) */
         before_change(sf);
-        fflush(sf->f);
-        if (truncate_file(sf->f, IPC_IN(uint64_t, 0))) resp->result = FS_OUT_OF_RANGE;
+        if (fflush(sf->f) || truncate_file(sf->f, IPC_IN(uint64_t, 0))) {
+            check_write(1, "resize", sf->path);
+            resp->result = FS_NO_SPACE;
+        }
         return;
     case 4: {  /* GetSize -> u64 */
         fflush(sf->f);
@@ -801,8 +819,11 @@ static void save_fs(Service *s, IpcRequest *req, IpcResponse *resp) {
         sj_before_change(path);  /* new until Commit: a save that doesn't finish leaves no half file */
         FILE *f = fopen(path, "wb");
         if (!f) { resp->result = FS_PATH_NOT_FOUND; return; }
-        if (truncate_file(f, IPC_IN(uint64_t, 8))) resp->result = FS_OUT_OF_RANGE;
-        fclose(f);
+        int bad = truncate_file(f, IPC_IN(uint64_t, 8));
+        if (fclose(f) || bad) {
+            check_write(1, "make", path);
+            resp->result = FS_NO_SPACE;
+        }
         return;
     }
     case 1:  /* DeleteFile(X path) */
@@ -873,8 +894,16 @@ static void save_fs(Service *s, IpcRequest *req, IpcResponse *resp) {
     case 10: {  /* Commit: the save is whole. The changed files go to the disk, then their backups (savejournal.h) */
         host_lock(&open_lock);
         for (SaveFile *sf = open_files; sf; sf = sf->next)
-            if (__atomic_exchange_n(&sf->changed, 0, __ATOMIC_ACQ_REL)) host_file_sync(sf->f);
+            if (__atomic_exchange_n(&sf->changed, 0, __ATOMIC_ACQ_REL)) check_write(host_file_sync(sf->f), "write", sf->path);
         host_unlock(&open_lock);
+        if (__atomic_load_n(&write_failed, __ATOMIC_ACQUIRE)) {  /* the last whole save is put back, and the game told */
+            int undone = sj_undo();
+            if (undone != -1) __atomic_store_n(&write_failed, 0, __ATOMIC_RELEASE);
+            fprintf(stderr, "yw4: fs: this save FAILED (disk full or gone?); the last one %s\n",
+                    !undone ? "is kept" : undone == -1 ? "comes back at the next start" : "had no backup and may be damaged");
+            resp->result = FS_NO_SPACE;
+            return;
+        }
         int autosaved = 0;
         sj_commit(note_autosave, &autosaved);
         __atomic_store_n(&last_save, (int64_t)time(NULL), __ATOMIC_RELEASE);
@@ -926,6 +955,11 @@ uint32_t savefs_open(uint64_t program_id, const uint8_t uid[16], int create, Ser
     }
     /* a save the last run didn't finish: its files as they were at its last Commit, before anything reads them */
     int put_back = sj_recover(dir);
+    if (put_back < 0) {  /* going on would load the half save, and the next save would overwrite the good backup with it */
+        fprintf(stderr, "yw4: fs: the last save didn't finish, and the one before it can't be put back yet: another program is "
+                        "using the save files (a virus scan, OneDrive?). Nothing is lost: close it, then start the game again\n");
+        yw4_exit(1, __FILE__, __LINE__);
+    }
     if (put_back) fprintf(stderr, "yw4: fs: %d save file(s) back to the last finished save\n", put_back);
     if (out) {
         SaveFs *fs = calloc(1, sizeof *fs);
