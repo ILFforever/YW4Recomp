@@ -292,6 +292,7 @@ Reflex are Windows only. Or skip all this: the launcher's Linux AppImage does th
 - **[LAS Recomp](https://github.com/peiikai/LASRecomp)** by peiikai: a static recompilation of *Link's Awakening*
   for Switch; its approach to the Switch SDK and its README layout inspired this project's.
 - **[Quandiy](https://github.com/Quandiy)**: online play, first built in their fork.
+- **[TwHProx](https://github.com/TwHProx)**: the post-game prizes cheat for the Crank-a-kai.
 - **[musl](https://musl.libc.org/)**: the math library (`third_party/musl`, MIT).
 - **[SMAA](https://github.com/iryoku/smaa)** by Jorge Jimenez et al.: the SMAA shader and lookup textures (`third_party/smaa`, MIT).
 - **[xplane-fsr3](https://github.com/JonathanOrr/xplane-fsr3)** by Jonathan Orr: the Linux port of AMD's FidelityFX
