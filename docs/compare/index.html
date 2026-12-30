@@ -364,7 +364,7 @@ try { const t = localStorage.getItem('yw4-theme'); if (t === 'dark' || t === 'li
             <p>The shadow map can't see small, close detail. Contact shadows fill it in from the picture itself: a short
               ray from each point toward the sun finds what's in the way.</p>
             <ul>
-              <li><b>Small objects cast their shadow</b>: the taps over the schoolyard sink.</li>
+              <li><b>Small objects cast their shadow</b>: the taps over the sink in the Springdale Elementary yard.</li>
               <li><b>Depth in foliage</b>: hedge and flower-bed leaves shade each other.</li>
               <li><b>Thin lines under ledges</b>: balconies, a window's awning, a wall's cap.</li>
             </ul>
@@ -536,8 +536,8 @@ const CMP = {
     { name: "The Yo-kai detectives' base: the ceiling light", set: [[OFF, 'pointlight-base-off.jpg'], ['On', 'pointlight-base-on.jpg']] }] },
   shadows: { rows: [{ set: [["Switch (the game's)", '20-shadows-stock.jpg'], ['Ours', '21-shadows-improved.jpg']] }] },
   // the header: each scene at the Switch's settings (1600×900, scaled up) and at 3840×2160 with every setting at its highest
-  hero: { rows: [['Bamboo forest', 'forest'], ['Yo-kai World', 'yokaiworld'], ['School front', 'schoolfront'],
-    ['Springdale, the past', 'past'], ['Adams house', 'adams'], ['Schoolyard', 'school']].map(([name, f]) =>
+  hero: { rows: [['Bamboo forest', 'forest'], ['Yo-kai World', 'yokaiworld'], ['Springdale Elementary', 'schoolfront'],
+    ['Springdale, the past', 'past'], ['Adams house', 'adams'], ['Springdale Elementary yard', 'school']].map(([name, f]) =>
     ({ name, set: [['Switch', `hero-${f}-switch.jpg`], ['4K high', `hero-${f}-4k.jpg`]] })) },
   shadowmap: { rows: [{ set: [["1024 (the game's)", '12-shadow-map-1024.jpg'], ['2048', '13-shadow-map-2048.jpg'],
     ['4096', '14-shadow-map-4096.jpg']] }] },
