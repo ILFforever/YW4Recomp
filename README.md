@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="Platform: Windows, Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational">
   <img alt="Graphics" src="https://img.shields.io/badge/graphics-Vulkan-ac162c">
-  <img alt="Version: 2.5.0" src="https://img.shields.io/badge/version-2.5.0-blue">
+  <img alt="Version: 2.6.0" src="https://img.shields.io/badge/version-2.6.0-blue">
   <a href="https://discord.gg/95fKpSVup2"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=flat&logo=discord&logoColor=white"></a>
   <a href="https://buymeacoffee.com/ilfforever"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ilfforever-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black"></a>
 </p>
@@ -205,11 +205,11 @@ First built by [Quandiy](https://github.com/Quandiy) in their fork. [How to play
 | **Launcher** | A Windows app that takes your game files, checks them, builds the game and starts it, with mods, DLC, saves and screenshots in one place. Installer and portable zip ([decision 0052](docs/decisions/0052-launcher-packaging.md)), tested on a second PC. Released with 1.0.0 (2026-11-13): [download](https://github.com/ILFforever/YW4Recomp/releases/latest) |
 | **Linux** | Tester [ouni666](https://github.com/ouni666) plays it on AOSC OS with an AMD RX 6600 XT at about 110-120 frames/s, sound and controls included (2026-11-13). DLSS and FSR upscaling and FSR frame generation are built on Linux too ([decision 0073](docs/decisions/0073-dlss-fsr-on-linux.md)); DLSS frame generation and Reflex are Windows only |
 | **Launcher for Linux** | The same launcher as an AppImage, from launcher 1.2.0 (2026-11-15), so the game no longer has to be built by hand on Linux ([decision 0071](docs/decisions/0071-linux-launcher.md)). Players use it on their Linux desktops |
-| **Built-in cheats** | A Cheats page in the overlay, switched while playing: unlimited Crank-a-kai and unlimited coins so far, with a switch in the launcher ([decision 0074](docs/decisions/0074-cheats.md)) |
+| **Built-in cheats** | A Cheats page in the overlay, switched while playing: unlimited Crank-a-kai and unlimited coins, with a switch in the launcher. The post-game Crank-a-kai prizes are switched on in the launcher ([decision 0074](docs/decisions/0074-cheats.md)) |
 | **Diary save slots** | Five save slots stacked in the Diary like the game's own rows, with one Autosave under them; pick a slot for a new game, Left / Right on the in-game Save screen, X to delete ([decision 0078](docs/decisions/0078-diary-save-slots.md)) |
 | **Shortcut wheel** | Hold L's key (1) while exploring and all eight field shortcuts appear in a wheel you point at with the mouse ([decision 0075](docs/decisions/0075-shortcut-wheel.md)) |
 | **Image sharpening** | A Sharpening slider after every anti-aliasing and upscaling choice, Off to Max ([decision 0076](docs/decisions/0076-sharpening.md), [#11](https://github.com/ILFforever/YW4Recomp/issues/11)) |
-| **Running modes** | Default, Always, Toggle or Hold, with a Run key (Left Shift, the left stick press), so you don't have to hold B to run ([decision 0080](docs/decisions/0080-running-modes.md), [#18](https://github.com/ILFforever/YW4Recomp/issues/18)) |
+| **Running modes** | Run your way: Default, Always, Toggle, Hold or Until stop, on a Run key of its own (Left Shift, or press the left stick). B can then be a jump-only button, so holding it no longer makes you run ([decision 0080](docs/decisions/0080-running-modes.md), [#18](https://github.com/ILFforever/YW4Recomp/issues/18), [#34](https://github.com/ILFforever/YW4Recomp/issues/34)) |
 | **Discord status** | Your Discord profile shows where you are (the main menu, the street or place, a battle), your Watch Rank and the time played; on unless you switch it off ([decision 0077](docs/decisions/0077-discord-rich-presence.md)). Since 1.7.0 |
 
 </details>
@@ -293,6 +293,8 @@ Reflex are Windows only. Or skip all this: the launcher's Linux AppImage does th
   for Switch; its approach to the Switch SDK and its README layout inspired this project's.
 - **[Quandiy](https://github.com/Quandiy)**: online play, first built in their fork.
 - **[TwHProx](https://github.com/TwHProx)**: the post-game prizes cheat for the Crank-a-kai.
+- **[yw4-save-converter](https://github.com/bowtie/yw4-save-converter)** by bowtie: the notes on the save format that
+  PS4 save import is built on; none of its code is used.
 - **[musl](https://musl.libc.org/)**: the math library (`third_party/musl`, MIT).
 - **[SMAA](https://github.com/iryoku/smaa)** by Jorge Jimenez et al.: the SMAA shader and lookup textures (`third_party/smaa`, MIT).
 - **[xplane-fsr3](https://github.com/JonathanOrr/xplane-fsr3)** by Jonathan Orr: the Linux port of AMD's FidelityFX
