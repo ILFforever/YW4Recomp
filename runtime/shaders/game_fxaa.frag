@@ -23,6 +23,12 @@ const vec3 luma32 = vec3(0.298999995, 0.587000012, 0.114);
 float luma(vec2 at) { return dot(textureLod(scene, at, 0.0).xyz, luma16); }
 
 void main() {
+    // A step of 0 (decision 0094: off, or TAA, FSR, DLSS or XeSS do its work): every sample below is this texel, and
+    // the averages of equal values are that value, so the result is the texel itself. One read in place of nine.
+    if (fxaa.a.x == 0.0 && fxaa.a.y == 0.0) {
+        o_colour = vec4(textureLod(scene, uv.xy, 0.0).xyz, 1.0);
+        return;
+    }
     vec4 out_ = fma(uv.zwzw, vec4(1.0, -1.0, -1.0, 1.0), uv.xyxy);  // (u+z, v-w), (u-z, v+w)
     float ne = luma(out_.xy);
     float nw = luma(-uv.zw + uv.xy);
