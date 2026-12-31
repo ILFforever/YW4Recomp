@@ -97,3 +97,24 @@ field camera (`f_846260`) that the Switch build never feeds.
   drift on after the mouse stops and feel floaty.
 - Editing the generated C by hand (what the first draft of this did for the mouse hook): lost at the next
   `recomp.translate`.
+
+## Change 2026-12-31: SOULTIMATE, a button of one's own
+
+The game does the Soultimate on X and A pressed together in a fight. The Controls page gets a row for it, SOULTIMATE,
+under B BUTTON: a key, a mouse button, a controller button, or two or three controller buttons held together.
+
+- **What it does:** in a fight (`battle_stage` BATTLE_MAIN, or Blasters' missions, without the Stopwatching menu, the
+  chat or the missions' R menu, whose A can retire) it presses X and A in the same reading. Nothing of the game's
+  code is changed or hooked. The game has one command for this (`CMD_SUPECIAL_SKILL`): Great Change and Shadowside too.
+- **In place of X + A,** on the device it is set on: there A isn't sent while X is held in a fight. A and X on their
+  own are as always, and with nothing set (the default) nothing differs.
+- **The combo's buttons** are the game's too. From the moment they are all down until each is let go they press
+  nothing else; before that each does its own job, since waiting to see whether the others follow would delay it in
+  every fight. A button with no job in battles (L) is the best one to start with.
+- **Setting it:** the row waits until the first button is let go, so a combo is taken as it is held. Not the sticks'
+  directions, nor Back, Start and the others the overlay uses. It is the battle set's whatever set the page shows
+  (`BATTLE_PAD_SOULTIMATE=L SHOULDER + R SHOULDER` in the settings file); COPY THE EXPLORING KEYS leaves it alone.
+
+Checked with `test_soultimate_button` (tests/test_runtime.py): a made-up controller and keyboard. In the game (Windows, an
+XInput controller, Y + B): moves on this command came out. The Soultimate itself, the other devices and Blasters were not
+tried yet.

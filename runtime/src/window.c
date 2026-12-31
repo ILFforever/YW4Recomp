@@ -4201,6 +4201,9 @@ static void handle_sdl_event(SDL_Event e) {
             }
         }
         break;
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (gamepad && SDL_GetGamepadID(gamepad) == e.gbutton.which) bindings_capture_button_up(e.gbutton.button);
+        break;
     case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
     case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
     case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:  /* the first finger moves the menu pointer (tp_touch) */

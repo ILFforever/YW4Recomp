@@ -903,12 +903,21 @@ BINDINGS_TEST_STUBS = r"""
 
 static int battle_state;
 int battle_active(void) { return battle_state; }
-int battle_busters(void) { return 0; }
+static int busters_state, menu_open;
+int battle_busters(void) { return busters_state; }
+int mousemenu_open(void) { return menu_open; }
+static int stage_state;
+int battle_stage(void) { return battle_state ? stage_state : 0; }
 void settings_save(void) {}
 void host_lock(HostLock *l) { (void)l; }  /* one thread here: bindings.c's sets_lock */
 void host_unlock(HostLock *l) { (void)l; }
 void window_mouse_motion(float *dx, float *dy) { *dx = 0; *dy = 0; }
 SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *gamepad) { return SDL_GAMEPAD_TYPE_STANDARD; }
+/* a made-up controller */
+static bool pad_buttons[SDL_GAMEPAD_BUTTON_COUNT];
+static Sint16 pad_axes[SDL_GAMEPAD_AXIS_COUNT];
+bool SDL_GetGamepadButton(SDL_Gamepad *gamepad, SDL_GamepadButton button) { return pad_buttons[button]; }
+Sint16 SDL_GetGamepadAxis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis) { return pad_axes[axis]; }
 const Yw4Module yw4_modules[2] = {0};
 
 static int last_low, last_high, last_dur, rumble_called;
@@ -1014,7 +1023,9 @@ int main(void) {
     if (!rows[7].disabled) return 28;
     /* then B BUTTON (issue #34): greyed out and fixed at the game's own way, else jump only on and off */
     if (strcmp(rows[8].name, "B BUTTON") != 0 || !rows[8].disabled) return 29;
-    if (strcmp(rows[9].group, "KEYS FOR") != 0) return 20;
+    /* then the Soultimate's own button (test_soultimate_button) */
+    if (strcmp(rows[9].name, "SOULTIMATE") != 0) return 35;
+    if (strcmp(rows[10].group, "KEYS FOR") != 0) return 20;
     bindings_select(8, 0);
     bindings_action(SETTINGS_ACCEPT);
     if (b_jump_state != 0) return 30;
@@ -1076,6 +1087,124 @@ int main(void) {
 }
 """
         _run_bindings_driver(self, "toggle", main_body)
+
+    def test_soultimate_button(self) -> None:
+        """The Controls page's SOULTIMATE row: a combo is captured, pressed as X + A in a fight only, saved and read."""
+        main_body = r"""
+#define DOWN(b) (pad_buttons[SDL_GAMEPAD_BUTTON_##b] = true)
+#define UP(b) (pad_buttons[SDL_GAMEPAD_BUTTON_##b] = false)
+enum { A = 1 << 0, X = 1 << 2, L = 1 << 6, R = 1 << 7 };
+static bool keys[SDL_SCANCODE_COUNT];
+static unsigned mouse_held;
+static uint64_t game(void) {  /* the buttons the game sees now */
+    uint64_t b;
+    int32_t s[4];
+    bindings_read(keys, mouse_held, 0, 0, (SDL_Gamepad *)1, &b, s);
+    return b;
+}
+static void sees(uint64_t want, int line) {
+    uint64_t b = game();
+    if (b != want) printf("line %d: %#llx, not %#llx\n", line, (unsigned long long)b, (unsigned long long)want), exit(1);
+}
+static void check(int ok, const char *what, int line) {
+    if (!ok) printf("line %d: %s\n", line, what), exit(1);
+}
+#define SEES(want) sees(want, __LINE__)
+#define CHECK(c) check(c, #c, __LINE__)
+static BindRow rows[64];
+static char help[512];
+static BindRow *soul(void) {
+    int r, c, n = bindings_rows(rows, 64, &r, &c, help, sizeof help);
+    for (int i = 0; i < n; i++) if (rows[i].id && !strcmp(rows[i].id, "SOULTIMATE")) return &rows[i];
+    return NULL;
+}
+static void wait_for_pad(void) { bindings_select(SOUL_ROW, BIND_KEYS), bindings_action(SETTINGS_ACCEPT); }
+
+int main(void) {
+    battle_state = 1, stage_state = BATTLE_MAIN;
+    /* nothing set: the game's own X + A, and L and R as always */
+    CHECK(soul() == &rows[SOUL_ROW] && !strcmp(soul()->cells[BIND_KEYS], "-"));
+    DOWN(NORTH), DOWN(SOUTH), SEES(X | A), UP(NORTH), UP(SOUTH);
+    DOWN(LEFT_SHOULDER), DOWN(RIGHT_SHOULDER), SEES(L | R), UP(LEFT_SHOULDER), UP(RIGHT_SHOULDER);
+
+    /* LB, then RB, let go: a combo. The press that opened the row, let go only now, doesn't end it */
+    wait_for_pad();
+    bindings_capture_button_up(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(bindings_capturing());
+    CHECK(bindings_capture_button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) && bindings_capturing());
+    CHECK(bindings_capture_button(SDL_GAMEPAD_BUTTON_BACK) && bindings_capturing());  /* the overlay's: not taken */
+    CHECK(bindings_capture_button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) && bindings_capturing());
+    bindings_capture_button_up(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    CHECK(!bindings_capturing() && !strcmp(soul()->cells[BIND_KEYS], "LB + RB"));
+
+    /* in a fight: LB alone is L; both are X + A and nothing else, until each is let go */
+    DOWN(LEFT_SHOULDER), SEES(L), DOWN(RIGHT_SHOULDER), SEES(X | A), SEES(X | A);
+    UP(LEFT_SHOULDER), SEES(0), DOWN(LEFT_SHOULDER), SEES(X | A), UP(RIGHT_SHOULDER), SEES(0);
+    UP(LEFT_SHOULDER), SEES(0), DOWN(LEFT_SHOULDER), SEES(L), UP(LEFT_SHOULDER);
+    /* in place of X + A on the controller; A and X on their own as always; the keyboard keeps its own */
+    DOWN(NORTH), SEES(X), DOWN(SOUTH), SEES(X), UP(NORTH), SEES(A), UP(SOUTH), SEES(0);
+    keys[SDL_SCANCODE_Q] = keys[SDL_SCANCODE_RETURN] = true, SEES(X | A), keys[SDL_SCANCODE_Q] = keys[SDL_SCANCODE_RETURN] = false;
+    /* out of the fight they are L and R, and X + A is X + A; let go after a fight ends, they press nothing first */
+    DOWN(LEFT_SHOULDER), DOWN(RIGHT_SHOULDER), SEES(X | A), stage_state = BATTLE_RESULT, SEES(0);
+    UP(LEFT_SHOULDER), UP(RIGHT_SHOULDER), SEES(0), DOWN(LEFT_SHOULDER), DOWN(RIGHT_SHOULDER), SEES(L | R);
+    UP(LEFT_SHOULDER), UP(RIGHT_SHOULDER), DOWN(NORTH), DOWN(SOUTH), SEES(X | A), UP(NORTH), UP(SOUTH), SEES(0);
+    battle_state = 0, DOWN(LEFT_SHOULDER), DOWN(RIGHT_SHOULDER), SEES(L | R), UP(LEFT_SHOULDER), UP(RIGHT_SHOULDER);
+    battle_state = 1, stage_state = BATTLE_MAIN, SEES(0);
+
+    /* saved and read back; COPY THE EXPLORING KEYS leaves it alone; cleared, X + A is back */
+    FILE *f = tmpfile();
+    bindings_save(f), rewind(f);
+    char line[256];
+    int seen = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        seen += !strcmp(line, "BATTLE_PAD_SOULTIMATE=L SHOULDER + R SHOULDER") || !strcmp(line, "PAD_SOULTIMATE=-");
+    }
+    CHECK(seen == 2);
+    bindings_select(SOUL_ROW, BIND_KEYS), bindings_action(SETTINGS_CLEAR);
+    CHECK(!strcmp(soul()->cells[BIND_KEYS], "-"));
+    DOWN(NORTH), DOWN(SOUTH), SEES(X | A), UP(NORTH), UP(SOUTH);
+    CHECK(bindings_load_line("BATTLE_PAD_SOULTIMATE", "L SHOULDER + R SHOULDER") && !strcmp(soul()->cells[BIND_KEYS], "LB + RB"));
+    bindings_select(SET_ROW, 0), bindings_action(SETTINGS_RIGHT), bindings_select(RESET_ROW, 0), bindings_action(SETTINGS_ACCEPT);
+    CHECK(!strcmp(soul()->cells[BIND_KEYS], "LB + RB"));
+    CHECK(bindings_load_line("BATTLE_PAD_SOULTIMATE", "L SHOULDER + nonsense") && !strcmp(soul()->cells[BIND_KEYS], "-"));
+
+    /* three, a trigger and stick presses among them; one button alone; a fourth isn't taken */
+    wait_for_pad();
+    CHECK(!bindings_capture_axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 30000) && bindings_capturing());
+    bindings_capture_button(SDL_GAMEPAD_BUTTON_LEFT_STICK), bindings_capture_button(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    bindings_capture_button(SDL_GAMEPAD_BUTTON_WEST);
+    CHECK(!bindings_capture_axis(SDL_GAMEPAD_AXIS_LEFTX, 30000) && bindings_capturing());
+    CHECK(!bindings_capture_axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0) && !bindings_capturing() && !strcmp(soul()->cells[BIND_KEYS], "LT + L3 + R3"));
+    pad_axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] = 32767, DOWN(LEFT_STICK), CHECK((game() & (X | A)) == 0);
+    DOWN(RIGHT_STICK), SEES(X | A), pad_axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] = 0, UP(LEFT_STICK), UP(RIGHT_STICK), SEES(0);
+    wait_for_pad();
+    bindings_capture_button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), bindings_capture_button_up(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    CHECK(!strcmp(soul()->cells[BIND_KEYS], "LB") && !soul()->conflict[BIND_KEYS]);
+    DOWN(LEFT_SHOULDER), SEES(X | A), UP(LEFT_SHOULDER), SEES(0);
+
+    /* a key, and a mouse button, whatever set the page shows: in a fight, and in place of the keyboard's X + A */
+    bindings_select(SOUL_ROW, 0), bindings_pad_only(0), bindings_select(SOUL_ROW, 0), bindings_action(SETTINGS_ACCEPT);
+    CHECK(bindings_capture_key(SDL_SCANCODE_G) && !strcmp(soul()->cells[0], "G"));
+    keys[SDL_SCANCODE_G] = true, SEES(X | A), stage_state = BATTLE_MENU, SEES(0), stage_state = BATTLE_MAIN;
+    const int x = sets[SET_BATTLE][IN_X].keys[0], a = sets[SET_BATTLE][IN_A].keys[0];
+    keys[SDL_SCANCODE_G] = false, keys[x] = keys[a] = true, SEES(X), keys[x] = keys[a] = false;
+    bindings_action(SETTINGS_ACCEPT), CHECK(bindings_capture_mouse(SDL_BUTTON_MIDDLE));
+    mouse_held = SDL_BUTTON_MMASK, SEES(X | A), mouse_held = 0, SEES(0);
+    /* COPY THE EXPLORING KEYS leaves the mouse's part alone too */
+    copy_exploring_to_battle(), mouse_held = SDL_BUTTON_MMASK, SEES(X | A), mouse_held = 0, SEES(0);
+
+    /* Blasters' missions, which have no stages: not with their R menu open, whose A can retire */
+    stage_state = 0, busters_state = 1, keys[SDL_SCANCODE_G] = true, SEES(X | A), menu_open = 1, SEES(0);
+    DOWN(LEFT_SHOULDER), SEES(L), menu_open = 0, SEES(X | A), UP(LEFT_SHOULDER), keys[SDL_SCANCODE_G] = false, SEES(0);
+
+    /* the D-pad by its arrow, so the longest combo fits its cell */
+    CHECK(bindings_load_line("BATTLE_PAD_SOULTIMATE", "L TRIGGER + D-PAD UP + R STICK PRESS"));
+    CHECK(!strcmp(soul()->cells[BIND_KEYS], "LT + \x01 + R3"));
+    return 0;
+}
+"""
+        _run_bindings_driver(self, "soultimate", main_body)
 
     def test_every_binding_survives_a_restart(self):
         """Each key and each button of a controller, bound, saved, and read back as at the next start (issue #50)."""
