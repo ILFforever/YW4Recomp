@@ -114,7 +114,23 @@ under B BUTTON: a key, a mouse button, a controller button, or two or three cont
 - **Setting it:** the row waits until the first button is let go, so a combo is taken as it is held. Not the sticks'
   directions, nor Back, Start and the others the overlay uses. It is the battle set's whatever set the page shows
   (`BATTLE_PAD_SOULTIMATE=L SHOULDER + R SHOULDER` in the settings file); COPY THE EXPLORING KEYS leaves it alone.
+- **The fight's prompt shows it too.** Beside the move's name the HUD has an X icon, a "+" and an A icon, one under the
+  other (`docs/compare/img/61-ultrawide-battle.jpg`). The hint hook knows the pair by its
+  place, an A icon right under an X icon, and shows the player's button there, on the device in use: two buttons in the
+  two places; one in the middle, over the "+", with nothing in A's place; of three, the last two take turns in A's
+  place, as there are only two icons to change.
+- **Help and story texts too,** in battles or not. They hold the command's tag, `<CMD_SUPECIAL_SKILL>`, which the game
+  turns into its two icons (`main+0x4e5830`) with system text 0xd1d5cd2d between: a "+", full width in Japanese. So an X
+  icon with an A icon after it on the same line and room for that between, up to 1.7 icons: " or " would take 1.8, and
+  the shortest hint of a bar ("Pin") with the spaces to the next one 2.1 (measured on
+  `docs/compare/img/56-ultrawide-town-map.jpg`: an icon's box is as wide as its place in the line).
+- **Cost:** the icon names are looked up by a table now, not one by one, so the hint hook takes less time than before with
+  or without a button set (12 icons of a battle's HUD: 1.25 to 0.88 us, 1.02 with a combo). A reading of the buttons
+  takes 0.015 us more. Whether it is a fight is only asked when the buttons are down.
+- Known limits: a paddle has no icon in any sheet, so with one X + A stays. The help's pictures (`help_img/hlp_*.g4tx`)
+  are images: buttons drawn in them stay.
 
-Checked with `test_soultimate_button` (tests/test_runtime.py): a made-up controller and keyboard. In the game (Windows, an
-XInput controller, Y + B): moves on this command came out. The Soultimate itself, the other devices and Blasters were not
-tried yet.
+Checked with `test_soultimate_button` and `test_soultimate_prompt` (tests/test_runtime.py): a made-up controller, keyboard
+and HUD. In the game (Windows, an XInput controller, Y + B): moves on this command came out. The Soultimate itself, the
+other devices, Blasters and what the prompt and the texts show were not looked at yet; that our icon is drawn over the
+"+" is a guess.

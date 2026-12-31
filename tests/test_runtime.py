@@ -918,7 +918,8 @@ static bool pad_buttons[SDL_GAMEPAD_BUTTON_COUNT];
 static Sint16 pad_axes[SDL_GAMEPAD_AXIS_COUNT];
 bool SDL_GetGamepadButton(SDL_Gamepad *gamepad, SDL_GamepadButton button) { return pad_buttons[button]; }
 Sint16 SDL_GetGamepadAxis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis) { return pad_axes[axis]; }
-const Yw4Module yw4_modules[2] = {0};
+static uint64_t main_base;
+const Yw4Module yw4_modules[2] = {{.base = &main_base}};
 
 static int last_low, last_high, last_dur, rumble_called;
 static int rumble_state = 1;
@@ -951,6 +952,8 @@ int mousemenu_stopwatch(void) { return 0; }
 int mousemenu_dpad_menu(void) { return 0; }
 int mousemenu_r_menu_camera_row(void) { return 0; }
 int savefs_diary_open(void) { return 0; }
+int ldn_active(void) { return 0; }
+int ldn_in_room(void) { return 0; }
 /* the running modes (run.c, issue #18): the Controls page's Run row; the game's own way here */
 #include "run.h"
 static int run_state = RUN_DEFAULT;
@@ -1205,6 +1208,119 @@ int main(void) {
 }
 """
         _run_bindings_driver(self, "soultimate", main_body)
+
+    def test_soultimate_prompt(self) -> None:
+        """X + A in the fight's prompt and in help texts shows the Soultimate's own button; other icons don't."""
+        main_body = r"""
+/* five icon sheets and one list of requests, as the game's (yw4_hook_gaiji_render) */
+static uint8_t sheets[5][0x20];
+static uint64_t list[5];
+static uint8_t reqs[4][0x38];
+static void ask(int i, const char *name, int x, int y) {
+    uint64_t r = (uint64_t)(uintptr_t)reqs[i];
+    st32(r, gaiji_crc(name)), st32(r + 4, (uint32_t)x), st32(r + 8, (uint32_t)y), st32(r + 12, 20), st32(r + 16, 20);
+}
+static void draw(int first, int n) {
+    static CPUState cpu;
+    cpu.x[0] = list[0], cpu.x[2] = (uint64_t)(uintptr_t)reqs[first], cpu.x[3] = (uint64_t)n;
+    yw4_hook_gaiji_render(&cpu);
+}
+static void frame(int split) {  /* the HUD's rows: Watch skill (X), the Soultimate (X over A), and A elsewhere */
+    if (split) for (int i = 0; i < 4; i++) draw(i, 1);
+    else draw(0, 4);
+}
+static void ask_all(void) {
+    ask(0, "gaiji_bt01_s001", 1500, 828), ask(1, "gaiji_bt01_s001", 1448, 941), ask(2, "gaiji_bt02_s001", 1448, 969);
+    ask(3, "gaiji_bt02_s000", 1700, 1000);
+}
+static Box at(int i) { return box_get((uint64_t)(uintptr_t)reqs[i]); }
+static void shows(int i, const char *name, int line) {
+    const uint32_t got = ld32((uint64_t)(uintptr_t)reqs[i]);
+    if (got != gaiji_crc(name)) printf("line %d: icon %d is not %s\n", line, i, name), exit(1);
+}
+static void check(int ok, const char *what, int line) {
+    if (!ok) printf("line %d: %s\n", line, what), exit(1);
+}
+#define SHOWS(i, name) shows(i, name, __LINE__)
+#define CHECK(c) check(c, #c, __LINE__)
+static void combo(const char *pad) { sets_ready(), bindings_load_line("BATTLE_PAD_SOULTIMATE", pad); }
+
+int main(void) {
+    uint8_t *memory = calloc(1, 0x5866000);  /* the game's main module, up to its list of sheets */
+    main_base = (uint64_t)(uintptr_t)memory;
+    for (int i = 0; i < 5; i++) list[i] = (uint64_t)(uintptr_t)sheets[i];
+    st64(main_base + 0x58654f8, (uint64_t)(uintptr_t)list), st32(main_base + 0x5865500, 5);
+    battle_state = 1, stage_state = BATTLE_MAIN;
+    FLAG_SET(using_pad, 1), FLAG_SET(pad_style, STYLE_XBOX);
+
+    gaiji_init();  /* every Switch icon name is found by its CRC, and nothing else is */
+    for (int i = 0; i < n_nx_names; i++) CHECK(nx_names[nx_find(nx_names[i].crc)].crc == nx_names[i].crc);
+    CHECK(nx_find(0) < 0 && nx_find(gaiji_crc("gaiji_g")) < 0);
+
+    /* nothing set: X (battles' own place for it, the top button) and A */
+    ask_all(), frame(0);
+    SHOWS(0, "gaiji_bt01"), SHOWS(1, "gaiji_bt01"), SHOWS(2, "gaiji_bt03"), SHOWS(3, "gaiji_bt03");
+    const Box plain = at(1), plain_a = at(2);
+
+    /* two buttons: one in each place, as large as any; the other X and A stay; again when the game asks nothing new,
+     * and when each icon comes in a call of its own */
+    combo("L SHOULDER + R TRIGGER");
+    for (int k = 0; k < 3; k++) {
+        if (k == 2) ask_all(), frame(1);  /* A is known from here on */
+        frame(k == 2);
+        SHOWS(0, "gaiji_bt01"), SHOWS(1, "gaiji_bt05"), SHOWS(2, "gaiji_bt08"), SHOWS(3, "gaiji_bt03");
+        Box x = at(1), a = at(2);
+        CHECK(!memcmp(&x, &plain, sizeof x) && !memcmp(&a, &plain_a, sizeof a));
+    }
+
+    /* one: in the middle, over the "+", and nothing in A's place; cleared, X + A is back where it was */
+    combo("L SHOULDER"), frame(0);
+    SHOWS(1, "gaiji_bt05"), SHOWS(3, "gaiji_bt03");
+    CHECK(at(1).y == 955 && at(1).x == plain.x && at(1).w == plain.w && !at(2).w && !at(2).h);
+    combo("-"), frame(0);
+    Box x = at(1), a = at(2);
+    SHOWS(1, "gaiji_bt01"), SHOWS(2, "gaiji_bt03"), CHECK(!memcmp(&x, &plain, sizeof x) && !memcmp(&a, &plain_a, sizeof a));
+
+    /* three: the last two take turns */
+    combo("L SHOULDER + R SHOULDER + D-PAD UP");
+    int second = 0, third = 0;
+    for (int k = 0; k < 25; k++, SDL_Delay(100)) {
+        frame(0), SHOWS(1, "gaiji_bt05");
+        const uint32_t got = ld32((uint64_t)(uintptr_t)reqs[2]);
+        second += got == gaiji_crc("gaiji_bt07"), third += got == gaiji_crc("gaiji_key_up");
+    }
+    CHECK(second && third && second + third == 25);
+
+    /* a Switch controller: its own sheet, in the style the game asked for where it has it */
+    FLAG_SET(pad_style, STYLE_NINTENDO), combo("L SHOULDER + R TRIGGER"), ask_all(), frame(0);
+    SHOWS(1, "gaiji_bt05_s001"), SHOWS(2, "gaiji_bt08_s001");
+    /* one under the other, only in battles */
+    battle_state = 0, ask_all(), frame(0), SHOWS(1, "gaiji_bt01_s001"), SHOWS(2, "gaiji_bt02_s001");
+
+    /* in a line of a help text, in battles or not: "X+A", "X + A" (1.5 icons between), but not a bar's "X Pin   A"
+     * (2.1), nor an A on the next line or before the X */
+    static const struct { int ax, ay, pair; } line[] = {
+        {1012 + 20 + 11, 500, 1}, {1012 + 20 + 30, 500, 1}, {1012 + 20 + 42, 500, 0}, {1062, 530, 0}, {970, 500, 0}};
+    for (int b = 0; b < 2; b++)
+        for (size_t k = 0; k < sizeof line / sizeof *line; k++) {
+            battle_state = b, SDL_Delay(120);  /* the icons of the text before are forgotten */
+            ask(0, "gaiji_bt01_s000", 1012, 500), ask(1, "gaiji_bt02_s000", line[k].ax, line[k].ay), draw(0, 2);
+            SHOWS(0, line[k].pair ? "gaiji_bt05_s000" : "gaiji_bt01_s000");
+            SHOWS(1, line[k].pair ? "gaiji_bt08_s000" : "gaiji_bt02_s000");
+        }
+    combo("L SHOULDER"), ask(1, "gaiji_bt02_s000", 1062, 500), draw(0, 2);
+    SHOWS(0, "gaiji_bt05_s000"), CHECK(at(0).x == 1037 && at(0).w == 20 && !at(1).w);  /* over the "+" */
+    combo("L SHOULDER + R TRIGGER"), SDL_Delay(120);
+
+    /* the keyboard: its own X + A while only the controller has one; then the key, in the middle */
+    FLAG_SET(using_pad, 0), ask_all(), frame(0), CHECK(at(2).w > 0 && at(1).y == 941);
+    bindings_load_line("BATTLE_KEY1_SOULTIMATE", "G"), frame(0);
+    SHOWS(1, "gaiji_g"), CHECK(at(1).y == 955 && !at(2).w);
+    free(memory);
+    return 0;
+}
+"""
+        _run_bindings_driver(self, "soultimate_prompt", main_body)
 
     def test_every_binding_survives_a_restart(self):
         """Each key and each button of a controller, bound, saved, and read back as at the next start (issue #50)."""

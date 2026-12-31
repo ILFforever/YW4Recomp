@@ -1143,6 +1143,8 @@ static struct {
     uint8_t glyph, style;
 } nx_names[NGLYPHS * NSTYLES];
 static int n_nx_names;
+static uint8_t nx_slot[512];  /* nx_names by their CRC's low bits: 1 + where it is, the next free slot when taken */
+_Static_assert(NGLYPHS * NSTYLES < 255, "nx_slot holds 1 + an nx_names[] index");
 static uint32_t pad_crc[NGLYPHS];
 
 static void gaiji_init(void) {
@@ -1154,7 +1156,10 @@ static void gaiji_init(void) {
             nx_name(g, s, name, sizeof name);
             nx_names[n_nx_names].crc = gaiji_crc(name);
             nx_names[n_nx_names].glyph = (uint8_t)g;
-            nx_names[n_nx_names++].style = (uint8_t)s;
+            nx_names[n_nx_names].style = (uint8_t)s;
+            unsigned at = nx_names[n_nx_names++].crc % 512;
+            while (nx_slot[at]) at = (at + 1) % 512;
+            nx_slot[at] = (uint8_t)n_nx_names;
         }
     }
 }
@@ -1205,11 +1210,26 @@ static int na_style(uint32_t crc) {  /* which N/A icon a name is, or -1 */
     return -1;
 }
 
+static int nx_find(uint32_t crc) {  /* the Switch icon name with this CRC (nx_names), or -1: one of the game's own icons */
+    for (unsigned at = crc % 512; nx_slot[at]; at = (at + 1) % 512)
+        if (nx_names[nx_slot[at] - 1].crc == crc) return nx_slot[at] - 1;
+    return -1;
+}
+
+/* A controller button's icon in the hints' style, where the game asked for the Switch's glyph g; 0: that one is it. */
+static uint32_t pad_icon(int shown, int g, int style, int *sheet) {
+    if (hint_style() != STYLE_NINTENDO) return *sheet = SHEET_PAD, pad_crc[shown];
+    if (shown == g) return 0;
+    char name[48];
+    nx_name(shown, style, name, sizeof name);
+    if (!nx_has(name)) nx_name(shown, 0, name, sizeof name);  /* that icon lacks the style: the plain one */
+    return gaiji_crc(name);
+}
+
 /* The icon to show for a Switch icon name the game asked for, or 0 to leave it; *sheet: which sheet it is in. */
 static uint32_t gaiji_swap(uint32_t crc, int *sheet) {
-    int i = 0;
-    while (i < n_nx_names && nx_names[i].crc != crc) i++;
-    if (i == n_nx_names) return 0;  /* not a button: one of the game's own icons */
+    const int i = nx_find(crc);
+    if (i < 0) return 0;  /* not a button: one of the game's own icons */
     int g = nx_names[i].glyph, style = nx_names[i].style, row = glyphs[g].row;
     sets_ready();
     const Bound *use = keys_now(battle_active());  /* the keys in use now */
@@ -1283,12 +1303,7 @@ static uint32_t gaiji_swap(uint32_t crc, int *sheet) {
         int p = glyph_for_pad(resolve(use[row].pad));
         if (p >= 0) shown = p;
     }
-    if (hint_style() != STYLE_NINTENDO) return *sheet = SHEET_PAD, pad_crc[shown];
-    if (shown == g) return 0;
-    char name[48];
-    nx_name(shown, style, name, sizeof name);
-    if (!nx_has(name)) nx_name(shown, 0, name, sizeof name);  /* that icon lacks the style: the plain one */
-    return gaiji_crc(name);
+    return pad_icon(shown, g, style, sheet);
 }
 
 /* The keyboard, PlayStation and Xbox sheets' icons fill less of their cell than the Switch ones (more empty
@@ -1340,6 +1355,81 @@ static struct {
     Box game_box, shown_box;
 } remembered[REMEMBERED];
 
+/* What the game asked for in a request, its icon's name and *box: its own also while the request still holds ours. */
+static uint32_t request_asked(uint64_t req, Box *box) {
+    const unsigned slot = (unsigned)(((req >> 3) * 2654435761u) % REMEMBERED);
+    const uint32_t now = ld32(req);
+    *box = box_get(req);
+    if (remembered[slot].req != req || remembered[slot].shown != now ||
+        memcmp(&remembered[slot].shown_box, box, sizeof *box))
+        return now;
+    *box = remembered[slot].game_box;
+    return remembered[slot].game;
+}
+
+/* ---- the Soultimate's X + A on screen. Beside the move's name the fight shows X, a "+" and A, one under the other; the
+ * help and story texts have them in a line (the game joins a command's icons with a "+"). With a button of the player's
+ * own on the device in use (IN_SOUL), the two icons show that: two buttons in the two places; one in the middle, over the
+ * "+"; of three, the last two take turns in A's place (there are only two icons to change). The pair is known by its place
+ * (soul_pair). The icons seen in the last moments are kept for that, should the two ever come in different calls. */
+enum { SOUL_TURN_MS = 900, SOUL_SEEN_MS = 100, SOUL_SEEN = 64 };
+static struct {
+    Box box;
+    int is_a;
+    uint64_t ms;
+} soul_seen[SOUL_SEEN];
+static unsigned n_soul_seen;
+
+/* How many icons it is, 0 for the game's own X + A: a key's or mouse button's (*key), or the controller's (glyphs[]). */
+static int soul_icons(int icons[COMBO_PARTS], uint32_t *key) {
+    const char *name = NULL;  /* the mouse first, as gaiji_swap in battles */
+    sets_ready();
+    host_lock(&sets_lock);
+    const Bound use = sets[SET_BATTLE][IN_SOUL];
+    for (int p = 0; p < BMOUSE_PARTS && !name; p++)
+        if (mouse_map[SET_BATTLE][p] == IN_SOUL) name = key_gaiji(mouse_code[p]);
+    host_unlock(&sets_lock);
+    if (FLAG_GET(using_pad)) {
+        int n = 0;
+        for (int p; n < COMBO_PARTS && (p = combo_part(use.pad, n)) != PAD_NONE; n++)
+            if ((icons[n] = glyph_for_pad(resolve(p))) < 0) return 0;  /* a paddle: no sheet has an icon for it */
+        return n;
+    }
+    for (int k = 0; k < BIND_KEYS && !name; k++)
+        if (use.keys[k]) name = key_gaiji(use.keys[k]);
+    static const char *of;
+    static uint32_t crc;  /* of the name last asked for: the same one, frame after frame */
+    if (name && name != of) of = name, crc = gaiji_crc(name);
+    *key = crc;
+    return name != NULL;
+}
+
+/* These X and A icons are an "X + A": A right under X (the fight's prompt: a box's height between their middles), or
+ * after it on the same line with room for a "+" and its spaces between, 1.5 boxes. 1.7 at most: " or " takes 1.8, and
+ * the shortest hint of a bar ("Pin") with the spaces to the next one 2.1 (measured on docs/compare/img/56, 61). */
+static int soul_pair(Box x, Box a, int battle) {
+    const int aside = 2 * x.x + x.w - (2 * a.x + a.w), under = a.y - x.y, gap = a.x - (x.x + x.w);
+    if (battle && aside >= -x.w && aside <= x.w && 2 * under >= x.h && 4 * under <= 7 * x.h) return 1;
+    return 4 * under >= -x.h && 4 * under <= x.h && 4 * gap >= -x.w && 10 * gap <= 17 * x.w;
+}
+
+/* X's place (0) or A's (1) in an "X + A", or -1 for any other icon; *mate: the other one's box. */
+static int soul_place(uint32_t game, Box box, uint64_t ms, Box *mate) {
+    const int i = nx_find(game), g = i < 0 ? -1 : nx_names[i].glyph;
+    if (g != G_NORTH && g != G_EAST) return -1;
+    const int battle = battle_active();
+    for (unsigned k = 1; k <= SOUL_SEEN && k <= n_soul_seen; k++) {  /* the latest first */
+        const unsigned s = (n_soul_seen - k) % SOUL_SEEN;
+        if (ms - soul_seen[s].ms > SOUL_SEEN_MS) break;
+        if (soul_seen[s].is_a == (g == G_EAST)) continue;
+        const Box x = g == G_EAST ? soul_seen[s].box : box, a = g == G_EAST ? box : soul_seen[s].box;
+        if (!soul_pair(x, a, battle)) continue;
+        *mate = soul_seen[s].box;
+        return g == G_EAST;
+    }
+    return -1;
+}
+
 static void gc_follow(void);  /* the PlayStation sheet's middle buttons, below */
 
 int yw4_hook_gaiji_render(CPUState *ctx) {
@@ -1356,18 +1446,40 @@ int yw4_hook_gaiji_render(CPUState *ctx) {
     if (key) st8(key + 0x1c, 1);
     uint64_t reqs = ctx->x[2];
     uint32_t n = (uint32_t)ctx->x[3];
+    int soul[COMBO_PARTS], nxa = 0;
+    uint32_t soul_key = 0;
+    int nsoul = soul_icons(soul, &soul_key);  /* the Soultimate's X + A: 0, the game's */
+    const uint64_t ms = nsoul ? SDL_GetTicks() : 0;
+    for (uint32_t i = 0; nsoul && i < n; i++) {
+        Box box;
+        const uint32_t game = request_asked(reqs + (uint64_t)i * 0x38, &box);
+        const int k = game ? nx_find(game) : -1, g = k < 0 ? -1 : nx_names[k].glyph;
+        if (g != G_NORTH && g != G_EAST) continue;
+        const unsigned s = n_soul_seen++ % SOUL_SEEN;
+        soul_seen[s].box = box, soul_seen[s].is_a = g == G_EAST, soul_seen[s].ms = ms, nxa++;
+    }
+    if (!nxa) nsoul = 0;
     for (uint32_t i = 0; i < n; i++) {
         uint64_t req = reqs + (uint64_t)i * 0x38;
         uint32_t now = ld32(req);
         if (!now) continue;
         unsigned slot = (unsigned)(((req >> 3) * 2654435761u) % REMEMBERED);
-        Box box = box_get(req);
-        int ours = remembered[slot].req == req && remembered[slot].shown == now &&
-                   !memcmp(&remembered[slot].shown_box, &box, sizeof box);
-        uint32_t game = ours ? remembered[slot].game : now;
-        Box game_box = ours ? remembered[slot].game_box : box;
+        Box box = box_get(req), asked_box, mate;
+        uint32_t game = request_asked(req, &asked_box);
+        Box game_box = asked_box;
         int sheet = SHEET_NX;
-        uint32_t shown = gaiji_swap(game, &sheet);
+        uint32_t shown = 0;
+        const int place = nsoul ? soul_place(game, asked_box, ms, &mate) : -1;
+        if (place < 0) {
+            shown = gaiji_swap(game, &sheet);
+        } else if (place == 1 && nsoul == 1) {
+            game_box.w = game_box.h = 0;  /* one button: nothing in A's place, it is in the middle */
+        } else {
+            if (nsoul == 1) game_box.x = (asked_box.x + mate.x) / 2, game_box.y = (asked_box.y + mate.y) / 2;
+            const int part = place == 0 ? 0 : nsoul == 3 && ms / SOUL_TURN_MS % 2 ? 2 : 1, k = nx_find(game);
+            shown = soul_key ? soul_key : pad_icon(soul[part], nx_names[k].glyph, nx_names[k].style, &sheet);
+            if (soul_key) sheet = SHEET_KEY;
+        }
         if (!shown) shown = game;
         Box shown_box = game_box;
         if (sheet != SHEET_NX) {
@@ -1389,7 +1501,7 @@ int yw4_hook_gaiji_render(CPUState *ctx) {
             st32(req + 0xc, (uint32_t)shown_box.h), st32(req + 0x10, (uint32_t)shown_box.w);
         }
         remembered[slot].req = req, remembered[slot].game = game, remembered[slot].shown = shown;
-        remembered[slot].game_box = game_box, remembered[slot].shown_box = shown_box;
+        remembered[slot].game_box = asked_box, remembered[slot].shown_box = shown_box;
     }
     return 0;
 }
