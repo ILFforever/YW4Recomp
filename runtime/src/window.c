@@ -1681,6 +1681,9 @@ static void game_pause_toggle(void);
 void window_pause_toggle(void) { game_pause_toggle(); }  /* replays: the key PAUSE */
 int window_paused(void) { return __atomic_load_n(&paused_view, __ATOMIC_ACQUIRE); }
 
+static int minimized;  /* written by the window thread's events, read by the presenting thread (framerate.c) */
+int window_minimized(void) { return __atomic_load_n(&minimized, __ATOMIC_ACQUIRE); }
+
 static void pause_press_button(uint64_t button) {
     pause_press_reads = window_input_reads() + 2;
     __atomic_store_n(&pause_press, button, __ATOMIC_RELEASE);
@@ -4294,6 +4297,13 @@ static void handle_sdl_event(SDL_Event e) {
             if (wheel_queue[dir] > 8) wheel_queue[dir] = 8;
             host_unlock(&mouse_lock);
         }
+        break;
+    case SDL_EVENT_WINDOW_MINIMIZED:
+        __atomic_store_n(&minimized, 1, __ATOMIC_RELEASE);
+        break;
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+        __atomic_store_n(&minimized, 0, __ATOMIC_RELEASE);
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         fprintf(stderr, "yw4: window: keyboard focus gained\n");
