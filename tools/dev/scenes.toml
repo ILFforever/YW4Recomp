@@ -153,3 +153,10 @@ save = "save_issue38"
 replay = "load_save.txt"
 seconds = 600
 about = "Issue #38: the reporter's autosave, where the game closed twice"
+
+# Issue #51 reporter's save (closed on the way to the D Watch mission, RTX 4090 Laptop, 2.5.0). Local only.
+[issue51]
+save = "save_issue51"
+replay = "load_save.txt"
+seconds = 115
+about = "Issue #51: the reporter's save, draw distance x10"

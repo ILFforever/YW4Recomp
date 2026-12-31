@@ -1320,7 +1320,7 @@ void yw4_cbuf_frame(uint64_t frames) {
      * run so far), plus the one the #38 hook saw */
     uint64_t devs[3] = {yw4_image_base + 0x56d8060, yw4_image_base + 0x56dc6c0,
                         __atomic_load_n(&cbuf_device, __ATOMIC_RELAXED)};
-    static uint32_t peak_used, peak_taken, most, slots;
+    static uint32_t peak_used, peak_taken, most, slots, peak_bytes, room;
     for (int d = 0; d < 3; d++) {
         uint64_t blk = devs[d] ? U64(devs[d] + 0x31c0) : 0;
         if (blk < 0x7000000000ull || blk >= 0x7800000000ull) continue;
@@ -1328,6 +1328,10 @@ void yw4_cbuf_frame(uint64_t frames) {
         for (int i = 0; i < 2; i++) {
             uint32_t u = *(const uint32_t *)(uintptr_t)(blk + 0x40 + 4 * i);
             if (u > peak_used) peak_used = u;
+            uint32_t b = *(const uint32_t *)(uintptr_t)(blk + 0x38 + 4 * i);
+            if (b > peak_bytes) peak_bytes = b;
+            uint64_t buf = U64(blk + 0x28 + 8 * i);
+            if (buf) room = *(const uint32_t *)(uintptr_t)(buf + 0x38);
         }
     }
     uint64_t pool = yw4_image_base + 0x5863808;
@@ -1339,14 +1343,19 @@ void yw4_cbuf_frame(uint64_t frames) {
     if (frames % 300 == 0) {
         fprintf(stderr, "yw4: cbuf: frames to %" PRIu64 ": the block's most chunks in a frame %u of %u; the pool's most "
                         "taken %u of %u (now %u)\n", frames, peak_used, most, peak_taken, slots, taken);
-        peak_used = peak_taken = 0;
+        uint64_t heap = U64(U64(yw4_image_base + 0x5863c70) + 0x31c8);
+        fprintf(stderr, "yw4: cbuf: the block's most bytes in a frame %u of %u KiB; its heap's most %u of %u KiB\n",
+                peak_bytes >> 10, room >> 10, *(const uint32_t *)(uintptr_t)(heap + 0x170) >> 10,
+                *(const uint32_t *)(uintptr_t)(heap + 0x10) >> 10);
+        peak_used = peak_taken = peak_bytes = 0;
     }
 }
 
 /* Issue #38, the cause: the frame constant block and the shared chunk pool are sized for the Switch. Walking
  * around towns with our settings (draw distance x4, 120 fps) took 76% of both at once (YW4_CBUF_LOG, 2026-12-04);
  * at a busy quest start both ran out, a model's constants came back null and the game closed. YW4_CBUF_SCALE=<n>
- * (default 2, 1 = the game's sizes) makes both n times larger, right after the game sets them up:
+ * (default 2, 1 = the game's sizes) makes these, and the block's bytes (yw4_hook_cbuf_block_bytes), n times
+ * larger, right after the game sets them up:
  *  - a block (f_97b510): each of its two frame slots has a list of 0x2800 entries of 0x38 bytes (+0x10, +0x18)
  *    and the cap at +0x20 = 0x2800;
  *  - the pool (in f_94a560, x23 = main+0x58637f8): 0xc000 descriptors of 0x68 bytes (+0x8 and +0x10), 0xc000
@@ -1379,6 +1388,26 @@ static void *cbuf_zeroed(size_t size) {  /* 64-byte aligned, zeroed, never freed
 #endif
     if (p) memset(p, 0, size);
     return p;
+}
+
+/* main+0x97b57c and main+0x97b5c8 (issue #51, the limit behind #38): the block's setup is about to make one frame
+ * slot's buffer, w1 = 4 MiB of GPU memory from the game's heap of kind 5 (64 MiB, main+0x5863c70 -> +0x31c8). The
+ * block's allocator rounds each take up to 256 bytes and answers null when the buffer is full, long before the
+ * entries (#51: 7657 of 20480) or the pool run out. YW4_CBUF_SCALE times the size, when the heap keeps
+ * CBUF_HEAP_SPARE free for its other users; else the game's size. Heap: size +0x10, taken +0x16c, peak +0x170.
+ * Measured 2026-12-31 on the reporter's save: 4130 KiB in a frame while the road to Cherry Hills loaded (over the
+ * game's 4096), under 2.2 MiB in play elsewhere. 2 is the most that fits: six buffers, 48 of the heap's 64 MiB. */
+#define CBUF_HEAP_SPARE 0x800000u
+int yw4_hook_cbuf_block_bytes(CPUState *ctx) {
+    uint32_t s = cbuf_scale(), want = 0x400000u * s;
+    if (s == 1 || (uint32_t)ctx->x[1] != 0x400000u) return 0;
+    uint64_t heap = U64(U64(yw4_image_base + 0x5863c70) + 0x31c8);
+    uint32_t size = *(const uint32_t *)(uintptr_t)(heap + 0x10), taken = *(const uint32_t *)(uintptr_t)(heap + 0x16c);
+    int fits = (uint64_t)taken + want + CBUF_HEAP_SPARE <= size;
+    if (fits) ctx->x[1] = want;
+    fprintf(stderr, "yw4: game fix #51: frame constant buffer %u KiB (the heap: %u of %u KiB taken before)%s\n",
+            (uint32_t)ctx->x[1] >> 10, taken >> 10, size >> 10, fits ? "" : ": no room for a larger one");
+    return 0;
 }
 
 /* main+0x97b5dc: a block's setup stored its cap (x19 = the block; both lists were made, the game's size) */
@@ -1434,11 +1463,15 @@ int yw4_hook_model_cbuf_null(CPUState *ctx) {
     if (n <= 5 || n % 1000 == 0) {
         uint64_t dev = ctx->x[19], blk = U64(dev + 0x31c0);
         /* the block's allocator (f_97aff0, its vtable slot 0) fails when the block has taken +0x20 chunks this
-         * frame (count at +0x40 + 4 * the frame index at +0x48), or when the shared chunk pool (main+0x5863808:
+         * frame (count at +0x40 + 4 * the frame index at +0x48), when the frame's buffer (+0x28 + 8 * index, its
+         * size at +0x38) has no bytes left after the ones taken (+0x38 + 4 * index; #51), or when the shared chunk pool (main+0x5863808:
          * descriptors 0x68 bytes, +0x810 taken flags, +0x818 cursor, +0x81c slots) has no free chunk */
         uint32_t fi = blk ? *(const uint32_t *)(uintptr_t)(blk + 0x48) : 0;
         uint32_t used = blk && fi < 2 ? *(const uint32_t *)(uintptr_t)(blk + 0x40 + 4 * fi) : 0;
         uint32_t most = blk ? *(const uint32_t *)(uintptr_t)(blk + 0x20) : 0;
+        uint32_t bytes = blk && fi < 2 ? *(const uint32_t *)(uintptr_t)(blk + 0x38 + 4 * fi) : 0;
+        uint64_t buf = blk && fi < 2 ? U64(blk + 0x28 + 8 * fi) : 0;
+        uint32_t room = buf ? *(const uint32_t *)(uintptr_t)(buf + 0x38) : 0;
         uint64_t pool = yw4_image_base + 0x5863808;
         uint32_t slots = *(const uint32_t *)(uintptr_t)(pool + 0x14), taken = 0;
         const uint8_t *flags = (const uint8_t *)(uintptr_t)U64(pool + 8);
@@ -1446,9 +1479,9 @@ int yw4_hook_model_cbuf_null(CPUState *ctx) {
         fprintf(stderr, "yw4: game fix #38: a model's constant block was null (%ld so far, frame %" PRIu64
                         "): its constants are skipped this once instead of the game closing; device %#" PRIx64
                         ": frame block %#" PRIx64 ", +0x31c8 %#x, overflow block %#" PRIx64
-                        "; the block: frame %u, %u of %u chunks; the pool: %u of %u chunks taken\n",
+                        "; the block: frame %u, %u of %u chunks, %u of %u bytes; the pool: %u of %u chunks taken\n",
                 n, __atomic_load_n(&yw4_frames_presented, __ATOMIC_RELAXED), dev, blk,
-                *(const uint32_t *)(uintptr_t)(dev + 0x31c8), U64(dev + 0x3228), fi, used, most, taken, slots);
+                *(const uint32_t *)(uintptr_t)(dev + 0x31c8), U64(dev + 0x3228), fi, used, most, bytes, room, taken, slots);
     }
     ctx->x[8] = 0;
     return 1;
