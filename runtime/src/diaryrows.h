@@ -23,6 +23,10 @@ uint8_t *diaryrows_setting(const uint8_t *b, size_t n, size_t *out_n);  /* the m
 /* The in-game Save's hint with its slot paging (Left / Right): the English line of a language's system text. */
 uint8_t *diaryrows_save_hint(const uint8_t *b, size_t n, size_t *out_n);
 
+/* Ark Scan's "NFC device not found." says the page isn't supported (issue #52): the same kind of change, in the
+ * languages that have the line. */
+uint8_t *diaryrows_ark_text(const uint8_t *b, size_t n, size_t *out_n);
+
 /* 1 unless YW4_DIARY_SLOTS=0 (the game's single slot). */
 int diaryrows_slots_enabled(void);
 /* 1 unless YW4_DIARY_ROWS=0 or YW4_DIARY_SLOTS=0 (the game's two rows; with the slots off, its single slot). */

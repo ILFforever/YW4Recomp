@@ -20,7 +20,7 @@
 #define R_NFC_NO_DEVICE (127u | (64u << 9)) /* 0x807f */
 
 void yw4_nfc_Initialize(CPUState *c) {
-    fprintf(stderr, "yw4: nfc: Ark Scan opened: no NFC reader, the game shows its own message\n");
+    fprintf(stderr, "yw4: nfc: Ark Scan opened: no NFC reader, the page says it isn't supported\n");
     c->x[0] = R_OK;
 }
 
