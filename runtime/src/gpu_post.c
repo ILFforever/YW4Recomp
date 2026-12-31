@@ -6,7 +6,7 @@
  * Bloom: the bright pass into the half-size image, each level blurred across and down, the composite onto the
  * scene image the game has bound (s's first colour target), then anti-aliasing as after the game's composite.
  * Distance blur: the scene shrunk into the half-size image, the blur rounds (across, down) between that and its
- * pair, the composite onto the scene by depth (the panel's DISTANCE BLUR setting: half its amount, or none).
+ * pair, the composite onto the scene by depth (the panel's DISTANCE BLUR setting: half its amount; off: nothing).
  *
  * Check mode (YW4_BLOOM=check, YW4_DOF_PASS=check): the same passes into copies of the images (the scene copied
  * first); after the game's own composite both versions are copied out and compared once the GPU is done
@@ -494,12 +494,13 @@ void gpu_dof_pass(void *vk_cb, void *gpu_state, const void *data, uint32_t size)
     DofPass p;
     if (size < sizeof p) return;
     memcpy(&p, data, sizeof p);
-    int mode = gpu_dof();  /* the panel's DISTANCE BLUR: 0 off (no composite), 1 half its amount, 2 the game's */
+    int mode = gpu_dof();  /* the panel's DISTANCE BLUR: 0 off (nothing drawn), 1 half its amount, 2 the game's */
     if (p.check && (!mode || !check_now(&dof_chk))) return;
-    gpu_end_rendering(cb, s);
-    layouts();
     /* with full-size effects these keep the game's size ratio, as when the game's own draws are seen (gpu_draw.c) */
     gpu_keep_game_ratio(&p.tex[DOF_A]), gpu_keep_game_ratio(&p.tex[DOF_B]);
+    if (!mode) return;  /* only the composite reads the two images (bloom draws into record 9 next) */
+    gpu_end_rendering(cb, s);
+    layouts();
     GpuImage *g[DOF_IMAGES];
     VkImageView sv[DOF_IMAGES];
     for (int i = 0; i < DOF_IMAGES; i++)
@@ -539,17 +540,15 @@ void gpu_dof_pass(void *vk_cb, void *gpu_state, const void *data, uint32_t size)
         in[0] = rd[DOF_B];
         pass(cb, P_DOF_BLUR, &dst[DOF_A], in, 1, NULL, push);
     }
-    if (mode) {
-        memset(push, 0, sizeof push);
-        memcpy(push, p.focus, sizeof p.focus);
-        if (mode == 1) push[3] *= 0.5f;  /* half the amount (the game's draws get the same in gpu_draw.c) */
-        push[8] = p.texel[0], push[9] = p.texel[1];
-        push[20] = 2.0f, push[21] = camera_far(s, p.far);
-        VkImageView cv[2] = {rd[DOF_A], rd[DOF_DEPTH]};
-        const NvnSamplerDesc *samp[2] = {&color_sampler, &depth_sampler};
-        gpu_passes_other(cb, "our distance blur: composite", 0);
-        pass(cb, P_DOF_COMPOSITE, &dst[DOF_SCENE], cv, 2, samp, push);
-    }
+    memset(push, 0, sizeof push);
+    memcpy(push, p.focus, sizeof p.focus);
+    if (mode == 1) push[3] *= 0.5f;  /* half the amount (the game's draws get the same in gpu_draw.c) */
+    push[8] = p.texel[0], push[9] = p.texel[1];
+    push[20] = 2.0f, push[21] = camera_far(s, p.far);
+    VkImageView cv[2] = {rd[DOF_A], rd[DOF_DEPTH]};
+    const NvnSamplerDesc *samp[2] = {&color_sampler, &depth_sampler};
+    gpu_passes_other(cb, "our distance blur: composite", 0);
+    pass(cb, P_DOF_COMPOSITE, &dst[DOF_SCENE], cv, 2, samp, push);
     gpu_passes_targets(cb, s);
     gpu_dynamic_forget();
     if (p.check) {

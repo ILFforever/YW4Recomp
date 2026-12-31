@@ -35,8 +35,9 @@ its pairwise sums, and the composite's depth to distance to amount, the 4-neighb
 quad, viewport, samplers (colour: min 3 / mag 1; depth: min 2 / mag 0; both through `gpu_sampler`) and blend
 (`source alpha`, `one minus source alpha`; alpha written) are the game's. The composite reads the camera's far
 distance from the camera block the game has bound, as its program does. The panel's DISTANCE BLUR setting is
-applied by our pass (half: the amount constant halved; off: no composite), and its images still keep the game's
-size ratio.
+applied by our pass (half: the amount constant halved; off: nothing drawn since 2026-12-31, also with
+`YW4_DOF_PASS=game`, as only the composite reads the shrunk and blurred scene; before, no composite), and its images
+still keep the game's size ratio.
 
 Left to the game's function: the variant with `renderer +0x2c70` set (a depth-aware shrink with a lookup texture
 and a different composite; not seen yet, logged when it is), and a depth record without its descriptor.
