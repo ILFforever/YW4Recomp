@@ -3444,7 +3444,7 @@ void gpu_present(NvnTexture *t, uint64_t frame, const int crop[4]) {
         submit(cb);
     }
     g->last_frame = present_count;
-    if (gpu_sharpen_ui()) {  /* SHARPEN TEXT AND MENUS (gpu_aa.c): before the captures, screenshots and frame generation */
+    if (gpu_sharpen_ui() && gpu_sharpen()) {  /* SHARPEN TEXT AND MENUS (gpu_aa.c): before the captures, screenshots and frame generation */
         VkCommandBuffer cb = begin();
         gpu_sharpen_ui_present(cb, t);
         submit(cb);
