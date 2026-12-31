@@ -912,8 +912,8 @@ static void pool_import(NvnPool *p) {
      * (Linux), so its rules run on Windows at full speed */
     static int untracked_test = -1;
     if (untracked_test < 0) untracked_test = getenv("YW4_UNTRACKED") && atoi(getenv("YW4_UNTRACKED"));
+    host_lock(&gpu_lock);  /* before host_written_pages: its page list is shared with scan_writes */
     if (untracked_test || host_written_pages(p->storage, p->size, mark_written, p) < 0) g->untracked = 1;
-    host_lock(&gpu_lock);
     host_lock(&pool_lock);
     if (npools == MAX_POOLS) gpu_stop("more than %d memory pools", MAX_POOLS);  /* checked here: two threads can import */
     pools[npools++] = p;
