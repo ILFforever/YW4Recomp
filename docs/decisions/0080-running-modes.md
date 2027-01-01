@@ -123,3 +123,10 @@ Checked with `work/inputs/run_b_jump.txt` on `save_base_walk`, speed and action 
 
 HOLD, JUMP ONLY gave the same at 120 frames/s. A short tap jumps in all of them. Not tried: the bike, a real
 controller, TOGGLE and UNTIL STOP with JUMP ONLY (they reach the same code).
+
+## Change 2027-01-01: a page of its own
+
+The mode, Run and B BUTTON were three rows among the controller's settings, and the table read as a jumble (owner). They
+are now on a Running page, opened from one Running row that shows the mode and what B does, as Mouse buttons is. The rows
+keep their numbers in `bindings.c`; `rows_shown` says which are in the list. The older F1 menu has no pages and keeps all
+three in its list.

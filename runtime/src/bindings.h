@@ -72,6 +72,12 @@ void bindings_pad_only(int on);
 int bindings_rows(BindRow *rows, int max, int *row, int *col, char *help, int help_size);
 /* The keyboard view: the inputs `key` (an SDL_Scancode or MOUSE_BIND_*) is bound to in a set (0 exploring, 1 battles),
  * as a mask of input numbers; an input's settings-file name ("A", "LS_UP", "DPAD_LEFT"). */
+/* The Controls table names its rows by what each button does (1) or by the Switch button (0): LIST SHOWS. */
+int bindings_list_actions(void);
+/* The overlay's Running page (the running mode, the Run key, the B button): bindings_rows gives its rows while open. */
+int bindings_on_run_row(void);
+int bindings_run_page(void);
+void bindings_run_page_set(int open);
 uint32_t bindings_key_inputs(int set, int key);
 const char *bindings_input_id(int i);
 /* The controller view: the connected controller's style (0 Xbox, 1 PlayStation, 2 Nintendo; Xbox when there is

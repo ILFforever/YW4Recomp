@@ -84,7 +84,7 @@ static const Input inputs[NINPUTS] = {
     /* ours: X and A pressed together in a fight, the game's own buttons for the Soultimate, on a key or a button, or
      * two or three buttons, of the player's choice (soul_read). Battles' only. */
     [IN_SOUL] = {"BUTTONS", "SOULTIMATE", "SOULTIMATE", INPUT_OURS, 0, 0, {0}, PAD_NONE},
-    /* ours, the last (issue #18), shown on the Controls page up with the settings, under NINTENDO ICONS (RUN_INPUT_ROW):
+    /* ours, the last (issue #18), shown on the Controls page's Running page (RUN_INPUT_ROW):
      * what it does follows the RUNNING mode (run.c). Left Shift; on a pad the left stick press, shared with Close
      * hints, every button having a job already (owner, 2026-11-18) */
     [IN_RUN] = {"BUTTONS", "RUN", "RUN", INPUT_OURS, 0, 0, {SDL_SCANCODE_LSHIFT}, SDL_GAMEPAD_BUTTON_LEFT_STICK},
@@ -100,27 +100,49 @@ enum { NMOUSE = 2,
        WHEEL_ROW = MOUSE_ROW + 1,
        RUMBLE_ROW = WHEEL_ROW + 1,
        LAYOUT_ROW = RUMBLE_ROW + 1,
-       /* Run / Walk (the last input, ours) and RUNNING up here with the other settings, under NINTENDO ICONS
-        * (owner, 2026-11-17); the Switch's inputs follow KEYS FOR */
+       RUN_PAGE_ROW = LAYOUT_ROW + 1,  /* RUNNING: opens the page of the next three (owner, 2027-01-01) */
        RUN_INPUT = IN_RUN, OURS = 2,  /* and IN_SOUL */
-       RUN_ROW = LAYOUT_ROW + 1,  /* RUNNING, then the Run key under it (owner, 2026-11-18) */
+       RUN_ROW = RUN_PAGE_ROW + 1,  /* the mode, then the Run key under it (owner, 2026-11-18) */
        RUN_INPUT_ROW = RUN_ROW + 1,
        B_ROW = RUN_INPUT_ROW + 1,  /* B BUTTON: jump and run, or jump only (issue #34) */
-       SOUL_ROW = B_ROW + 1,  /* the Soultimate's own button: battles', whatever set the page shows */
-       SET_ROW = SOUL_ROW + 1,
-       FIRST_INPUT = SET_ROW + 1,
-       RESET_ROW = FIRST_INPUT + NINPUTS - OURS, NROWS };
-/* The input a row binds, or -1 for a setting or the reset row. */
-static int row_input(int r) {
-    if (r == RUN_INPUT_ROW) return RUN_INPUT;
-    if (r == SOUL_ROW) return IN_SOUL;
-    return r >= FIRST_INPUT && r < RESET_ROW ? r - FIRST_INPUT : -1;
-}
-
+       SET_ROW = B_ROW + 1,
+       SOUL_ROW = SET_ROW + 1,  /* the Soultimate's own button: battles' first row (owner, 2027-01-01) */
+       FIRST_INPUT = SOUL_ROW + 1,
+       NAMES_ROW = FIRST_INPUT + NINPUTS - OURS,  /* LIST SHOWS: what each button does, or its name */
+       RESET_ROW = NAMES_ROW + 1, NROWS };
+/* These number the rows; which are there now, and in what order, is rows_shown's: `row` is one of these, the callers'
+ * row numbers are places in that list. */
+static int edit_set;  /* the set the controls page shows and changes */
+static int run_page;  /* the overlay shows the Running page: changed on the window's thread, read on the present's */
 /* Two sets of keys: one while exploring, one in battles (battle.c says which), so a key can do one thing on the
  * field and another in a battle. The battle set starts as a copy of the exploring one, with mouse wheel up and
  * down bound to character selection (D-pad up and down); saved with a BATTLE_ prefix. */
 enum { SET_FIELD, SET_BATTLE, NSETS };
+/* The input a row binds, or -1 for a setting or the reset row. */
+static int row_input(int r) {
+    if (r == RUN_INPUT_ROW) return RUN_INPUT;
+    if (r == SOUL_ROW) return IN_SOUL;
+    return r >= FIRST_INPUT && r < NAMES_ROW ? r - FIRST_INPUT : -1;
+}
+/* The rows there now, in order; returns how many. The older F1 menu has no pages: the running rows are in its list, and
+ * LIST SHOWS, which only the overlay follows, is not. */
+static int rows_shown(int ids[NROWS]) {
+    const int older = settings_legacy_open(), page = !older && __atomic_load_n(&run_page, __ATOMIC_RELAXED), battle = edit_set == SET_BATTLE;
+    int n = 0;
+    for (int r = 0; r < NROWS; r++) {
+        const int running = r == RUN_ROW || r == RUN_INPUT_ROW || r == B_ROW;
+        if (page ? !running : (running && !older) || (r == RUN_PAGE_ROW && older) || (r == NAMES_ROW && older) ||
+                              (r == SOUL_ROW && !battle)) continue;
+        ids[n++] = r;
+    }
+    return n;
+}
+static int place_of(int r, const int *ids, int n) {  /* its place in that list; the first when it isn't there */
+    for (int i = 0; i < n; i++)
+        if (ids[i] == r) return i;
+    return 0;
+}
+
 typedef struct {
     int keys[BIND_KEYS];  /* SDL_Scancode or MOUSE_BIND_*, 0 for none */
     int pad;
@@ -131,7 +153,6 @@ static Bound sets[NSETS][NINPUTS];
  * around copies and single writes, never over a call into another module. The startup fill (settings file, ready)
  * runs before those threads read. */
 static HostLock sets_lock = HOST_LOCK_INIT;
-static int edit_set;  /* the set the controls page shows and changes */
 #define bound (sets[edit_set])
 /* the set an input's row on the page shows and changes: the Soultimate's is battles' in both */
 static int row_set(int i) { return i == IN_SOUL ? SET_BATTLE : edit_set; }
@@ -477,6 +498,11 @@ static int using_pad, had_pad;  /* 1 after a gamepad connection or input, 0 afte
  * 2026-11-13: swap the hints, not the buttons): the bottom one still confirms, and its hint shows the B printed on
  * it. pad_style stays what the pad reports (which button does what); hint_style is what the icons follow. */
 static int nintendo_layout;
+/* LIST SHOWS (YW4_CONTROLS_ACTIONS; owner, 2027-01-01): the overlay's Controls table names a row by what its button does
+ * in the set shown (1, to start) or by the Switch button (0). Changed on the window's thread, read on the present's. */
+static int list_actions = 1;
+int bindings_list_actions(void) { return FLAG_GET(list_actions); }
+static int is_on(const char *v) { return !strcmp(v, "1") || !strcmp(v, "ON") || !strcmp(v, "on"); }
 static int hint_style(void) {
     int style = FLAG_GET(pad_style);
     return nintendo_layout && style == STYLE_XBOX ? STYLE_NINTENDO : style;
@@ -1673,8 +1699,9 @@ int bindings_capturing(void) {
 void bindings_cancel(void) { capturing = 0; }
 
 void bindings_select(int r, int c) {
-    if (capturing || r < 0 || r >= NROWS) return;
-    row = r;
+    int ids[NROWS], n = rows_shown(ids);
+    if (capturing || r < 0 || r >= n) return;
+    row = ids[r];
     if (c >= 0 && c < BIND_COLS) col = c;
     if (pad_only) col = BIND_KEYS;
 }
@@ -1682,11 +1709,13 @@ void bindings_select(int r, int c) {
 void bindings_action(int action) {
     sets_ready();
     if (pad_only && !capturing) col = BIND_KEYS;
+    int ids[NROWS], n = rows_shown(ids), at = place_of(row, ids, n);
+    row = ids[at];
     int sens = row - SENS_ROW;  /* the sensitivity rows' axis */
     switch (action) {
     /* the ends stop the choice (no wrapping round: holding a direction stops at the last row) */
-    case SETTINGS_UP: row = row > 0 ? row - 1 : 0; break;
-    case SETTINGS_DOWN: row = row < NROWS - 1 ? row + 1 : NROWS - 1; break;
+    case SETTINGS_UP: row = ids[at > 0 ? at - 1 : 0]; break;
+    case SETTINGS_DOWN: row = ids[at < n - 1 ? at + 1 : n - 1]; break;
     case SETTINGS_LEFT:
     case SETTINGS_RIGHT:
         if (row == SET_ROW) {
@@ -1706,9 +1735,11 @@ void bindings_action(int action) {
         } else if (row == RUN_ROW) {  /* the ends stop, as the sensitivities */
             int m = run_mode() + (action == SETTINGS_RIGHT ? 1 : -1);
             if (m >= 0 && m < RUN_MODES) run_mode_set(m), settings_save();
+        } else if (row == NAMES_ROW) {
+            FLAG_SET(list_actions, !list_actions), settings_save();
         } else if (row == B_ROW) {
             if (run_mode() != RUN_DEFAULT) run_b_jump_only_set(!run_b_jump_only()), settings_save();
-        } else if (row == MOUSE_ROW) {  /* the Mouse buttons row opens its page (gamemenu.c): nothing here */
+        } else if (row == MOUSE_ROW || row == RUN_PAGE_ROW) {  /* these open their pages (gamemenu.c): nothing here */
         } else if (!pad_only) {  /* a pad stays on its own column */
             col = action == SETTINGS_LEFT ? (col > 0 ? col - 1 : 0) : (col < BIND_COLS - 1 ? col + 1 : BIND_COLS - 1);
         }
@@ -1729,6 +1760,8 @@ void bindings_action(int action) {
             swheel_set_enabled(!swheel_enabled()), settings_save();
         } else if (row == RUN_ROW) {
             run_mode_set((run_mode() + 1) % RUN_MODES), settings_save();
+        } else if (row == NAMES_ROW) {
+            FLAG_SET(list_actions, !list_actions), settings_save();
         } else if (row == B_ROW) {  /* greyed out in DEFAULT, where B is the only way to run */
             if (run_mode() != RUN_DEFAULT) run_b_jump_only_set(!run_b_jump_only()), settings_save();
         } else if (row == RESET_ROW) {
@@ -1738,7 +1771,7 @@ void bindings_action(int action) {
             else reset_set(SET_FIELD);
             host_unlock(&sets_lock);
             settings_save();
-        } else if (row == MOUSE_ROW) {  /* opens its page (gamemenu.c) */
+        } else if (row == MOUSE_ROW || row == RUN_PAGE_ROW) {  /* these open their pages (gamemenu.c) */
         } else if (row == RUN_INPUT_ROW && run_mode() == RUN_DEFAULT) {  /* greyed out: it does nothing */
         } else {
             capturing = 1, capture_since = SDL_GetTicks(), combo_n = 0;
@@ -1752,6 +1785,7 @@ void bindings_action(int action) {
             settings_save();
         }
         if (row == LAYOUT_ROW) nintendo_layout = 0, settings_save();
+        if (row == NAMES_ROW) FLAG_SET(list_actions, 1), settings_save();
         if (row == WHEEL_ROW) swheel_set_enabled(1), settings_save();  /* back to its start: on */
         if (row == RUN_ROW) run_mode_set(RUN_DEFAULT), settings_save();  /* back to the game's */
         if (row == B_ROW && run_mode() != RUN_DEFAULT) run_b_jump_only_set(0), settings_save();
@@ -1824,6 +1858,14 @@ int bindings_mouse_choices(int *out, int max) {
     return n;
 }
 int bindings_on_mouse_row(void) { return row == MOUSE_ROW; }
+int bindings_on_run_row(void) { return row == RUN_PAGE_ROW; }
+int bindings_run_page(void) { return __atomic_load_n(&run_page, __ATOMIC_RELAXED); }
+void bindings_run_page_set(int open) {  /* opens on its first row; back in the list on the row that opened it */
+    if (bindings_run_page() == open) return;
+    capturing = 0;
+    __atomic_store_n(&run_page, open, __ATOMIC_RELAXED);
+    row = open ? RUN_ROW : RUN_PAGE_ROW;
+}
 int bindings_set_shown(void) { return edit_set; }
 
 /* The Soultimate's row takes up to three buttons held together: each press adds one, the first let go ends it. */
@@ -1834,7 +1876,7 @@ static void combo_add(int pad) {
     combo_held[combo_n++] = pad, capture_since = SDL_GetTicks();
 }
 static void combo_release(int pad) {
-    if (!bindings_capturing() || row != SOUL_ROW || col != BIND_KEYS) return;
+    if (!bindings_capturing() || row_input(row) != IN_SOUL || col != BIND_KEYS) return;
     int one = 0;  /* of these: not the press that opened the row, let go only now */
     for (int i = 0; i < combo_n; i++) one |= combo_held[i] == pad;
     if (!one) return;
@@ -1848,7 +1890,7 @@ void bindings_capture_button_up(int button) { combo_release(button); }
 
 int bindings_capture_button(int button) {
     if (!bindings_capturing()) return 0;
-    if (row == SOUL_ROW && col == BIND_KEYS) return combo_add(button), 1;
+    if (row_input(row) == IN_SOUL && col == BIND_KEYS) return combo_add(button), 1;
     capturing = 0;
     if (col == BIND_KEYS) {
         host_lock(&sets_lock);
@@ -1860,7 +1902,7 @@ int bindings_capture_button(int button) {
 }
 
 int bindings_capture_axis(int axis, int value) {
-    if (bindings_capturing() && row == SOUL_ROW && col == BIND_KEYS) {
+    if (bindings_capturing() && row_input(row) == IN_SOUL && col == BIND_KEYS) {
         /* the triggers. 0 always: the window's own trigger pages follow this pull and its end too (panel_pad_triggers) */
         if (value > 24000) combo_add(AXIS(axis, 1));
         else if (value < 8000) combo_release(AXIS(axis, 1));
@@ -1900,6 +1942,25 @@ void bindings_input_title(int i, char *s, size_t n) {
     else if (n) *s = 0;
 }
 
+/* The Soultimate's row with nothing set on a device (r's cells, under sets_lock): the game's own X + A, by the keys or
+ * the controller buttons those two are on in battles, not a dash, since that is what does it (owner, 2027-01-01). */
+static void soul_defaults(BindRow *r, const Bound *of) {
+    const Bound *x = &sets[SET_BATTLE][IN_X], *a = &sets[SET_BATTLE][IN_A];
+    int own_key = 0, xk = 0, ak = 0;
+    for (int k = BIND_KEYS - 1; k >= 0; k--) {
+        own_key |= of->keys[k] != 0;
+        if (x->keys[k]) xk = x->keys[k];
+        if (a->keys[k]) ak = a->keys[k];
+    }
+    for (int p = 0; p < BMOUSE_PARTS; p++) own_key |= mouse_map[SET_BATTLE][p] == IN_SOUL;
+    if (!own_key && xk && ak) {
+        size_t o = (size_t)snprintf(r->cells[0], BIND_NAME, "%s + ", key_shown(xk));
+        if (o < BIND_NAME) snprintf(r->cells[0] + o, BIND_NAME - o, "%s", key_shown(ak));
+    }
+    if (of->pad == PAD_NONE && x->pad != PAD_NONE && a->pad != PAD_NONE)
+        combo_name(combo_of((const int[2]){resolve(x->pad), resolve(a->pad)}, 2), 1, r->cells[BIND_KEYS], BIND_NAME);
+}
+
 /* An input's row: its two keys and its gamepad input, each marked when another input has it too. */
 static void input_row(BindRow *r, int i) {
     memset(r, 0, sizeof *r);
@@ -1913,73 +1974,54 @@ static void input_row(BindRow *r, int i) {
     if (i == IN_SOUL) combo_name(of->pad, 1, r->cells[BIND_KEYS], BIND_NAME);
     else snprintf(r->cells[BIND_KEYS], BIND_NAME, "%s", pad_label(of->pad));
     r->conflict[BIND_KEYS] = also_used(i, 0, of->pad) >= 0;
+    if (i == IN_SOUL) soul_defaults(r, of);
     host_unlock(&sets_lock);
+}
+
+/* One row of the page (not an input's: input_row). */
+static void setting_row(BindRow *r, int id) {
+    static const struct { int id; const char *group, *name; } names[] = {
+        {SENS_ROW, "MOUSE", "HORIZONTAL"}, {SENS_ROW + 1, "MOUSE", "VERTICAL"},
+        {MOUSE_ROW, "MOUSE", "BUTTONS"},  /* the overlay draws it as a way into its page */
+        {WHEEL_ROW, "MOUSE", "SHORTCUT WHEEL"}, {RUMBLE_ROW, "CONTROLLER", "VIBRATION"},
+        {LAYOUT_ROW, "CONTROLLER", "NINTENDO ICONS"}, {RUN_PAGE_ROW, "RUNNING", "PAGE"}, {RUN_ROW, "RUNNING", "MODE"},
+        {B_ROW, "BUTTONS", "B BUTTON"}, {SET_ROW, "KEYS FOR", "SET"}, {NAMES_ROW, "BUTTONS", "LIST SHOWS"}};
+    memset(r, 0, sizeof *r);
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (names[i].id == id) r->group = names[i].group, r->name = names[i].name, r->value = 1;
+    const char *v = "";
+    switch (id) {
+    case SENS_ROW: case SENS_ROW + 1:
+        snprintf(r->cells[0], BIND_NAME, "%sX", sens_values[sens_index(id - SENS_ROW)]);
+        return;
+    case MOUSE_ROW: v = "OPEN"; break;
+    case WHEEL_ROW: v = swheel_enabled() ? "ON" : "OFF"; break;
+    case RUMBLE_ROW: v = window_rumble_enabled() ? "ON" : "OFF"; break;
+    case LAYOUT_ROW: v = nintendo_layout ? "ON" : "OFF"; break;
+    case RUN_PAGE_ROW:  /* the page's two settings, for the row that opens it; B's only where it can be changed */
+        if (run_mode() != RUN_DEFAULT) snprintf(r->cells[1], BIND_NAME, "%s", run_b_jump_only_active() ? "JUMP ONLY" : "JUMP + RUN");
+        v = run_mode_name(run_mode());
+        break;
+    case RUN_ROW: v = run_mode_name(run_mode()); break;
+    case B_ROW: r->disabled = run_mode() == RUN_DEFAULT, v = run_b_jump_only_active() ? "JUMP ONLY" : "JUMP + RUN"; break;
+    case SET_ROW: v = edit_set ? "BATTLES" : "EXPLORING"; break;
+    case NAMES_ROW: v = bindings_list_actions() ? "ACTIONS" : "BUTTONS"; break;
+    case RESET_ROW: r->name = edit_set ? "COPY THE EXPLORING KEYS" : "RESET ALL TO THE STARTING KEYS"; return;
+    }
+    snprintf(r->cells[0], BIND_NAME, "%s", v);
 }
 
 int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help, int help_size) {
     sets_ready();
-    int n = 0;
-    static const char *const sens_names[NMOUSE] = {"HORIZONTAL", "VERTICAL"};
-    for (int a = 0; a < NMOUSE && n < max; a++) {
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "MOUSE", r->name = sens_names[a], r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "%sX", sens_values[sens_index(a)]);
+    int ids[NROWS], shown = rows_shown(ids), n = shown < max ? shown : max;
+    for (int i = 0; i < n; i++) {
+        const int in = row_input(ids[i]);
+        if (in < 0) setting_row(&rows[i], ids[i]);
+        else input_row(&rows[i], in);
+        if (ids[i] == RUN_INPUT_ROW) rows[i].disabled = run_mode() == RUN_DEFAULT;  /* greyed out where it does nothing (owner, 2026-11-18) */
     }
-    if (n < max) {  /* the Mouse buttons row: the overlay draws it as a way into its page */
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "MOUSE", r->name = "BUTTONS", r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "OPEN");
-    }
-    if (n < max) {  /* the shortcut wheel: an On / Off pill (gamemenu.c) */
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "MOUSE", r->name = "SHORTCUT WHEEL", r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "%s", swheel_enabled() ? "ON" : "OFF");
-    }
-    if (n < max) {
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "CONTROLLER", r->name = "VIBRATION", r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "%s", window_rumble_enabled() ? "ON" : "OFF");
-    }
-    if (n < max) {
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "CONTROLLER", r->name = "NINTENDO ICONS", r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "%s", nintendo_layout ? "ON" : "OFF");
-    }
-    if (n < max) {  /* RUNNING (RUN_ROW), a setting in both sets, then the Run key under it (RUN_INPUT_ROW) */
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "RUNNING", r->name = "MODE", r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "%s", run_mode_name(run_mode()));
-    }
-    if (n < max) {
-        input_row(&rows[n], RUN_INPUT);
-        rows[n++].disabled = run_mode() == RUN_DEFAULT;  /* greyed out where it does nothing (owner, 2026-11-18) */
-    }
-    if (n < max) {
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "BUTTONS", r->name = "B BUTTON", r->value = 1, r->disabled = run_mode() == RUN_DEFAULT;
-        snprintf(r->cells[0], BIND_NAME, "%s", run_b_jump_only_active() ? "JUMP ONLY" : "JUMP + RUN");
-    }
-    if (n < max) input_row(&rows[n++], IN_SOUL);
-    if (n < max) {
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->group = "KEYS FOR", r->name = "SET", r->value = 1;
-        snprintf(r->cells[0], BIND_NAME, "%s", edit_set ? "BATTLES" : "EXPLORING");
-    }
-    for (int i = 0; i < NINPUTS - OURS && n < max; i++) input_row(&rows[n++], i);  /* the Switch's inputs */
-    if (n < max) {
-        BindRow *r = &rows[n++];
-        memset(r, 0, sizeof *r);
-        r->name = edit_set ? "COPY THE EXPLORING KEYS" : "RESET ALL TO THE STARTING KEYS";
-    }
-    *sel_row = row, *sel_col = col;
+    *sel_row = place_of(row, ids, n), *sel_col = col;
+    const int row = ids[*sel_row];  /* the one the texts below are about */
     char title[48], other[48];
     /* each: "WHAT IT IS|HOW TO CHANGE IT" (BIND_HELP_SPLIT): the overlay keeps the second part on its own line, in
      * the same place for every row (owner, 2026-11-18) */
@@ -2020,10 +2062,22 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
                  nintendo_layout ? "ON" : "OFF");
         return n;
     }
+    if (row == RUN_PAGE_ROW) {
+        snprintf(help, (size_t)help_size,
+                 "HOW YOU RUN WHILE EXPLORING: THE RUNNING MODE, THE RUN KEY AND WHAT HOLDING B DOES.|ENTER OR CLICK: OPEN.");
+        return n;
+    }
+    if (row == NAMES_ROW) {
+        snprintf(help, (size_t)help_size, "%s|LEFT/RIGHT OR ENTER/A: CHANGE. DELETE OR X: BACK TO ACTIONS.",
+                 list_actions ? "THIS LIST NAMES EACH BUTTON BY WHAT IT DOES. THE SWITCH BUTTON IT STANDS FOR IS SHOWN HERE "
+                                "WHEN YOU CHOOSE A ROW."
+                              : "THIS LIST NAMES EACH BUTTON AS ON THE SWITCH. WHAT IT DOES IS SHOWN HERE WHEN YOU CHOOSE "
+                                "A ROW.");
+        return n;
+    }
     if (row == SET_ROW) {
         snprintf(help, (size_t)help_size,
-                 "WHICH KEYS THIS PAGE SHOWS AND CHANGES: THE ONES FOR EXPLORING OR THE ONES FOR BATTLES. THE GAME "
-                 "USES EACH SET BY ITSELF, SO A KEY CAN DO ONE THING ON THE FIELD AND ANOTHER IN A BATTLE.%s|"
+                 "PICK WHICH CONTROLS TO SEE AND CHANGE: EXPLORING OR BATTLES.%s|"
                  "LEFT/RIGHT: SWITCH.",
                  battle_active() ? " A BATTLE IS ON NOW." : "");
         return n;
@@ -2129,6 +2183,10 @@ int bindings_load_line(const char *name, const char *value) {
         if (!getenv(name)) run_b_jump_only_set(atoi(value));
         return 1;
     }
+    if (!strcmp(name, "YW4_CONTROLS_ACTIONS")) {  /* the environment wins */
+        FLAG_SET(list_actions, is_on(getenv(name) ? getenv(name) : value));
+        return 1;
+    }
     if (!strcmp(name, "YW4_NINTENDO_LAYOUT")) {
         const char *e = getenv(name);  /* the environment wins, as for every setting */
         if (e) value = e;
@@ -2198,6 +2256,7 @@ void bindings_save(FILE *f) {
     fprintf(f, "YW4_RUMBLE=%d\n", window_rumble_enabled());
     fprintf(f, "YW4_SHORTCUT_WHEEL=%d\n", swheel_enabled());
     fprintf(f, "YW4_NINTENDO_LAYOUT=%d\n", nintendo_layout);
+    fprintf(f, "YW4_CONTROLS_ACTIONS=%d\n", list_actions);
     fprintf(f, "YW4_RUN_MODE=%s\n", run_mode_save(run_mode()));
     fprintf(f, "YW4_B_JUMP_ONLY=%d\n", run_b_jump_only());
     fprintf(f, "YW4_KEYS_VERSION=%d\n", keys_version);  /* migrate_target_keys: done for this file */

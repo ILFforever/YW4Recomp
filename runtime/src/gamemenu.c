@@ -649,7 +649,7 @@ static void accept(void) {
     switch (sel) {
     case GM_RESUME: close_and_resume(); break;
     case GM_SETTINGS: focus = 1, in_rows = 0; break;  /* into its page: its sections first */
-    case GM_CONTROLS: focus = 1, mb_open = 0; break;
+    case GM_CONTROLS: focus = 1, mb_open = 0, bindings_run_page_set(0); break;
     case GM_ONLINE: focus = 1; break;
     case GM_PERF: focus = 1; break;
     case GM_CHEATS: focus = 1; break;
@@ -853,9 +853,16 @@ static void controls_page_action(int a) {
         mb_page_open();  /* the Mouse buttons row: its page */
         return;
     }
-    if (a == GM_BACK || a == GM_LEAVE) {
+    if (ctrl_view && (a == GM_ACCEPT || a == GM_RIGHT) && bindings_on_run_row() && !bindings_capturing()) {
+        bindings_run_page_set(1);  /* the Running row: its page */
+        return;
+    }
+    if ((a == GM_BACK || a == GM_LEAVE) && bindings_run_page()) {
+        bindings_run_page_set(0);  /* back to the Controls table */
+    } else if (a == GM_BACK || a == GM_LEAVE) {
         bindings_cancel();
         focus = 0, sel = GM_RESUME;
+    } else if (a == GM_ALT && bindings_run_page()) {  /* the views are the Controls page's */
     } else if (a == GM_ALT && !bindings_capturing()) {  /* P, Y / Triangle: Overview <-> Bindings */
         ctrl_view = !ctrl_view;
     } else if (!ctrl_view) {  /* the Overview: Q / E (LB / RB) step the mode; nothing else to choose */
@@ -1334,10 +1341,11 @@ static int gamemenu_mouse_controls(const Hit *h, int click) {
     case HIT_BIND:
         focus = 1, bindings_select(h->a, h->b < 0 ? -1 : h->b);
         if (click && bindings_on_mouse_row()) mb_page_open();  /* the Mouse buttons row: its page */
+        else if (click && bindings_on_run_row()) bindings_run_page_set(1);
         else if (click && h->b != -2) bindings_action(SETTINGS_ACCEPT);  /* a key: waits for the new one; a value: the next */
         return 1;
     case HIT_MB_BACK:
-        if (click) mb_open = 0, mb_list = 0;
+        if (click) mb_open = 0, mb_list = 0, bindings_run_page_set(0);
         return 1;
     case HIT_MB_SET:
         if (click) mb_set = h->a;
@@ -1654,7 +1662,7 @@ static int locked_on(const char *why) { return !strncmp(why, "ALWAYS ON", 9); }
 static void sentence_case(const char *in, char *out, size_t n) {
     static const char *const keep[] = {"HUD", "FXAA", "SMAA", "TAA", "FSR", "DLSS", "GPU", "GPUS", "CPU", "AMD",
                                        "NVIDIA", "RTX", "HD", "MS", "F3", "F11", "AI", "ZL", "ZR", "LB", "RB", "LT",
-                                       "RT", "L1", "R1", "L2", "R2", "L3", "R3", "PS", "NINTENDO"};
+                                       "RT", "L1", "R1", "L2", "R2", "L3", "R3", "PS"};
     /* the F1 panel font's own symbols (bindings.c): arrows, and PlayStation's shapes by name */
     static const char *const sym[9] = {NULL, "\xe2\x86\x91", "\xe2\x86\x93", "\xe2\x86\x90", "\xe2\x86\x92",
                                        "Triangle", "Circle", "Square", "Cross"};
@@ -1674,13 +1682,18 @@ static void sentence_case(const char *in, char *out, size_t n) {
                 p = e;
                 continue;
             }
+            if (len == 8 && !strncmp(p, "NINTENDO", 8)) {  /* a name: its capital wherever it stands */
+                for (const char *q = "Nintendo"; *q && o + 1 < n; q++) out[o++] = *q;
+                p = e;
+                continue;
+            }
             int acr = 0;
             for (size_t k = 0; k < sizeof keep / sizeof *keep; k++)
                 if (strlen(keep[k]) == len && !strncmp(keep[k], p, len)) acr = 1;
             acr |= len == 1 && p - in >= 2 && p[-2] == '+';  /* "LB + A": a button, as the first word is */
             int times = *p == 'X' && p[1] >= '0' && p[1] <= '9';  /* "X16": a multiplier, lower case */
             for (const char *q = p; q < e && o + 1 < n; q++)
-                out[o++] = acr || (q == in && !times) ? *q : (char)(*q >= 'A' && *q <= 'Z' ? *q + 32 : *q);
+                out[o++] = acr || ((q == in || (q == p && p - in >= 2 && p[-2] == '+')) && !times) ? *q : (char)(*q >= 'A' && *q <= 'Z' ? *q + 32 : *q);
             p = e;
         } else {
             out[o++] = *p++;
@@ -2806,19 +2819,24 @@ static void mb_value(int set, int input, char *act, size_t na, char *sw, size_t 
     snprintf(act, na, "%s", a ? a : set ? "Nothing in battles" : "Nothing while exploring");
 }
 
-/* The Mouse buttons page (owner's pick B, 2026-11-13): the mouse drawn at the left, lit by what its parts press in
- * the set shown, the rows at the right with ‹ › (the part in focus ringed in gold on both), a box explaining the row,
- * and the list over it all when open. */
-static void draw_mouse_page(const UiCanvas *c, const GameMenuInfo *in) {
-    char act[96], sw[48], t[200];
-    /* the title: ‹ Controls (back), Mouse buttons, the Exploring / Battle switch at the right */
+/* The title of a page under Controls: ‹ Controls (back), then its name */
+static void draw_controls_back(const UiCanvas *c, const char *title) {
     float bw = ui_text_w(UI_ROUNDED_700, 16, "Controls") + 58, by = 76 + (34 * 1.25f - 48) / 2;
     int bh = hovered(HIT_MB_BACK, 0, 0);
     ui_box(c, 488, by, bw, 48, 24, bh ? LILAC : WHITE, 2, PLUM);
     ui_icon(c, ICON_PREV, 488 + 14, by + 13, 22, 2.4f, PLUM);
     ui_text_in(c, UI_ROUNDED_700, 16, 488 + 38, by, bw - 50, 48, 0, "Controls", PLUM);
     hit_add(488, by, bw, 48, HIT_MB_BACK, 0, 0);
-    ui_text(c, UI_ROUNDED_800, 34, 488 + bw + 18, 76, 34 * 1.25f, "Mouse buttons", TITLE);
+    ui_text(c, UI_ROUNDED_800, 34, 488 + bw + 18, 76, 34 * 1.25f, title, TITLE);
+}
+
+/* The Mouse buttons page (owner's pick B, 2026-11-13): the mouse drawn at the left, lit by what its parts press in
+ * the set shown, the rows at the right with ‹ › (the part in focus ringed in gold on both), a box explaining the row,
+ * and the list over it all when open. */
+static void draw_mouse_page(const UiCanvas *c, const GameMenuInfo *in) {
+    char act[96], sw[48], t[200];
+    /* the title, and the Exploring / Battle switch at the right */
+    draw_controls_back(c, "Mouse buttons");
     static const char *const sets[2] = {"Exploring", "Battle"};
     float sw2 = kv_seg(NULL, 0, 0, sets, 2, mb_set, HIT_MB_SET);
     kv_seg(c, 1512 - sw2, 76 + (34 * 1.25f - 48) / 2, sets, 2, mb_set, HIT_MB_SET);
@@ -2926,6 +2944,24 @@ static void draw_mouse_page(const UiCanvas *c, const GameMenuInfo *in) {
     }
 }
 
+/* A row of the Controls table by what it does in the set shown (LIST SHOWS: ACTIONS): "Yo-kai Beam", with the direction
+ * where several rows do the same ("Move up", "Shortcut left"). 0: nothing known, or a row of ours, named for what it
+ * does already (Run, Soultimate): the row keeps its button's name. */
+static int action_label(const BindRow *r, int set, char *out, size_t n) {
+    if (!r->id || !strcmp(r->id, "RUN") || !strcmp(r->id, "SOULTIMATE")) return 0;
+    const char *a = kv_action(set, r->id), *dir = "";
+    if (!a) return 0;
+    if (strcmp(r->group, "BUTTONS")) {  /* the D-pad and the sticks: their rows are named UP, DOWN, LEFT, RIGHT */
+        static const char *const dirs[4][2] = {{"UP", "up"}, {"DOWN", "down"}, {"LEFT", "left"}, {"RIGHT", "right"}};
+        for (int k = 0; k < 4; k++)
+            if (!strcmp(r->name, dirs[k][0])) dir = dirs[k][1];
+    }
+    const char *more = strstr(a, " (");  /* "Cycle targets left (allies and enemies)" */
+    if (!more) more = a + strlen(a);
+    snprintf(out, n, "%.*s%s%s%s", (int)(more - a), a, *dir ? " " : "", dir, more);
+    return 1;
+}
+
 static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
     static BindRow rows[64];
     char help[512], t[160], u[160];
@@ -2935,14 +2971,18 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
         draw_mouse_page(c, in);
         return;
     }
-    ui_text(c, UI_ROUNDED_800, 34, 488, 76, 34 * 1.25f, "Controls", TITLE);
+    const int running = ctrl_view && bindings_run_page();
+    if (running) draw_controls_back(c, "Running");
+    else ui_text(c, UI_ROUNDED_800, 34, 488, 76, 34 * 1.25f, "Controls", TITLE);
     /* one button at the right of the title: to the keyboard view, or back to the bindings (P, Y / Triangle) */
     const char *other = !ctrl_view ? "Bindings" : in->pad ? "Controller view" : "Keyboard view";
     float vw = ui_text_w(UI_ROUNDED_700, 17, other) + 40, vh = 48, vx = 488 + 1024 - vw, vy = 76 + (34 * 1.25f - vh) / 2;
-    int vhov = hovered(HIT_KV_TAB, !ctrl_view, 0);
-    ui_box(c, vx, vy, vw, vh, 24, vhov ? LILAC : WHITE, 2, PLUM);
-    ui_text_in(c, UI_ROUNDED_700, 17, vx, vy, vw, vh, 1, other, PLUM);
-    hit_add(vx, vy, vw, vh, HIT_KV_TAB, !ctrl_view, 0);
+    if (!running) {
+        int vhov = hovered(HIT_KV_TAB, !ctrl_view, 0);
+        ui_box(c, vx, vy, vw, vh, 24, vhov ? LILAC : WHITE, 2, PLUM);
+        ui_text_in(c, UI_ROUNDED_700, 17, vx, vy, vw, vh, 1, other, PLUM);
+        hit_add(vx, vy, vw, vh, HIT_KV_TAB, !ctrl_view, 0);
+    }
     float top = 76 + 34 * 1.25f + 22, bottom = 40 + 764 - 36;
     if (!ctrl_view) {  /* the controller when it was used last, else the keyboard */
         if (in->pad) draw_controls_pad(c, in, 488, top, 1024, 0);
@@ -2951,12 +2991,13 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
     }
     if (in->pad_name) snprintf(t, sizeof t, "%s connected", in->pad_name);
     else snprintf(t, sizeof t, "No controller connected");
-    ui_text_in(c, UI_GOTHIC_400, 16, 488, 76 + 12, 1024 - vw - 24, 34 * 1.25f - 12, 2, t, MUTED);
+    if (!running) ui_text_in(c, UI_GOTHIC_400, 16, 488, 76 + 12, 1024 - vw - 24, 34 * 1.25f - 12, 2, t, MUTED);
     /* the help: a fixed height (3 lines for what the row is, then its controls on a line of their own), so the table
      * keeps its size and the controls their place from row to row (owner, 2026-11-18) */
     const float hlh = 15 * 1.45f, hh = 4 * hlh + 4;
     float x = 488, w = 1024, cw[3] = {379, 379, 266}, hdr = 16 * 1.45f + 28, rh = 17 * 1.45f + 24;
     int visible = (int)((bottom - hh - 22 - top - hdr - 6) / rh);
+    if (visible > n) visible = n;  /* the Running page: as tall as its rows */
     if (visible < 1) visible = 1;
     float th = hdr + visible * rh + 6;  /* +2 top border, +2 bottom border, +2 bottom inset matching the ring's sides */
     /* the rows shown: they move only when the chosen row leaves them (keys, the pad, the wheel), never because the
@@ -2970,7 +3011,8 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
     ui_box(c, x, top, w, th, 16, WHITE, 2, LINE);
     ui_box(c, x + 2, top + 2, w - 4, hdr, 14, SOFT, 0, 0);
     ui_rect(c, x + 2, top + 2 + hdr - 14, w - 4, 14, SOFT, 1);
-    static const char *const heads[3] = {"Switch button", "Keyboard", "Controller"};
+    const int actions = bindings_list_actions();
+    const char *const heads[3] = {running ? "Setting" : actions ? "Action" : "Switch button", "Keyboard", "Controller"};
     float cx = x;
     for (int k = 0; k < 3; k++) ui_text_in(c, UI_GOTHIC_700, 16, cx + 22, top + 2, 0, hdr, 0, heads[k], PLUM), cx += cw[k];
     float y = top + 2 + hdr;
@@ -2988,9 +3030,11 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
         /* the Switch input's name */
         if (!r->group) snprintf(u, sizeof u, "%s", r->name);  /* the reset row */
         else if (!strcmp(r->group, "BUTTONS")) snprintf(u, sizeof u, "%s", r->name);
+        else if (!strcmp(r->name, "PAGE")) snprintf(u, sizeof u, "%s", r->group);
         else if (!strcmp(r->group, "KEYS FOR")) snprintf(u, sizeof u, "KEYS FOR");
         else snprintf(u, sizeof u, "%s %s", r->group, r->name);
-        sentence_case(u, t, sizeof t);
+        if (!actions || !action_label(r, bindings_set_shown() ? 1 : 0, u, sizeof u)) sentence_case(u, t, sizeof t);
+        else kv_fit(UI_GOTHIC_400, 17, u, cw[0] - 30, t, sizeof t);
         ui_text_in(c, UI_GOTHIC_400, 17, x + 22, y, 0, rh, 0, t, r->disabled ? MUTED : INK);  /* greyed: does nothing */
         if (!r->group) continue;
         if (r->value && !strcmp(r->group, "MOUSE") && !strcmp(r->name, "BUTTONS")) {
@@ -3011,6 +3055,22 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
                 sx += chw + 8, any = 1;
             }
             if (!any) ui_text_in(c, UI_GOTHIC_500, 16, sx, y, 0, rh, 0, "Nothing bound", MUTED);
+            ui_icon(c, ICON_NEXT, x + w - 46, y + (rh - 24) / 2, 24, 2.6f, PLUM);
+            continue;
+        }
+        if (r->value && !strcmp(r->name, "PAGE")) {  /* the way into the Running page: its settings as chips, and a › */
+            static const char *const what_of[2] = {"Mode", "B button"};
+            float sx = x + cw[0] + 22, chh = 28;
+            for (int k = 0; k < 2; k++) {
+                if (!*r->cells[k]) continue;
+                char chipt[64];
+                sentence_case(r->cells[k], t, sizeof t);
+                snprintf(chipt, sizeof chipt, "%s: %s", what_of[k], t);
+                float chw = ui_text_w(UI_GOTHIC_700, 13, chipt) + 20;
+                ui_box(c, sx, y + (rh - chh) / 2, chw, chh, 8, SOFT, 0, 0);
+                ui_text_in(c, UI_GOTHIC_700, 13, sx, y + (rh - chh) / 2, chw, chh, 1, chipt, PLUM);
+                sx += chw + 8;
+            }
             ui_icon(c, ICON_NEXT, x + w - 46, y + (rh - 24) / 2, 24, 2.6f, PLUM);
             continue;
         }
@@ -3106,7 +3166,14 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
         int first = bindings_set_shown() ? 1 : 0;
         const char *f = kv_action(0, sel->id), *b = kv_action(1, sel->id), *s = kv_action(2, sel->id);
         size_t o = 0;
-        if (f && b && !strcmp(f, b)) {
+        if (actions) {  /* the table says what it does in either set: here what it does in cutscenes, then, as an aside,
+                         * which Switch button it is (owner, 2027-01-01) */
+            if (!strcmp(sel->group, "BUTTONS")) snprintf(u, sizeof u, "%s", sel->name);
+            else snprintf(u, sizeof u, "%s %s", sel->group, sel->name);
+            sentence_case(u, t, sizeof t);
+            if (s) snprintf(what, sizeof what, "Cutscenes: %s. (Switch button: %s)", s, t);
+            else snprintf(what, sizeof what, "(Switch button: %s)", t);
+        } else if (f && b && !strcmp(f, b)) {
             o += (size_t)snprintf(what + o, sizeof what - o, "Exploring and battles: %s.", f);
         } else {
             const char *label[2] = {"Exploring", "Battles"}, *act[2] = {f, b};
@@ -3116,7 +3183,7 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
                     o += (size_t)snprintf(what + o, sizeof what - o, "%s%s: %s.", o ? " " : "", label[m], act[m]);
             }
         }
-        if (s && o < sizeof what) snprintf(what + o, sizeof what - o, "%sCutscenes: %s.", o ? " " : "", s);
+        if (s && !actions && o < sizeof what) snprintf(what + o, sizeof what - o, "%sCutscenes: %s.", o ? " " : "", s);
     }
     ui_text_wrap(c, UI_GOTHIC_500, 15, 0, x, top + th + 22, w, hlh, 0, what, MUTED);
     ui_text_wrap(c, UI_GOTHIC_500, 15, 0, x, top + th + 22 + 3 * hlh + 4, w, hlh, 0, how, MUTED);
@@ -4204,7 +4271,7 @@ static void draw_hint_bar(const UiCanvas *c, const GameMenuInfo *in, float W, fl
         if (in->pad) hint(c, hx, by, in->close, "Close overlay");
     } else if (focus && sel == GM_CONTROLS) {  /* the controls page */
         int ps = in->pad == 2;
-        hx += hint(c, hx, by, in->pad ? alt_button(in) : "P", in->pad ? "Controller view" : "Keyboard view") + 28;
+        if (!bindings_run_page()) hx += hint(c, hx, by, in->pad ? alt_button(in) : "P", in->pad ? "Controller view" : "Keyboard view") + 28;
         hx += hint(c, hx, by, in->pad ? "D-pad" : "W S", "Choose") + 28;
         if (!in->pad) hx += hint(c, hx, by, "A D", "Navigate") + 28;  /* across: a key, the other key, the pad */
         hx += hint(c, hx, by, in->pad ? (ps ? "Cross" : "A") : "Enter", "Change") + 28;

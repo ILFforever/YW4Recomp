@@ -921,6 +921,8 @@ Sint16 SDL_GetGamepadAxis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis) { return p
 static uint64_t main_base;
 const Yw4Module yw4_modules[2] = {{.base = &main_base}};
 
+static int older_menu;
+int settings_legacy_open(void) { return older_menu; }
 static int last_low, last_high, last_dur, rumble_called;
 static int rumble_state = 1;
 
@@ -1021,28 +1023,47 @@ int main(void) {
     if (strcmp(rows[4].name, "VIBRATION") != 0) return 3;
     if (strcmp(rows[4].cells[0], "ON") != 0) return 4;
     if (strcmp(rows[5].name, "NINTENDO ICONS") != 0) return 21;
-    /* then RUNNING's mode and the Run key under it, greyed out at the game's own way (issue #18) */
-    if (strcmp(rows[6].group, "RUNNING") != 0 || strcmp(rows[6].name, "MODE") != 0) return 27;
-    if (!rows[7].disabled) return 28;
-    /* then B BUTTON (issue #34): greyed out and fixed at the game's own way, else jump only on and off */
-    if (strcmp(rows[8].name, "B BUTTON") != 0 || !rows[8].disabled) return 29;
-    /* then the Soultimate's own button (test_soultimate_button) */
-    if (strcmp(rows[9].name, "SOULTIMATE") != 0) return 35;
-    if (strcmp(rows[10].group, "KEYS FOR") != 0) return 20;
-    bindings_select(8, 0);
+    /* then RUNNING, which opens a page; KEYS FOR; no Soultimate row while exploring's keys are shown */
+    if (strcmp(rows[6].group, "RUNNING") != 0 || strcmp(rows[6].name, "PAGE") != 0) return 27;
+    if (strcmp(rows[7].group, "KEYS FOR") != 0) return 20;
+    if (strcmp(rows[8].name, "A") != 0) return 35;
+    /* LIST SHOWS at the bottom, over the reset: actions to start, kept in the settings file */
+    if (strcmp(rows[n - 2].name, "LIST SHOWS") != 0 || strcmp(rows[n - 2].cells[0], "ACTIONS") != 0) return 36;
+    bindings_select(n - 2, 0), bindings_action(SETTINGS_ACCEPT);
+    if (bindings_list_actions()) return 37;
+    bindings_load_line("YW4_CONTROLS_ACTIONS", "1");
+    if (!bindings_list_actions()) return 38;
+    bindings_load_line("YW4_CONTROLS_ACTIONS", "0"), bindings_action(SETTINGS_CLEAR);
+    if (!bindings_list_actions()) return 39;
+    /* the older F1 menu: no pages, so the running rows are in its list, without LIST SHOWS */
+    older_menu = 1;
+    if (bindings_rows(rows, 64, &r, &c, help, sizeof(help)) != n + 1) return 40;
+    if (strcmp(rows[6].name, "MODE") != 0 || strcmp(rows[8].name, "B BUTTON") != 0 || strcmp(rows[9].group, "KEYS FOR") != 0) return 41;
+    older_menu = 0;
+    /* the Running page: the mode, the Run key and B BUTTON (issues #18, #34), greyed out at the game's own way */
+    bindings_select(6, 0), bindings_action(SETTINGS_ACCEPT);
+    if (!bindings_on_run_row()) return 42;
+    bindings_run_page_set(1);
+    if (bindings_rows(rows, 64, &r, &c, help, sizeof(help)) != 3 || r != 0 || strcmp(rows[0].name, "MODE") != 0) return 43;
+    if (!rows[1].id || strcmp(rows[1].id, "RUN") != 0 || !rows[1].disabled) return 28;
+    if (strcmp(rows[2].name, "B BUTTON") != 0 || !rows[2].disabled) return 29;
+    bindings_select(3, 0), bindings_action(SETTINGS_DOWN), bindings_action(SETTINGS_DOWN), bindings_action(SETTINGS_DOWN);
+    if (row != B_ROW) return 44;  /* stops at its last */
     bindings_action(SETTINGS_ACCEPT);
     if (b_jump_state != 0) return 30;
     run_state = RUN_HOLD;
     bindings_action(SETTINGS_RIGHT);
     if (b_jump_state != 1) return 31;
     bindings_rows(rows, 64, &r, &c, help, sizeof(help));
-    if (rows[8].disabled || strcmp(rows[8].cells[0], "JUMP ONLY") != 0) return 32;
+    if (rows[2].disabled || strcmp(rows[2].cells[0], "JUMP ONLY") != 0) return 32;
     bindings_action(SETTINGS_CLEAR);
     if (b_jump_state != 0) return 33;
     bindings_load_line("YW4_B_JUMP_ONLY", "1");
     if (b_jump_state != 1) return 34;
     bindings_load_line("YW4_B_JUMP_ONLY", "0");
     run_state = RUN_DEFAULT;
+    bindings_run_page_set(0);  /* back on the row that opened it */
+    if (bindings_rows(rows, 64, &r, &c, help, sizeof(help)) != n || r != 6) return 45;
 
     /* the shortcut wheel's row (decision 0075): Enter turns it off and on, saved as YW4_SHORTCUT_WHEEL */
     bindings_select(3, 0);
@@ -1121,12 +1142,26 @@ static BindRow *soul(void) {
     for (int i = 0; i < n; i++) if (rows[i].id && !strcmp(rows[i].id, "SOULTIMATE")) return &rows[i];
     return NULL;
 }
-static void wait_for_pad(void) { bindings_select(SOUL_ROW, BIND_KEYS), bindings_action(SETTINGS_ACCEPT); }
+static void pick(int id, int c) {  /* a row by its number, as the mouse chooses it by its place */
+    int ids[NROWS], n = rows_shown(ids);
+    bindings_select(place_of(id, ids, n), c);
+}
+static void wait_for_pad(void) { pick(SOUL_ROW, BIND_KEYS), bindings_action(SETTINGS_ACCEPT); }
 
 int main(void) {
     battle_state = 1, stage_state = BATTLE_MAIN;
+    /* battles' first row; not there while exploring's keys are shown */
+    int r, c;
+    CHECK(!soul());
+    const int exploring_rows = bindings_rows(rows, 64, &r, &c, help, sizeof help);
+    pick(SET_ROW, 0), bindings_action(SETTINGS_RIGHT);
+    CHECK(bindings_rows(rows, 64, &r, &c, help, sizeof help) == exploring_rows + 1 && !strcmp(rows[r].group, "KEYS FOR"));
+    CHECK(!strcmp(rows[r + 1].name, "SOULTIMATE") && !strcmp(rows[r + 2].name, "A"));
+    CHECK(!strcmp(rows[exploring_rows].name, "COPY THE EXPLORING KEYS"));
     /* nothing set: the game's own X + A, and L and R as always */
-    CHECK(soul() == &rows[SOUL_ROW] && !strcmp(soul()->cells[BIND_KEYS], "-"));
+    /* (shown as the keys and buttons X and A are on, not a dash) */
+    CHECK(!strcmp(soul()->cells[BIND_KEYS], "Y + A"));
+    CHECK(!strcmp(soul()->cells[0], "Q + E") && !strcmp(soul()->cells[1], "-"));
     DOWN(NORTH), DOWN(SOUTH), SEES(X | A), UP(NORTH), UP(SOUTH);
     DOWN(LEFT_SHOULDER), DOWN(RIGHT_SHOULDER), SEES(L | R), UP(LEFT_SHOULDER), UP(RIGHT_SHOULDER);
 
@@ -1164,13 +1199,13 @@ int main(void) {
         seen += !strcmp(line, "BATTLE_PAD_SOULTIMATE=L SHOULDER + R SHOULDER") || !strcmp(line, "PAD_SOULTIMATE=-");
     }
     CHECK(seen == 2);
-    bindings_select(SOUL_ROW, BIND_KEYS), bindings_action(SETTINGS_CLEAR);
-    CHECK(!strcmp(soul()->cells[BIND_KEYS], "-"));
+    pick(SOUL_ROW, BIND_KEYS), bindings_action(SETTINGS_CLEAR);
+    CHECK(!strcmp(soul()->cells[BIND_KEYS], "Y + A") && sets[SET_BATTLE][IN_SOUL].pad == PAD_NONE);  /* cleared: the default again */
     DOWN(NORTH), DOWN(SOUTH), SEES(X | A), UP(NORTH), UP(SOUTH);
     CHECK(bindings_load_line("BATTLE_PAD_SOULTIMATE", "L SHOULDER + R SHOULDER") && !strcmp(soul()->cells[BIND_KEYS], "LB + RB"));
-    bindings_select(SET_ROW, 0), bindings_action(SETTINGS_RIGHT), bindings_select(RESET_ROW, 0), bindings_action(SETTINGS_ACCEPT);
+    pick(RESET_ROW, 0), bindings_action(SETTINGS_ACCEPT);
     CHECK(!strcmp(soul()->cells[BIND_KEYS], "LB + RB"));
-    CHECK(bindings_load_line("BATTLE_PAD_SOULTIMATE", "L SHOULDER + nonsense") && !strcmp(soul()->cells[BIND_KEYS], "-"));
+    CHECK(bindings_load_line("BATTLE_PAD_SOULTIMATE", "L SHOULDER + nonsense") && !strcmp(soul()->cells[BIND_KEYS], "X + A"));  /* X's exploring button now */
 
     /* three, a trigger and stick presses among them; one button alone; a fourth isn't taken */
     wait_for_pad();
@@ -1186,9 +1221,11 @@ int main(void) {
     CHECK(!strcmp(soul()->cells[BIND_KEYS], "LB") && !soul()->conflict[BIND_KEYS]);
     DOWN(LEFT_SHOULDER), SEES(X | A), UP(LEFT_SHOULDER), SEES(0);
 
-    /* a key, and a mouse button, whatever set the page shows: in a fight, and in place of the keyboard's X + A */
-    bindings_select(SOUL_ROW, 0), bindings_pad_only(0), bindings_select(SOUL_ROW, 0), bindings_action(SETTINGS_ACCEPT);
+    /* a key, and a mouse button: in a fight, and in place of the keyboard's X + A */
+    pick(SOUL_ROW, 0), bindings_pad_only(0), pick(SOUL_ROW, 0), bindings_action(SETTINGS_ACCEPT);
     CHECK(bindings_capture_key(SDL_SCANCODE_G) && !strcmp(soul()->cells[0], "G"));
+    bindings_action(SETTINGS_CLEAR), CHECK(!strcmp(soul()->cells[0], "Tab + E"));
+    bindings_action(SETTINGS_ACCEPT), CHECK(bindings_capture_key(SDL_SCANCODE_G) && !strcmp(soul()->cells[0], "G"));
     keys[SDL_SCANCODE_G] = true, SEES(X | A), stage_state = BATTLE_MENU, SEES(0), stage_state = BATTLE_MAIN;
     const int x = sets[SET_BATTLE][IN_X].keys[0], a = sets[SET_BATTLE][IN_A].keys[0];
     keys[SDL_SCANCODE_G] = false, keys[x] = keys[a] = true, SEES(X), keys[x] = keys[a] = false;

@@ -101,7 +101,7 @@ field camera (`f_846260`) that the Switch build never feeds.
 ## Change 2026-12-31: SOULTIMATE, a button of one's own
 
 The game does the Soultimate on X and A pressed together in a fight. The Controls page gets a row for it, SOULTIMATE,
-under B BUTTON: a key, a mouse button, a controller button, or two or three controller buttons held together.
+the first under KEYS FOR while it shows Battles (not there for Exploring, where it does nothing; owner, 2027-01-01): a key, a mouse button, a controller button, or two or three controller buttons held together.
 
 - **What it does:** in a fight (`battle_stage` BATTLE_MAIN, or Blasters' missions, without the Stopwatching menu, the
   chat or the missions' R menu, whose A can retire) it presses X and A in the same reading. Nothing of the game's
@@ -112,7 +112,7 @@ under B BUTTON: a key, a mouse button, a controller button, or two or three cont
   nothing else; before that each does its own job, since waiting to see whether the others follow would delay it in
   every fight. A button with no job in battles (L) is the best one to start with.
 - **Setting it:** the row waits until the first button is let go, so a combo is taken as it is held. Not the sticks'
-  directions, nor Back, Start and the others the overlay uses. It is the battle set's whatever set the page shows
+  directions, nor Back, Start and the others the overlay uses. It is the battle set's
   (`BATTLE_PAD_SOULTIMATE=L SHOULDER + R SHOULDER` in the settings file); COPY THE EXPLORING KEYS leaves it alone.
 - **The fight's prompt shows it too.** Beside the move's name the HUD has an X icon, a "+" and an A icon, one under the
   other (`docs/compare/img/61-ultrawide-battle.jpg`). The hint hook knows the pair by its
@@ -127,8 +127,15 @@ under B BUTTON: a key, a mouse button, a controller button, or two or three cont
 - **Cost:** the icon names are looked up by a table now, not one by one, so the hint hook takes less time than before with
   or without a button set (12 icons of a battle's HUD: 1.25 to 0.88 us, 1.02 with a combo). A reading of the buttons
   takes 0.015 us more. Whether it is a fight is only asked when the buttons are down.
+- **With nothing set** the row shows the keys and buttons X and A are on ("Q + E", "Y + A"), not a dash: that is what
+  does the Soultimate then. Clearing the row (Delete or X) brings it back (owner, 2027-01-01).
 - Known limits: a paddle has no icon in any sheet, so with one X + A stays. The help's pictures (`help_img/hlp_*.g4tx`)
   are images: buttons drawn in them stay.
+
+**The table by what the buttons do** (owner, 2027-01-01: "we already know" the names). A row reads "Yo-kai Beam", not ZR: the
+F2 sheet's names (`kv_action`) for the set shown, with the direction where several rows do the same ("Move up"). A button
+without a known action keeps its name, and the chosen row's text says what it does in cutscenes, then the Switch button in parentheses. The LIST SHOWS row
+(`YW4_CONTROLS_ACTIONS`), at the bottom of the table, turns the button names back on. The older F1 menu keeps the button names.
 
 Checked with `test_soultimate_button` and `test_soultimate_prompt` (tests/test_runtime.py): a made-up controller, keyboard
 and HUD. In the game (Windows, an XInput controller, Y + B): moves on this command came out. The Soultimate itself, the

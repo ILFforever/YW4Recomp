@@ -29,7 +29,7 @@ THEMES = ["recomp", *sorted(p.stem for p in (REPO / "launcher" / "ui" / "themes"
 OTHERS = {"YW4_HUD": ["1", "2", "0"], "YW4_HUD_CORNER": ["1", "2", "3", "0"], "YW4_HUD_PARTS": ["1", "6", "0", "15"], "YW4_THEME": THEMES,
           "YW4_KEYBOARD": ["hiragana", "katakana", "english"], "YW4_MOUSE_SENS_X": ["0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "3.0"],
           "YW4_MOUSE_SENS_Y": ["3.0", "2.0", "1.5", "1.25", "0.75", "0.5", "1.0"], "YW4_RUMBLE": ["0", "1"], "YW4_SHORTCUT_WHEEL": ["0", "1"],
-          "YW4_NINTENDO_LAYOUT": ["1", "0"], "YW4_RUN_MODE": ["1", "2", "3", "4", "0"], "YW4_B_JUMP_ONLY": ["1", "0"],
+          "YW4_NINTENDO_LAYOUT": ["1", "0"], "YW4_CONTROLS_ACTIONS": ["0", "1"], "YW4_RUN_MODE": ["1", "2", "3", "4", "0"], "YW4_B_JUMP_ONLY": ["1", "0"],
           "YW4_NICKNAME": ["Dean T", "A=b #1"], "YW4_SWAP_CODE": ["Ark 12", "zz"], "YW4_BLASTERS_CODE": ["Bl-1", "9"],
           "PAD_A": ["EAST", "SOUTH", "MISC 3"], "PAD_Y": ["WEST", "NORTH"], "BATTLE_PAD_Y": ["NORTH", "WEST"], "KEY1_X": ["SCANCODE_45", "F7"]}
 # full screen covers the owner's screen: only looked at once, by the file; the card: a change needs that card
