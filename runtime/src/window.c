@@ -44,6 +44,7 @@
 #include "relay.h"
 #include "pause.h"
 #include "mousemenu.h"
+#include "nfc.h"
 #include "settings.h"
 #include "shortcutwheel.h"
 #include "textin.h"
@@ -76,7 +77,7 @@ static VkSurfaceKHR surface;
 static int surface_lost;  /* the window system took it away: made again with the next swapchain (present_lock) */
 static VkCommandPool pool;
 static VkCommandBuffer cmd;
-static void window_notice(int high, const char *title, const char *fmt, ...);  /* a fading card (below, with the HUD) */
+static void window_notice(int high, const char *title, const char *fmt, ...);  /* a fading card (below, with the HUD); 2: an Ark's */
 static void window_notice_keys(void);  /* the same card for the controls, after the one showing (if any) */
 void drawdist_cycle(void);  /* drawdist.c: DRAW DISTANCE; F6 with YW4_DRAW_DISTANCE_KEY=1 */
 float drawdist_factor(void);
@@ -1450,8 +1451,8 @@ static void note_render(float s) {
     if ((ch + 2 * m) * s > NOTE_H) s = NOTE_H / (ch + 2 * m);
     memset(nb.cpu, 0, (size_t)NOTE_W * NOTE_H * 4);
     UiCanvas c = {nb.cpu, NOTE_W, NOTE_H, s, 0, 0};
-    /* green: high; gold: lighter; the theme's lilac: the controls (not a graphics level) */
-    uint32_t tint = note_keys ? th->lilac : note_update || note_high ? 0x4cc38a : th->pop_gold;
+    /* green: high; gold: lighter; the theme's lilac: the controls, Ark Scan (not a graphics level) */
+    uint32_t tint = note_keys || note_high == 2 ? th->lilac : note_update || note_high ? 0x4cc38a : th->pop_gold;
     ui_box(&c, m, m, cw, ch, 16, th->pop_deep, 0, 0);  /* no shadow under it (owner, 2026-11-13) */
     ui_box(&c, m, m, tile + 16, ch, 16, tint, 0, 0);  /* the tile, its right corners covered next */
     ui_rect(&c, m + tile, m, 16, ch, th->pop_deep, 1);
@@ -1467,6 +1468,7 @@ static void note_render(float s) {
                                         "<path d=\"M8 9v3M6.5 10.5h3M15.2 11.6h.01M17.8 9.4h.01\"/>"
                                       : "<rect x=\"2.5\" y=\"6\" width=\"19\" height=\"12\" rx=\"2.5\"/>"
                                         "<path d=\"M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8\"/>")
+                : note_high == 2 ? GAMEMENU_ICON_ARK
                 : note_high ? "<path d=\"M4 15a8 8 0 1 1 16 0\"/><path d=\"M12 15l4-5\"/>"
                             : "<path d=\"M4 15a8 8 0 1 1 16 0\"/><path d=\"M12 15l-5.5-2.5\"/>",
             m + (tile - isz) / 2, m + (ch - isz) / 2, isz, note_keys ? 2.0f : 2.6f, note_keys ? th->title : th->pop_deep);
@@ -2995,7 +2997,8 @@ void window_vibration(float amp_low, float freq_low, float amp_high, float freq_
 /* The keyboard, mouse, and the gamepad through the controls (bindings.c; the settings panel's second page). */
 static void pad_back_hold(void);  /* below, with the gamepad */
 static void pad_shoulders_overlay(void);
-static void pad_r_online(void);
+static void pad_r_page(void);
+static void note_ark_scan(void);
 static uint32_t pad_parts_held(void);
 int battle_active(void);  /* battle.c */
 /* The shortcut wheel's key (shortcutwheel.h): a key bound to L in the exploring set is held (1 to start). Only
@@ -3262,7 +3265,8 @@ static void update_input(void) {
 
     pad_back_hold();
     pad_shoulders_overlay();
-    pad_r_online();
+    pad_r_page();
+    note_ark_scan();
     bindings_read(SDL_GetKeyboardState(NULL), mb, wup, wdwn, gamepad, &b, s);
     input_map_pan(s);
     /* the overlay's keyboard and controller views light up what is pressed */
@@ -3467,19 +3471,41 @@ static void pad_shoulders_overlay(void) {
     held = all;
 }
 
+/* The overlay's page for what the game is at, which F4 and a pad's R open: Online on the Ark Swap / Blasters pages (local
+ * play), Virtual Ark while Ark Scan waits for an Ark (decision 0095); 0 nothing. */
+static int page_for_here(void) { return ldn_active() ? GM_ONLINE : nfc_ark_waiting() ? GM_ARKS : 0; }
+static void open_page_for_here(void) {
+    int page = page_for_here();
+    if (page) gamemenu_open_page(page), yw4_hid_note_key(page == GM_ARKS ? "M_ARK" : "M_ONLINE");
+}
+
+/* Ark Scan waits for an Ark: a card says where they are, once each time Ark Scan is opened. */
+static void note_ark_scan(void) {
+    static uint32_t said;
+    static const char *const r[3] = {"RB", "R1", "R"};  /* Xbox, PlayStation, Nintendo */
+    uint32_t visit = nfc_ark_scan_visit();
+    if (!visit || visit == said || !nfc_ark_waiting() || gamemenu_open()) return;
+    said = visit;
+    window_notice(2, "Ark Scan is waiting", "Press %s to choose a virtual Ark",
+                  note_keys_pad() ? r[bindings_pad_style() % 3] : "F4");
+}
+
 /* The room list (local play started, not in a room): R opens the overlay's Online tab, as F4 does on a keyboard;
  * the room list's guide line says so (diaryrows.c; owner, 2026-11-20: a button that does nothing there). The pad's
  * own R shoulder: a player who moved the game's R elsewhere sees that button's icon in the line but still uses R.
- * R alone: with L, ZL and ZR it is the overlay's four-shoulder combo (pad_shoulders_overlay). */
-static void pad_r_online(void) {
+ * R alone: with L, ZL and ZR it is the overlay's four-shoulder combo (pad_shoulders_overlay). Ark Scan listens to A, B
+ * and up / down only, so R is free there too. */
+static int pad_r_opened;  /* this press of R opened a page: it isn't the page's too (panel_pad_button) */
+static void pad_r_page(void) {
     static int held;
     int r = gamepad && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
     int others = gamepad && (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
                              SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000 ||
                              SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000);
-    if (r && !held && !others && ldn_active() && !ldn_in_room() && !gamemenu_open() && !settings_legacy_open() &&
+    if (r && !held && !others && page_for_here() && !ldn_in_room() && !gamemenu_open() && !settings_legacy_open() &&
         !textin_active() && !bindings_capturing())
-        gamemenu_open_page(GM_ONLINE), yw4_hid_note_key("M_ONLINE");
+        open_page_for_here(), pad_r_opened = 1;
+    if (!r) pad_r_opened = 0;
     held = r;
 }
 
@@ -3607,6 +3633,10 @@ static int tp_click(void) {
 }
 
 static void panel_pad_button(SDL_GamepadButton button) {
+    if (button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER && pad_r_opened) {  /* its event comes after the state (pad_r_page) */
+        pad_r_opened = 0;
+        return;
+    }
     /* the overlay's controls page waits for an input to bind: it takes the press */
     if (gamemenu_open() && !settings_legacy_open() && bindings_capturing() && bindings_capture_button(button)) return;
     int both = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK) &&
@@ -4097,12 +4127,13 @@ static void handle_key_down(SDL_Event e) {
         else gamemenu_open_page(GM_CONTROLS), yw4_hid_note_key("M_CTRL");
         return;
     }
-    /* F4: on the Ark Swap / Blasters pages (local play), the overlay's Online tab (owner, 2026-11-19); nothing
-     * elsewhere (it was the overlay's pause test, still in replays as PAUSE, then lamp shadows for a while) */
+    /* F4: on the Ark Swap / Blasters pages (local play), the overlay's Online tab (owner, 2026-11-19); while Ark Scan
+     * waits, its Virtual Ark page; nothing elsewhere (it was the overlay's pause test, still in replays as PAUSE, then
+     * lamp shadows for a while) */
     if (e.key.key == SDLK_F4 && !e.key.repeat && !textin_active() && !settings_legacy_open() && !gamemenu_open() &&
-        ldn_active()) {
+        page_for_here()) {
         if (window && SDL_GetWindowRelativeMouseMode(window)) SDL_SetWindowRelativeMouseMode(window, false);
-        gamemenu_open_page(GM_ONLINE), yw4_hid_note_key("M_ONLINE");
+        open_page_for_here();
         return;
     }
     if (e.key.key == SDLK_F5) gpu_passes_toggle();  /* per-pass GPU timing in the log */

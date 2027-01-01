@@ -103,3 +103,4 @@ lists later records that replace a record, or part of it.
 | 0092 | [The launcher's Saves tab: import, export, no backups](0092-launcher-saves-tab.md) | accepted | 2026-12-13 |  | `launcher/src-tauri/src/saves.rs`, `launcher/ui/app.js`, `launcher/ui/index.html`, `launcher/ui/style.css` |
 | 0093 | [Upscaled character textures: a tool that makes a mod](0093-upscaled-character-textures.md) | accepted | 2026-12-29 |  | `tools/yw4/upscale.py` |
 | 0094 | [Ink lines and the game's FXAA in real pixels](0094-pixel-steps.md) | accepted | 2026-12-29 |  | `runtime/src/gpu_draw.c`, `runtime/src/settings.c` |
+| 0095 | [A virtual Ark for Ark Scan](0095-virtual-ark.md) | accepted | 2027-01-01 |  | `runtime/src/nfc.c`, `runtime/src/arks.c`, `runtime/src/gamemenu.c`, `runtime/src/window.c` |

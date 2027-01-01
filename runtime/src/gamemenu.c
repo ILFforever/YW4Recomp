@@ -10,9 +10,11 @@
 #include <SDL3/SDL_scancode.h>
 
 #include "gamemenu.h"
+#include "arks.h"
 #include "battle.h"
 #include "bindings.h"
 #include "mousemenu.h"
+#include "nfc.h"
 #include "bugreport.h"
 #include "cheats.h"
 #include "savefs.h"
@@ -57,6 +59,7 @@ static float pv_rect[4];             /* the part of the overlay the window shows
 static int bug_page, brow;           /* Report a bug: its page and chosen row (below, with the rest of it) */
 static int crow;                     /* the chosen row on the Cheats page (settings_cheat_rows) */
 static int orow;                     /* the chosen control on the Online page (ON_*) */
+static int arow, acol, aline;        /* the Virtual Ark page: its part (AR_*), the chosen filter and line */
 
 /* name entry (gamemenu.h): the popup's state; the game's thread waits in swkbd.c meanwhile */
 static int prompting, prompt_finished;  /* prompt_finished: 1 answered, 2 cancelled */
@@ -65,7 +68,7 @@ static char prompt_title[256], prompt_fallback[64], prompt_answer[TEXTIN_MAX];
 static char prompt_body[512];  /* a message instead of a field ("" for a field) */
 static const char *prompt_label = "Name";
 static void (*prompt_done)(const char *);  /* not NULL: the overlay's own name entry (gamemenu_name_edit) */
-static int prompt_min, prompt_cancel;  /* letters the game needs at least; Cancel offered */
+static int prompt_min, prompt_cancel;  /* letters the game needs at least (-1: none will do too); Cancel offered */
 /* the list popup (gamemenu_choice_begin): the New Game slot picker (savefs.c); prompting is 1 while it shows, the
  * title and prompt_body are its question; pick_n 0: not a list */
 enum { PICK_MAX = 12 };
@@ -98,7 +101,9 @@ static int prompt_chars(void) {
     for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80;
     return n;
 }
-static int prompt_enough(void) { return prompt_body[0] || prompt_chars() >= (prompt_min > 0 ? prompt_min : 1); }
+static int prompt_enough(void) {
+    return prompt_body[0] || prompt_min < 0 || prompt_chars() >= (prompt_min > 0 ? prompt_min : 1);
+}
 
 void gamemenu_prompt_options(int min_chars, int cancel) { prompt_min = min_chars, prompt_cancel = cancel; }
 
@@ -593,7 +598,8 @@ uint32_t gamemenu_look(uint64_t now) {
     /* a popup's "Last saved ... ago" counts up: drawn again each second while it shows */
     uint32_t tick = confirm ? (uint32_t)(now / 1000) * 0x10000u : 0;
     tick += (uint32_t)(window_pause_title_state() + 1) * 0x01000000u;  /* Return to title greyed or not: drawn again */
-    return tick + (__atomic_load_n(&changes, __ATOMIC_ACQUIRE) + textin_changes()) * 4u + (now < toast_until) +
+    return tick + (__atomic_load_n(&changes, __ATOMIC_ACQUIRE) + textin_changes() + nfc_changes() +
+                   arks_changes()) * 4u + (now < toast_until) +
            2u * (uint32_t)bindings_capturing() + (gamemenu_peeking() ? 0x40000000u + 0x20000000u * (uint32_t)battle_active() : 0);
 }
 
@@ -645,12 +651,15 @@ void gamemenu_toggle(void) {
     fprintf(stderr, "yw4: overlay: open\n");
 }
 
+enum { AR_SEARCH, AR_FILTERS, AR_LIST };
+
 static void accept(void) {
     switch (sel) {
     case GM_RESUME: close_and_resume(); break;
     case GM_SETTINGS: focus = 1, in_rows = 0; break;  /* into its page: its sections first */
     case GM_CONTROLS: focus = 1, mb_open = 0; break;
     case GM_ONLINE: focus = 1; break;
+    case GM_ARKS: focus = 1, arow = AR_LIST; break;
     case GM_PERF: focus = 1; break;
     case GM_CHEATS: focus = 1; break;
     case GM_BUG: focus = 1, bug_page = 0, brow = 0; break;  /* the report's first page (below) */
@@ -1091,6 +1100,87 @@ static void bug_page_action(int a) {
     }
 }
 
+/* ---- the Virtual Ark page (decision 0095): the Arks in the game's own table (arks.h), found by typing and by filters.
+ * The chosen one is held to the reader Ark Scan waits at (nfc.h); the game does the rest. */
+enum { AF_TRIBE, AF_RANK, AF_LIMIT, AF_USED, AF_SORT, AF_N };
+enum { ARK_ROWS = 9 };  /* lines on screen */
+enum { ARK_TEXT_X = 52, ARK_TEXT_END = 220 };  /* the search box: where its text starts, and what follows it */
+static TextField ark_search;
+static int ark_filter[AF_N];
+static const int ark_filter_n[AF_N] = {ARK_TRIBES + 1, ARK_RANKS + 1, ARK_LIMITS, 2, ARK_SORTS};
+static int ark_pad;  /* a controller was used last (the drawing says): typing opens the on-screen keyboard */
+
+static int ark_query(int first, ArkLine *out, int max) {
+    char text[TEXTIN_MAX];
+    textin_read(&ark_search, text, sizeof text, NULL, NULL);
+    ArkQuery q = {.search = text, .tribe = ark_filter[AF_TRIBE], .limit = ark_filter[AF_LIMIT],
+                  .rank = ark_filter[AF_RANK] ? ARK_RANKS + 1 - ark_filter[AF_RANK] : 0,  /* the highest first */
+                  .hide_used = ark_filter[AF_USED], .sort = ark_filter[AF_SORT]};
+    return arks_lines(&q, first, out, max);
+}
+
+static void ark_search_set(const char *text) {  /* the on-screen keyboard's answer */
+    textin_clear(&ark_search);
+    textin_focus(&ark_search), textin_type(text), textin_focus(NULL);
+    aline = 0;
+}
+
+static void ark_search_begin(void) {
+    arow = AR_SEARCH, aline = 0;
+    if (!ark_pad) {
+        textin_focus(&ark_search);
+        return;
+    }
+    if (gamemenu_prompting()) return;
+    char text[TEXTIN_MAX];
+    textin_read(&ark_search, text, sizeof text, NULL, NULL);
+    gamemenu_name_edit("Search the Arks", 24, "", text, ark_search_set);
+    gamemenu_prompt_options(-1, 1);
+}
+
+static void ark_filter_step(int i, int d) {
+    arow = AR_FILTERS, acol = i, aline = 0;
+    ark_filter[i] = (ark_filter[i] + d + ark_filter_n[i]) % ark_filter_n[i];
+}
+
+/* Why this line can't be sent now, or NULL */
+static const char *ark_cannot(const ArkLine *l) {
+    if (!nfc_ark_scan_visit()) return "Open Ark Scan in the Yo-kai Pad first";
+    if (!nfc_ark_waiting()) return "Ark Scan isn't ready for another yet";
+    if (!l->left) return l->ark.daily ? "Already used today" : "Already used: it works once";
+    return NULL;
+}
+
+static void ark_send(void) {
+    ArkLine l;
+    if (ark_query(aline, &l, 1) <= aline) return;
+    if (!ark_cannot(&l) && nfc_ark_send(l.ark.number)) close_and_resume();  /* else the page says why, by the button */
+}
+
+static void ark_page_action(int a) {
+    if (textin_has(&ark_search)) {  /* typing: as in the bug report's box */
+        if (a == GM_BACK || a == GM_LEAVE || a == GM_ACCEPT) textin_edit(TI_DONE);
+        return;
+    }
+    int n = ark_query(0, NULL, 0), last = n > 0 ? n - 1 : 0;
+    if (aline > last) aline = last;
+    if (a == GM_BACK || a == GM_LEAVE) focus = 0, sel = GM_RESUME;
+    else if (!arks_count()) return;  /* nothing but the words how to get the list */
+    else if (a == GM_UP && arow == AR_LIST && aline > 0) aline--;
+    else if (a == GM_UP) arow = arow > AR_SEARCH ? arow - 1 : AR_SEARCH;
+    else if (a == GM_DOWN && arow == AR_LIST) aline = aline < last ? aline + 1 : last;
+    else if (a == GM_DOWN) arow++;
+    else if (a == GM_PREV) arow = AR_LIST, aline = aline > ARK_ROWS ? aline - ARK_ROWS : 0;
+    else if (a == GM_NEXT) arow = AR_LIST, aline = aline + ARK_ROWS < last ? aline + ARK_ROWS : last;
+    else if (arow == AR_SEARCH && a == GM_ACCEPT) ark_search_begin();
+    else if (arow == AR_SEARCH && a == GM_CLEAR) textin_clear(&ark_search), aline = 0;
+    else if (arow == AR_FILTERS && a == GM_LEFT) acol = acol > 0 ? acol - 1 : 0;
+    else if (arow == AR_FILTERS && a == GM_RIGHT) acol = acol < AF_N - 1 ? acol + 1 : AF_N - 1;
+    else if (arow == AR_FILTERS && a == GM_ACCEPT) ark_filter_step(acol, 1);
+    else if (arow == AR_FILTERS && a == GM_CLEAR) ark_filter[acol] = 0, aline = 0;
+    else if (arow == AR_LIST && a == GM_ACCEPT) ark_send();
+}
+
 void gamemenu_action(int a) {
     if (!gamemenu_open() || settings_legacy_open()) return;
     changed();
@@ -1147,6 +1237,7 @@ void gamemenu_action(int a) {
     if (focus) {
         if (sel == GM_CONTROLS) controls_page_action(a);
         else if (sel == GM_ONLINE) online_page_action(a);
+        else if (sel == GM_ARKS) ark_page_action(a);
         else if (sel == GM_PERF) perf_page_action(a);
         else if (sel == GM_BUG) bug_page_action(a);
         else if (sel == GM_CHEATS) cheats_page_action(a);
@@ -1156,12 +1247,12 @@ void gamemenu_action(int a) {
     if (a == GM_UP) sel = sel > 0 ? sel - 1 : 0;
     else if (a == GM_DOWN) sel = sel < GM_ITEMS - 1 ? sel + 1 : GM_ITEMS - 1;
     if ((a == GM_UP || a == GM_DOWN) && sel == GM_CHEATS && !cheats_allowed())
-        sel = a == GM_UP ? GM_PERF : GM_BUG;  /* hidden (the launcher's "Cheats" off): passed over */
+        sel = a == GM_UP ? GM_ARKS : GM_BUG;  /* hidden (the launcher's "Cheats" off): passed over */
     if ((a == GM_UP || a == GM_DOWN) && sel == GM_TITLE && window_pause_title_state() <= 0)
         sel = a == GM_UP ? GM_BUG : GM_EXIT;  /* greyed out: passed over */
     else if (a == GM_ACCEPT ||
-             (a == GM_RIGHT && (sel == GM_SETTINGS || sel == GM_CONTROLS || sel == GM_ONLINE || sel == GM_PERF || sel == GM_CHEATS ||
-                                sel == GM_BUG)))
+             (a == GM_RIGHT && (sel == GM_SETTINGS || sel == GM_CONTROLS || sel == GM_ONLINE || sel == GM_ARKS || sel == GM_PERF ||
+                                sel == GM_CHEATS || sel == GM_BUG)))
         accept();
     else if (a == GM_BACK) close_and_resume();  /* Escape, Backspace, B on the side panel: back to the game */
 }
@@ -1177,7 +1268,7 @@ enum { HIT_SIDE, HIT_SECTION, HIT_ROW, HIT_ROW_PREV, HIT_ROW_NEXT, HIT_BIND, HIT
        HIT_PROMPT_FIELD, HIT_PROMPT_OK, HIT_PROMPT_CANCEL, HIT_OSK_KEY, HIT_OSK_PAGE,
        HIT_KV_TAB, HIT_KV_MODE, HIT_KV_KEY, HIT_PV_PART,
        HIT_MB_BACK, HIT_MB_SET, HIT_MB_ROW, HIT_MB_STEP, HIT_MB_OPT, HIT_MB_SCRIM, HIT_MB_POP, HIT_ROW_SLIDER, HIT_PICK_ROW,
-       HIT_ON_ITEM };
+       HIT_ON_ITEM, HIT_ARK_SEARCH, HIT_ARK_FILTER, HIT_ARK_LINE, HIT_ARK_SEND };
 enum { ROW_SLIDER_PAD = 12 };  /* HIT_ROW_SLIDER: the track's hit box reaches this far past each end */
 #define HINT_CLOSE (-1)  /* a key hint's action: close the overlay */
 typedef struct {
@@ -1421,6 +1512,32 @@ static int gamemenu_mouse_bug(const Hit *h, float x, float y, int button, int cl
     }
 }
 
+/* Mouse hit dispatch for the Virtual Ark page; returns 1 if handled. Hovering only shows where the mouse is, so that the
+ * way to the Send button doesn't choose other lines; a click chooses, a double click on the chosen line sends. */
+static int gamemenu_mouse_arks(const Hit *h, float x, float y, int button) {
+    int click = button == 1, twice = button == 2;
+    if (h->kind < HIT_ARK_SEARCH || h->kind > HIT_ARK_SEND) return 0;
+    if (!click && !twice) return 1;
+    focus = 1;
+    int again = h->kind == HIT_ARK_LINE && arow == AR_LIST && aline == h->a;  /* not two quick clicks on two lines */
+    if (h->kind == HIT_ARK_SEARCH && h->a) textin_clear(&ark_search), aline = 0;  /* its x */
+    else if (h->kind == HIT_ARK_SEARCH) {
+        ark_search_begin();
+        if (textin_has(&ark_search)) {
+            char text[TEXTIN_MAX]; int cur;
+            textin_read(&ark_search, text, sizeof text, &cur, NULL);
+            int offset = ui_text_offset_at(UI_GOTHIC_500, 17, h->x + ARK_TEXT_X, h->y, h->w - ARK_TEXT_X - ARK_TEXT_END,
+                                           h->h, 1, text, cur, x, y);
+            if (click) textin_set_caret(offset);
+            else textin_select_word(offset);
+        }
+    } else if (h->kind == HIT_ARK_FILTER) ark_filter_step(h->a, h->b);
+    else if (h->kind == HIT_ARK_LINE) arow = AR_LIST, aline = h->a;
+    if (h->kind == HIT_ARK_SEND || (twice && again)) ark_send();
+    changed();
+    return 1;
+}
+
 void gamemenu_mouse(float x, float y, int button) {
     if (!gamemenu_open() || settings_legacy_open() || bindings_capturing()) return;
     Hit h;
@@ -1449,13 +1566,14 @@ void gamemenu_mouse(float x, float y, int button) {
     }
     if (confirm && (!found || h.kind != HIT_POPUP)) return;  /* the popup covers the rest */
     if (button == 1 && textin_has(&bug_text) && (!found || h.kind != HIT_BUG_TEXT)) textin_edit(TI_DONE), changed();
+    if (button == 1 && textin_has(&ark_search) && (!found || h.kind != HIT_ARK_SEARCH)) textin_edit(TI_DONE), changed();
     if (!found) return;
     int click = button == 1, drag = button == 4;  /* 4: moved with the left button held (a slider's thumb) */
     int before = sel * 1000 + focus * 100 + srow + prow * 37 + choice * 7 + in_rows * 500 + brow * 11 + bug_page * 3 + crow * 13 +
                  orow * 17;
     int r = gamemenu_mouse_pages(&h, x, click, drag);
     if (r < 0) return;
-    if (!r && !gamemenu_mouse_controls(&h, click))
+    if (!r && !gamemenu_mouse_controls(&h, click) && !gamemenu_mouse_arks(&h, x, y, button))
         gamemenu_mouse_bug(&h, x, y, button, click);
     if (click || sel * 1000 + focus * 100 + srow + prow * 37 + choice * 7 + in_rows * 500 + brow * 11 + bug_page * 3 + crow * 13 +
                          orow * 17 != before)
@@ -1473,6 +1591,13 @@ void gamemenu_wheel(int dy) {
      * on the Controls page's keyboard view (nothing there to choose). */
     if (!gamemenu_open() || settings_legacy_open() || bindings_capturing() || confirm || preview || gamemenu_prompting()) return;
     if (sel == GM_BUG && textin_has(&bug_text)) return;
+    if (focus && sel == GM_ARKS) {  /* the list, wherever the keys are; typing goes on */
+        int n = ark_query(0, NULL, 0), to = aline + (dy > 0 ? -1 : 1);
+        if (!textin_has(&ark_search)) arow = AR_LIST;
+        if (to >= 0 && to < n) aline = to;
+        changed();
+        return;
+    }
     if (focus && sel == GM_CONTROLS && !ctrl_view) return;
     gamemenu_action(dy > 0 ? GM_UP : GM_DOWN);
 }
@@ -1530,6 +1655,7 @@ static const char *const ICON_PERF = "<path d=\"M3 20h18M5 16l4-5 4 3 6-8\"/>";
 /* a globe: the Online tab */
 static const char *const ICON_ONLINE =
     "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18\"/>";
+static const char *const ICON_SEARCH = "<path d=\"M4.5 10.5a6 6 0 1 0 12 0a6 6 0 1 0-12 0M15 15l5 5\"/>";
 /* a bug: its body, a line down its back, legs and feelers */
 static const char *const ICON_BUG =
     "<path d=\"M8 10a4 4 0 0 1 8 0v4a4 4 0 0 1-8 0zM12 10v8M4 12h4M16 12h4M5 7.5l3 2M19 7.5l-3 2M5 18.5l3-2M19 18.5"
@@ -3360,6 +3486,153 @@ static float bug_button(const UiCanvas *c, float x, float y, const char *label, 
     return w;
 }
 
+/* A filter of the Virtual Ark page: its name over its value, an arrow each side; the whole box steps on */
+static void ark_filter_box(const UiCanvas *c, float x, float y, float w, int i, const char *label, const char *value) {
+    int ring = focus && arow == AR_FILTERS && acol == i;
+    ui_box(c, x, y, w, 56, 12, WHITE, ring ? 3 : 2, ring ? RING : LINE);
+    hit_add(x, y, w, 56, HIT_ARK_FILTER, i, 1), hit_add(x, y, 34, 56, HIT_ARK_FILTER, i, -1);
+    ui_icon(c, ICON_PREV, x + 8, y + 18, 20, 2.4f, hovered(HIT_ARK_FILTER, i, -1) ? PLUM : MUTED);
+    ui_icon(c, ICON_NEXT, x + w - 28, y + 18, 20, 2.4f, hovered(HIT_ARK_FILTER, i, 1) ? PLUM : MUTED);
+    ui_text_in(c, UI_GOTHIC_500, 13, x, y + 6, w, 18, 1, label, MUTED);
+    ui_text_in(c, UI_GOTHIC_700, 16, x, y + 24, w, 24, 1, value, ark_filter[i] ? TITLE : PLUM);
+}
+
+static const char *const ark_ranks[ARK_RANKS + 1] = {"", "E", "D", "C", "B", "A", "S"};
+
+/* The chosen Ark, beside the list: what the game's table says of it, and Send */
+static void draw_ark_detail(const UiCanvas *c, float x, float y, float w, float h, const ArkLine *l) {
+    char t[160], tribe[ARK_TRIBE_MAX], list[ARK_GIVES_MAX + 16];
+    ui_box(c, x, y, w, h, 14, WHITE, 2, LINE);
+    float tx = x + 20, tw = w - 40, ty = y + 18, lh = 15 * 1.45f;
+    ty += ui_text_wrap(c, UI_ROUNDED_800, 20, 0, tx, ty, tw, 20 * 1.3f, 0, l->ark.name[0] ? l->ark.name : "Ark", TITLE) + 10;
+    arks_tribe_name(l->ark.tribe, tribe);
+    for (int i = 0; i < 4; i++) {
+        if (i == 0 && l->ark.tribe) snprintf(t, sizeof t, "Tribe: %s", tribe);
+        else if (i == 1 && l->ark.rank) snprintf(t, sizeof t, "Rank: %s", ark_ranks[l->ark.rank]);
+        else if (i == 2) snprintf(t, sizeof t, l->ark.daily ? "Works once a day" : "Works once");
+        else if (i == 3 && l->count > 1) snprintf(t, sizeof t, "%d of these, %d not used", l->count, l->left);
+        else continue;
+        ui_text(c, UI_GOTHIC_500, 15, tx, ty, lh, t, INK), ty += lh;
+    }
+    static const char *const title[3] = {"The first time", "Always gives", "May give"};
+    for (int i = 0; i < 3; i++) {
+        if (i != 1) snprintf(list, sizeof list, "%s", i ? l->ark.gives : l->ark.first_time);
+        else snprintf(list, sizeof list, "%s%s%s", l->ark.soul ? "Its soul" : "",
+                      l->ark.soul && l->ark.always[0] ? ", " : "", l->ark.always);
+        if (!list[0]) continue;
+        ui_text(c, UI_GOTHIC_700, 15, tx, ty + 10, lh, title[i], PLUM), ty += 10 + lh;
+        ty += ui_text_wrap(c, UI_GOTHIC_500, 15, 0, tx, ty, tw, lh, 0, list, MUTED);
+    }
+    const char *why = ark_cannot(l);
+    float by = y + h - 20 - 56;
+    if (why) ui_text_wrap(c, UI_GOTHIC_700, 14, 0, tx, by - 8 - 2 * 14 * 1.4f, tw, 14 * 1.4f, 1, why, WINE_INK);
+    ui_box(c, tx, by, tw, 56, 12, why ? WHITE : GOLD, why ? 2 : 0, LINE);
+    ui_text_in(c, UI_ROUNDED_800, 18, tx, by, tw, 56, 1, "Send to Ark Scan", why ? MUTED : ON_GOLD);
+    hit_add(tx, by, tw, 56, HIT_ARK_SEND, 0, 0);
+}
+
+static void draw_ark_page(const UiCanvas *c, const GameMenuInfo *in) {
+    static int top;  /* the first line on screen */
+    ark_pad = in->pad;
+    ui_box(c, 448, 40, 1104, 764, 20, PAPER, 0, 0);
+    float x = 488, w = 1024, th = 34 * 1.25f, y = 76;
+    ui_text(c, UI_ROUNDED_800, 34, x, y, th, "Virtual Ark", TITLE);
+    int waiting = nfc_ark_waiting();
+    const char *state = waiting ? "Ark Scan is waiting for an Ark" : "Ark Scan isn't waiting";
+    float sw = ui_text_w(UI_GOTHIC_700, 15, state) + 32;
+    ui_box(c, x + w - sw, y + 4, sw, 36, 18, waiting ? FILL : TAGFILL, 0, 0);
+    ui_text_in(c, UI_GOTHIC_700, 15, x + w - sw, y + 4, sw, 36, 1, state, waiting ? SNOW : PLUM);
+    y += th + 18;
+    if (!arks_count()) {  /* the list is the game's own, read as it starts waiting */
+        ui_box(c, x, y, w, 120, 14, TAGFILL, 0, 0);
+        ui_text(c, UI_ROUNDED_800, 20, x + 24, y + 22, 20 * 1.4f, "Open Ark Scan in the Yo-kai Pad", TITLE);
+        ui_text_wrap(c, UI_GOTHIC_500, 16, 0, x + 24, y + 22 + 20 * 1.4f + 6, w - 48, 16 * 1.45f, 0,
+                     "When the game asks for an Ark, open this page again and choose one. The list comes from your copy of the "
+                     "game, so it shows from then on.", INK);
+        return;
+    }
+
+    /* the search box */
+    int typing = textin_has(&ark_search), ring = focus && arow == AR_SEARCH, cur, mark;
+    char text[TEXTIN_MAX];
+    textin_read(&ark_search, text, sizeof text, &cur, &mark);
+    ui_box(c, x, y, w, 52, 12, WHITE, typing || ring ? 3 : 2, typing ? PLUM : ring ? RING : LINE);
+    hit_add(x, y, w, 52, HIT_ARK_SEARCH, 0, 0);
+    ui_icon(c, ICON_SEARCH, x + 16, y + 14, 24, 2, MUTED);
+    if (!text[0] && !typing) {
+        ui_text_in(c, UI_GOTHIC_500, 17, x + ARK_TEXT_X, y, 0, 52, 0, "Search a Yo-kai, a tribe or an item", MUTED);
+    } else {
+        float lh = 17 * 1.5f;
+        ui_text_edit(c, UI_GOTHIC_500, 17, x + ARK_TEXT_X, y + (52 - lh) / 2, w - ARK_TEXT_X - ARK_TEXT_END, lh, 1, text,
+                     typing ? cur : -1, typing ? mark : -1, INK, PLUM, RING);
+    }
+    if (typing) {
+        draw_text_box[0] = x, draw_text_box[1] = y, draw_text_box[2] = w, draw_text_box[3] = 52;
+        draw_text_caret = ui_text_caret_x();
+        draw_text_has = 1;
+    }
+    ArkLine lines[ARK_ROWS], one;  /* the window's thread may change the search between two queries: each says how many */
+    int n = ark_query(0, NULL, 0), at = aline < n ? aline : n > 0 ? n - 1 : 0;
+    char t[64];
+    snprintf(t, sizeof t, n == 1 ? "1 result" : "%d results", n);
+    ui_text_in(c, UI_GOTHIC_500, 15, x + w - 220, y, 160, 52, 2, t, MUTED);
+    if (text[0]) {
+        hit_add(x + w - 52, y, 52, 52, HIT_ARK_SEARCH, 1, 0);
+        ui_icon(c, "<path d=\"M7 7l10 10M17 7L7 17\"/>", x + w - 38, y + 14, 24, 2,
+                hovered(HIT_ARK_SEARCH, 1, 0) ? PLUM : MUTED);
+    }
+    y += 52 + 10;
+
+    /* the filters */
+    static const char *const limits[ARK_LIMITS] = {"Any", "Once", "Once a day"}, *const used[2] = {"Shown", "Hidden"};
+    static const char *const sorts[ARK_SORTS] = {"Name", "Tribe", "Rank"};
+    char tribe[ARK_TRIBE_MAX] = "Any";
+    if (ark_filter[AF_TRIBE]) arks_tribe_name(ark_filter[AF_TRIBE], tribe);
+    int rank = ark_filter[AF_RANK];
+    const char *value[AF_N] = {tribe, rank ? ark_ranks[ARK_RANKS + 1 - rank] : "Any",
+                               limits[ark_filter[AF_LIMIT]], used[ark_filter[AF_USED]], sorts[ark_filter[AF_SORT]]};
+    static const char *const label[AF_N] = {"Tribe", "Rank", "Works", "Used ones", "Order"};
+    float fw = (w - (AF_N - 1) * 10) / AF_N;
+    for (int i = 0; i < AF_N; i++) ark_filter_box(c, x + (float)i * (fw + 10), y, fw, i, label[i], value[i]);
+    y += 56 + 14;
+
+    /* the lines that fit, the chosen one among them */
+    float lw = 644, rh = 50, gap = 5;
+    if (top > at) top = at;
+    if (top < at - ARK_ROWS + 1) top = at - ARK_ROWS + 1;
+    if (top > n - ARK_ROWS) top = n > ARK_ROWS ? n - ARK_ROWS : 0;
+    int got = ark_query(top, lines, ARK_ROWS);
+    if (got < n) n = got;
+    if (!n) ui_text_in(c, UI_GOTHIC_500, 17, x, y, lw, 120, 1, "No Ark matches.", MUTED);
+    for (int i = 0; i < ARK_ROWS && top + i < n; i++) {
+        const ArkLine *l = &lines[i];
+        float ry = y + (float)i * (rh + gap);
+        int on = top + i == at, hv = hovered(HIT_ARK_LINE, top + i, 0);
+        uint32_t ink = l->left ? INK : MUTED;
+        ui_box(c, x, ry, lw, rh, 10, on ? LILAC : WHITE, on && focus && arow == AR_LIST ? 3 : 2,
+               on && focus && arow == AR_LIST ? RING : on || hv ? PLUM : LINE);
+        hit_add(x, ry, lw, rh, HIT_ARK_LINE, top + i, 0);
+        ui_text_in(c, UI_ROUNDED_700, 17, x + 18, ry, 0, rh, 0, l->ark.name[0] ? l->ark.name : "Ark", on ? TITLE : ink);
+        if (l->ark.rank) ui_text_in(c, UI_ROUNDED_800, 16, x + lw - 300, ry, 40, rh, 1, ark_ranks[l->ark.rank], ink);
+        if (l->ark.kind != ARK_TRIBE && l->ark.tribe) {
+            arks_tribe_name(l->ark.tribe, tribe);
+            ui_text_in(c, UI_GOTHIC_500, 14, x + lw - 250, ry, 130, rh, 0, tribe, MUTED);
+        }
+        if (!l->left) snprintf(t, sizeof t, "Used");
+        else if (l->count > 1) snprintf(t, sizeof t, "%d left", l->left);
+        else snprintf(t, sizeof t, "%s", l->ark.daily ? "Once a day" : "");
+        ui_text_in(c, UI_GOTHIC_700, 14, x + lw - 118, ry, 100, rh, 2, t, l->left ? PLUM : MUTED);
+    }
+    float lh = ARK_ROWS * (rh + gap) - gap;
+    if (n > ARK_ROWS) {  /* where in the list this is */
+        float bh = lh * ARK_ROWS / (float)n;
+        if (bh < 24) bh = 24;
+        ui_box(c, x + lw + 8, y, 6, lh, 3, LINE, 0, 0);
+        ui_box(c, x + lw + 8, y + (lh - bh) * (float)top / (float)(n - ARK_ROWS), 6, bh, 3, PLUM, 0, 0);
+    }
+    if (n && ark_query(at, &one, 1) > at) draw_ark_detail(c, x + lw + 26, y, w - lw - 26, lh, &one);
+}
+
 /* Report a bug (canvas board D): page 1 what's wrong, what happened, how often; page 2 the picture and the ticks */
 static void draw_bug_page(const UiCanvas *c, const GameMenuInfo *in) {
     ui_box(c, 448, 40, 1104, 764, 20, PAPER, 0, 0);
@@ -4136,8 +4409,9 @@ static void draw_side_panel(const UiCanvas *c, const GameMenuInfo *in, float H, 
     ui_text(c, UI_GOTHIC_400, 14, 100, ty + th + 4, sh, "Game version " GAME_VERSION, ON_DARK);
 
     /* the items with a page, GM_RESUME..GM_BUG; Cheats only while the launcher allows them (cheats.h) */
-    static const char *const labels[] = {"Resume", "Settings", "Controls", "Online", "Overlay", "Cheats", "Report a bug"};
-    const char *icons[] = {ICON_RESUME, ICON_SETTINGS, ICON_CONTROLS, ICON_ONLINE, ICON_PERF, ICON_CHEATS, ICON_BUG};
+    static const char *const labels[] = {"Resume", "Settings", "Controls", "Online", "Overlay", "Virtual Ark", "Cheats",
+                                         "Report a bug"};
+    const char *icons[] = {ICON_RESUME, ICON_SETTINGS, ICON_CONTROLS, ICON_ONLINE, ICON_PERF, GAMEMENU_ICON_ARK, ICON_CHEATS, ICON_BUG};
     for (int i = 0, k = 0; i <= GM_BUG; i++) {
         if (i == GM_CHEATS && !cheats) continue;
         side_button(c, 20, T + 128 + k * 66, 356, icons[i], labels[i], sel == i, PLUM);
@@ -4159,6 +4433,24 @@ static void draw_side_panel(const UiCanvas *c, const GameMenuInfo *in, float H, 
     char ver[48];
     snprintf(ver, sizeof ver, "YW4 Recomp %s", in->version);
     ui_text(c, UI_GOTHIC_400, 13, 20, vy, 19, ver, MUTED);
+}
+
+/* The Virtual Ark page's key hints: what Enter / A does where the focus is */
+static void draw_ark_hints(const UiCanvas *c, const GameMenuInfo *in, float hx, float by) {
+    static const char *const shoulders[3] = {"LB RB", "L1 R1", "L R"};
+    int ps = in->pad == 2;
+    const char *ok = in->pad ? (ps ? "Cross" : "A") : "Enter";
+    if (textin_has(&ark_search)) {
+        hint(c, hx, by, ok, "Done");
+        return;
+    }
+    if (arks_count()) {
+        hx += hint(c, hx, by, in->pad ? "D-pad" : "W A S D", "Move") + 28;
+        hx += hint(c, hx, by, ok, arow == AR_LIST ? "Send" : arow == AR_SEARCH ? "Type" : "Change") + 28;
+        if (arow == AR_LIST) hx += hint(c, hx, by, in->pad ? shoulders[bindings_pad_style() % 3] : "Q E", "Page") + 28;
+        else hx += hint(c, hx, by, in->pad ? (ps ? "Square" : "X") : "Del", "Clear") + 28;
+    }
+    hint(c, hx, by, in->pad ? (ps ? "Circle" : "B") : "Esc", "Back");
 }
 
 /* Bottom key-hint bar to the right of the side panel, tailored to the active page and focus (present thread). */
@@ -4211,6 +4503,8 @@ static void draw_hint_bar(const UiCanvas *c, const GameMenuInfo *in, float W, fl
         if (can_preview()) hx += hint(c, hx, by, in->pad ? alt_button(in) : "P", "Preview") + 28;
         hx += hint(c, hx, by, in->pad ? (in->pad == 2 ? "Circle" : "B") : "Esc", "Back") + 28;
         if (in->pad) hint(c, hx, by, in->close, "Close overlay");
+    } else if (focus && sel == GM_ARKS) {
+        draw_ark_hints(c, in, hx, by);
     } else if (focus && in->pad) {  /* on a page */
         hx += hint(c, hx, by, "D-pad", "Choose and change") + 28;
         hx += hint(c, hx, by, in->pad == 2 ? "Cross" : "A", "Select") + 28;
@@ -4319,12 +4613,13 @@ void gamemenu_draw(const UiCanvas *c, const GameMenuInfo *in) {
         return;
     }
     int cheats = cheats_allowed();
-    int page = (sel == GM_SETTINGS || sel == GM_CONTROLS || sel == GM_ONLINE || sel == GM_PERF || (sel == GM_CHEATS && cheats) ||
-                sel == GM_BUG) && !confirm;  /* these show a page */
+    int page = (sel == GM_SETTINGS || sel == GM_CONTROLS || sel == GM_ONLINE || sel == GM_ARKS || sel == GM_PERF ||
+                (sel == GM_CHEATS && cheats) || sel == GM_BUG) && !confirm;  /* these show a page */
     ui_rect(c, 0, T - 1, W, H + 2 * E + 2, SHADE, page ? 0.62f : 0.35f);  /* the tint over the game, darker behind a page */
     if (page && sel == GM_SETTINGS) draw_settings_page(c, in);
     if (page && sel == GM_CONTROLS) draw_controls_page(c, in);
     if (page && sel == GM_ONLINE) draw_online_page(c, in);
+    if (page && sel == GM_ARKS) draw_ark_page(c, in);
     if (page && sel == GM_PERF) draw_perf_page(c, in);
     if (page && sel == GM_CHEATS) draw_cheats_page(c, in);
     if (page && sel == GM_BUG) draw_bug_page(c, in);

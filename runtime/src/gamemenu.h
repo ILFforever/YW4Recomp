@@ -18,7 +18,11 @@
 
 /* GM_CHEATS: shown only while cheats are allowed (cheats.h); the keys and the mouse pass over it otherwise */
 /* GM_ONLINE: the Online tab (decision 0082): our servers, Ark Swap / Blasters public or private, the profile */
-enum { GM_RESUME, GM_SETTINGS, GM_CONTROLS, GM_ONLINE, GM_PERF, GM_CHEATS, GM_BUG, GM_TITLE, GM_EXIT, GM_ITEMS };
+/* GM_ARKS: the Virtual Ark page (decision 0095): the Arks the game knows, one to hold to Ark Scan (nfc.h) */
+enum { GM_RESUME, GM_SETTINGS, GM_CONTROLS, GM_ONLINE, GM_PERF, GM_ARKS, GM_CHEATS, GM_BUG, GM_TITLE, GM_EXIT, GM_ITEMS };
+/* a key: the Virtual Ark page, and the card that points at it (the Arks are keys) */
+#define GAMEMENU_ICON_ARK \
+    "<path d=\"M4 15.5a4 4 0 1 0 8 0a4 4 0 1 0-8 0M11 12.7L20 4M16 7.8l2.6 2.6M13.4 10.3l1.9 1.9\"/>"
 /* GM_BACK: one step back (B, Escape, Backspace, the right mouse button): a page to the side panel, the side panel
  * to the game. GM_LEAVE: as GM_BACK on a page (older recordings' A key). GM_PREV / GM_NEXT: the page's previous /
  * next section (LB / RB, LT / RT, Q / E). Lists stop at their ends. */
