@@ -1612,8 +1612,31 @@ static void upload(VkCommandBuffer cb, NvnTexture *t, GpuImage *g) {
     gpu_stall_add(STALL_UPLOAD, host_now_ns() - t0);
 }
 
+/* a picture of ours (gpu_hd.c): blocks of 16 bytes, its levels one after the other */
+static void hd_upload(VkCommandBuffer cb, GpuImage *g) {
+    g->upload_gen = g->checked_gen = write_gen;
+    g->uploaded_frame = present_count;
+    VkBuffer buf;
+    VkDeviceSize base, off = 0;
+    memcpy(staging(g->hd->size, &buf, &base), g->hd->data, g->hd->size);
+    VkBufferImageCopy copies[16];
+    for (uint32_t l = 0; l < g->levels; l++) {
+        uint32_t w = g->width >> l, h = g->height >> l;
+        copies[l] = (VkBufferImageCopy){.bufferOffset = base + off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1},
+                                        .imageExtent = {w, h, 1}};
+        off += (VkDeviceSize)(w / 4) * (h / 4) * 16;
+    }
+    full_barrier(cb);
+    vkCmdCopyBufferToImage(cb, buf, g->image, VK_IMAGE_LAYOUT_GENERAL, g->levels, copies);
+    full_barrier(cb);
+}
+
 static void upload_texels(VkCommandBuffer cb, NvnTexture *t, GpuImage *g) {
     gpu_passes_note(2);
+    if (g->hd) {
+        hd_upload(cb, g);
+        return;
+    }
     const TexLayout *L = &t->layout;
     const FormatInfo *f = L->fmt;
     if (g->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return;  /* depth/stencil: rendered, not loaded */
@@ -2393,13 +2416,29 @@ static GpuImage *image_relayout(const NvnTexture *t) {
     return NULL;
 }
 
+/* No texture finds g any more; it is freed as any unused image (the GPU may still read it). gpu_lock held. */
+static void image_forget(GpuImage *g) {
+    GpuImage **pp = &images[key_hash(&g->key)];
+    while (*pp && *pp != g) pp = &(*pp)->next;
+    if (*pp) *pp = g->next;
+    g->key.addr = UINT64_MAX;
+    uint32_t bucket = key_hash(&g->key);
+    g->next = images[bucket], images[bucket] = g;
+    image_epoch++;
+}
+
 GpuImage *image_of(VkCommandBuffer cb, NvnTexture *t) {
     GpuImage *g = image_find(t);
     if (!g && t->pool_flags & POOL_CPU_NO_ACCESS && (g = image_relayout(t)) != NULL)
         ((NvnTexture *)t)->found = g, ((NvnTexture *)t)->found_epoch = image_epoch;
+    int due = g && (reupload_due(t, g) || t->cpu_written);
+    if (due && gpu_hd_picture(t) != g->hd) {  /* another picture in that memory now: an image of the other size */
+        image_forget(g);
+        g = NULL;
+    }
     if (g) {
         g->last_frame = present_count, g->last_seq = cur ? cur->seq : g->last_seq;
-        if (reupload_due(t, g) || t->cpu_written) {
+        if (due) {
             upload(cb, t, g);
             t->cpu_written = 0;
         }
@@ -2413,6 +2452,7 @@ GpuImage *image_of(VkCommandBuffer cb, NvnTexture *t) {
     if (t->levels > 16) gpu_stop("texture with %u levels", t->levels);
     g = calloc(1, sizeof *g);
     if (!g) gpu_stop("out of host memory for an image");
+    if ((g->hd = gpu_hd_picture(t)) != NULL) fmt = gpu_hd_format(fmt);
     g->key = key_of(t);
     g->last_frame = present_count, g->last_seq = cur ? cur->seq : 0;
     uint32_t bucket = key_hash(&g->key);
@@ -2424,6 +2464,7 @@ GpuImage *image_of(VkCommandBuffer cb, NvnTexture *t) {
     g->layers = t->layout.layers ? t->layout.layers : 1, g->levels = t->layout.levels ? t->layout.levels : 1;
     g->scale_num = g->key.scale_den ? g->key.scale_num : 1, g->scale_den = g->key.scale_den ? g->key.scale_den : 1;
     g->wide_num = g->key.wide_den ? g->key.wide_num : 1, g->wide_den = g->key.wide_den ? g->key.wide_den : 1;
+    if (g->hd) g->width = g->hd->width, g->height = g->hd->height, g->levels = g->hd->levels;
     if (g->key.scale_den || g->key.wide_den) {
         g->width = gpu_scaled(gpu_scaled(g->width, g->scale_num, g->scale_den), g->wide_num, g->wide_den);
         g->height = gpu_scaled(g->height, g->scale_num, g->scale_den);
@@ -2566,6 +2607,7 @@ VkImageView gpu_sample_view(VkCommandBuffer cb, NvnTexture *t, const NvnTextureV
     uint32_t layer0 = has_view && v->setmask & 2 ? v->min_layer : 0;
     uint32_t nlayers = has_view && v->setmask & 2 && v->num_layers ? v->num_layers : g->layers - layer0;
     if (level0 >= g->levels || layer0 >= g->layers) return gpu_dummy_view(cb, type);
+    if (g->hd) level0 = 0, nlevels = g->levels;  /* ours has more levels than a view made for the game's */
     if (level0 + nlevels > g->levels) nlevels = g->levels - level0;
     if (layer0 + nlayers > g->layers) nlayers = g->layers - layer0;
     if (type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_3D) nlayers = 1;
@@ -2580,6 +2622,7 @@ VkImageView gpu_sample_view(VkCommandBuffer cb, NvnTexture *t, const NvnTextureV
     }
     VkFormat fmt = has_view && v->setmask & 4 ? gpu_format(v->format) : g->format;
     if (fmt == VK_FORMAT_UNDEFINED) gpu_stop("texture view format %#x", v->format);
+    if (g->hd) fmt = gpu_hd_format(fmt);
     VkImageAspectFlags aspect = g->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : g->aspect;
     VkComponentMapping sw = {0};  /* identity */
     if (aspect == VK_IMAGE_ASPECT_COLOR_BIT) {

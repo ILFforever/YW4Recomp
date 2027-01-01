@@ -136,6 +136,16 @@ static inline uint32_t gpu_scaled(uint32_t v, uint32_t num, uint32_t den) {
 }
 
 typedef struct GpuImage GpuImage;
+/* A small picture of the game's that we redrew larger (gpu_hd.c): its size, its levels one after the other. */
+typedef struct {
+    uint32_t width, height, levels;
+    const unsigned char *data;
+    size_t size;
+} HdPicture;
+/* ours for the texture as it is in the game's memory now, or NULL (YW4_HD_PICTURES=0: never) */
+const HdPicture *gpu_hd_picture(const NvnTexture *t);
+VkFormat gpu_hd_format(VkFormat f);  /* the image's format then, for the game's f */
+
 struct GpuImage {
     GpuImage *next;           /* hash chain (gpu.c) */
     ImageKey key;
@@ -158,6 +168,7 @@ struct GpuImage {
     uint64_t sample;          /* hosts without write tracking, movie planes: a sample of the content uploaded */
     uint64_t print;           /* YW4_REUPLOAD_LOG: its storage's content when last uploaded */
     uint32_t flush_seen;      /* YW4_REUPLOAD_LOG: flush_count (gpu.c) when last uploaded */
+    const HdPicture *hd;      /* a picture of ours in place of the texture's (gpu_hd.c), or NULL */
 };
 
 /* Effects resolution: t (a distance-blur image) keeps the game's size ratio (gpu.c). */
