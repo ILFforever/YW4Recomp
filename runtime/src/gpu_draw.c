@@ -99,6 +99,7 @@ static int dyn_edge;
 enum { JOINTED_CBUF = 2, JOINTED_ROW = 8, JOINTED_PARTS = 4 };
 static int ext_sides, bind_stretch;
 static float stretch_scale, stretch_shift;
+static int dyn_in_scene;  /* a UI piece the game draws through the 3D camera (in_scene) */
 static int dyn_hud_side;  /* HUD at the screen's edges (YW4_HUD_EDGES): -1 left, 1 right, 0 middle */
 /* HUD at the screen's edges: which side a UI box (clip space, y up) goes to, -1 left, 1 right, 0 none. Only the HUD's
  * own pieces move, told by where the game puts them (measured 2026-12-29), and what is drawn on them later in the same
@@ -2629,6 +2630,19 @@ static int draw_box(const GpuState *s, const Shader *vs, const CmdRec *r, uint32
     return 1;
 }
 
+/* Widescreen: a UI piece placed in the 3D world: its position matrix is a perspective one (w changes with the place; the
+ * flat UI's last row is 0 0 0 1). The marks over what Yo-kai Radar finds ("?" and how far) are such quads without a depth test, so that
+ * they show through walls. Their matrix has the camera's wide shape in it already (traced 2027-01-01: x / y scale 1 / 2.37 at
+ * 21:9), so they take the image's full width, as the marks with a depth test (gpu_dynamic_state). */
+static int in_scene(const GpuState *s, const Shader *vs) {
+    if (!vs || !vs->pos_cbuf) return 0;
+    const GpuRange ub = s->ubo[0][vs->pos_cbuf - 1];
+    const uint64_t at = vs->pos_rows[3] * 16ull;
+    if (at + 16 > ub.size || !gpu_pool_has(ub.addr + at, 16)) return 0;
+    const float *w = (const float *)(uintptr_t)(ub.addr + at);
+    return fabsf(w[0]) > 1e-5f || fabsf(w[1]) > 1e-5f || fabsf(w[2]) > 1e-5f;
+}
+
 static int covers_screen(const GpuState *s, const Shader *vs, const CmdRec *r) {
     float lo[2], hi[2];
     if (!draw_box(s, vs, r, 24, lo, hi)) return 0;
@@ -2676,7 +2690,7 @@ void gpu_dynamic_state(VkCommandBuffer cb, const GpuState *s, VkFormat depth, ui
      * projection and tests against the scene's depth, drawn after the composite. They belong to the 3D
      * picture, so they take its full width: kept in the middle they sat too near the centre (by 1/4 of
      * their distance from it at 21:9) and were as much narrower (owner, 2026-11-11) */
-    int world = td && s->depth_stencil[0];
+    int world = (td && s->depth_stencil[0]) || dyn_in_scene;
     if (tg && tg->wide_num != tg->wide_den && s->after_composite && !dyn_reads_screen && !full && !world &&
         !gpu_is_presented(tg->key.addr)) {
         if (tg->wide_num < tg->wide_den) {
@@ -2698,7 +2712,7 @@ void gpu_dynamic_state(VkCommandBuffer cb, const GpuState *s, VkFormat depth, ui
     d.viewport = (VkViewport){vx, flip ? vy + vh : vy, vw, flip ? -vh : vh, s->depth_range[0], s->depth_range[1]};
     float jx, jy;
     if (dyn_model && !s->after_composite && gpu_taa_jitter(w, h, &jx, &jy)) d.viewport.x += jx, d.viewport.y += jy;
-    dyn_model = dyn_reads_screen = dyn_full_screen = dyn_hud_side = 0;
+    dyn_model = dyn_reads_screen = dyn_full_screen = dyn_hud_side = dyn_in_scene = 0;
     int edge = yoff > 0 ? dyn_edge : 0;
     dyn_edge = 0;
     if (edge) {
@@ -3198,7 +3212,9 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
             else picture = 1;
         }
     }
-    int cover = s->after_composite && gpu_wide() && !dyn_reads_screen && !layer ? covers_screen(s, vs, r) : 0;
+    /* not on the Yo-kai Pad and the map: their pages stay 16:9 in the middle, tilted pieces too */
+    dyn_in_scene = s->after_composite && gpu_wide() && !dyn_reads_screen && !layer && !mousemenu_open() && !mousemenu_map() && in_scene(s, vs);
+    int cover = s->after_composite && gpu_wide() && !dyn_reads_screen && !layer && !dyn_in_scene ? covers_screen(s, vs, r) : 0;
     /* HUD LAYOUT, screen edges (owner, 2026-11-25): while exploring and in a fight, the HUD's side pieces
      * (hud_piece_side) go to the edges of the wider image (gpu_dynamic_state). Menus keep everything in the middle. */
     int battle = battle_active();
@@ -3214,7 +3230,7 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
     /* Stopwatching: its menu, and Switch Members, where the party list stays up; Items covers it with its own list */
     int watch = stage == BATTLE_STOPWATCH && !mousemenu_open() ? mousemenu_stopwatch_page() : -1, watching = watch == 0 || watch == 2;
     if (stage && stage != BATTLE_MAIN) menus = !watching;
-    if (s->after_composite && !dyn_reads_screen && !layer && !cover && gpu_hud_edges() && !menus &&
+    if (s->after_composite && !dyn_reads_screen && !layer && !cover && !dyn_in_scene && gpu_hud_edges() && !menus &&
         !savefs_diary_shown() && scene_in_game()) {
         uint32_t wn, wd;
         gpu_wide_factor(&wn, &wd);

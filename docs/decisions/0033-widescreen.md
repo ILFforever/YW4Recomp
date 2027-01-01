@@ -213,6 +213,16 @@ checked: battles, 16:10 and 32:9, and other late draws with depth (a 3D model in
 full width too). The trace key (Shift+F11) records 12000 draws instead of 450: a frame in the forest is over
 4000 and the markers come last.
 
+**World markers without a depth test (2027-01-01).** The marks over what Yo-kai Radar finds (a "?" and how far) slid off their targets
+as the camera turned at 21:9 and were too narrow. They show through walls, so they have no depth test and the rule above
+missed them: on a screenshot one sat 344 px from the middle, its target 458, which is 16:9 / 21:9. A traced frame showed
+that the game places them with the 3D camera: their position matrix is a perspective one (its last row is not 0 0 0 1, as
+the flat UI's is) and has the wide shape in it already. `in_scene` (gpu_draw.c) tells them by that row, and they take the
+image's full width like the 3D. Not while the Yo-kai Pad or the map is up: their pages stay 16:9 in the middle. Checked by
+the owner at 21:9: the marks sit on their targets, nothing else seen out of place. Not checked on their own: 16:10, 32:9, and the
+battle menus that work out a place over a character themselves (`main+0x97f130`, called by `CMenuBattle`, `CMenuStopWatch`
+and `CMenuPullBattle`), which this does not change.
+
 ## Not done yet
 
 - 16:10: dialog dimming and battles not checked yet; bars at a menu's edge (the Yo-kai Pad's bottom bar) end
