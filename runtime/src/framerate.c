@@ -38,6 +38,8 @@
 #include "gpu.h"
 #include "host.h"
 #include "kernel.h"
+#include "pause.h"
+#include "relay.h"
 #include "window.h"
 #include "yw4load.h"
 #include "yw4rt.h"
@@ -105,6 +107,19 @@ void framerate_wait(void) {
                                                        : "the video ended: back to the panel's frame rate");
     }
     if (movie) hz = 30;
+    /* Nobody sees the game's frames: the window is minimised, or our pause shows its kept picture over the game's own pause
+     * screen. The game goes on (its step is the measured time) at 30, or less if the cap is less. Not in a room with other
+     * players, whose games go on. YW4_IDLE_30=0 turns it off. */
+    static int idle_30 = -1, said_idle;
+    if (idle_30 < 0) idle_30 = !(getenv("YW4_IDLE_30") && !strcmp(getenv("YW4_IDLE_30"), "0"));
+    int idle = idle_30 && !movie && hz != 30 && !ldn_active() &&
+               (window_minimized() || (window_paused() && pause_state() == PAUSE_ON));
+    if (idle != said_idle) {
+        said_idle = idle;
+        fprintf(stderr, "yw4: frame rate: %s\n", idle ? "paused or minimised: 30 frames/s until it ends"
+                                                      : "back to the panel's frame rate");
+    }
+    if (idle) hz = 30;
     /* Refresh (the default at 30, framerate_pacing; from Quandiy's fork, where it was the default at both): a
      * deadline on this thread, its period a whole number of the display's refreshes (4 x 8.33 ms on a 120 Hz screen
      * at 30, so every frame shows for the same refreshes and the phase doesn't drift). A late frame starts the
