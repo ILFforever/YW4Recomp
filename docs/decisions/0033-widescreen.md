@@ -141,7 +141,8 @@ draw copies that into one of **two** window images (1920×1080) that it presents
    - Blasters adds its timer, its orb count and its round minimap.
    - Stopwatching (2026-12-30, owner: the party list jumped to the middle): on its menu the party list and the label go
      left, the info card and the rows right; on Switch Members the party and the label; Items covers them, so nothing.
-     The button hints along the bottom stay. Back in the fight the battle's state decides, not the mouse's flag, which
+     The button hints along the bottom stay. In Japanese "Surrender" left its button for the left edge (2027-01-01): the
+     reading over its kanji made it taller than the rule for hints allowed; it is told from the party list by its place too. Back in the fight the battle's state decides, not the mouse's flag, which
      is 0.4 s late.
    - "Check new Quests": its button's plate and "Hold" stand out over their strip and were left behind; while exploring
      a left strip takes what is up to 0.08 above it.

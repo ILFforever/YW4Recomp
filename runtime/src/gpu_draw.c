@@ -140,7 +140,10 @@ static int hud_piece_side(int battle, int jointed, const float *lo, const float 
     else if (battle > 1 && near_box(lo, hi, -0.954f, -0.592f, 0.781f, 0.848f)) side = -1;  /* "STOPWATCHING" */
     else if (battle == 2 && near_box(lo, hi, 0.400f, 0.908f, -0.089f, 0.489f)) side = 1;  /* the info card */
     else if (battle > 1) {  /* as in the fight, but for the button hints along the bottom, over the whole width */
-        int hints = hi[1] <= -0.82f;
+        /* their tops: a strip -0.845, a Japanese text with its reading over the kanji about -0.82 (Surrender's came loose from its
+         * button, owner 2027-01-01). Lower tops than -0.77 count only right of the party list, whose last YP number reaches
+         * as low: it ends at -0.59, Surrender's button starts at -0.505 */
+        int hints = hi[1] <= -0.82f || (hi[1] <= -0.77f && lo[0] > -0.55f);
         if (hi[0] <= (battle == 2 ? 0 : -0.5f) && lo[0] + hi[0] < -2.0f / 3 && hi[1] <= -0.17f && !(hints && lo[0] > -0.66f)) return -1;
         if (battle == 2 && lo[0] >= 0.4f && lo[0] + hi[0] > 2.0f / 3 && hi[1] <= -0.33f && !(hints && lo[0] < 0.6f)) return 1;
     } else if (battle) {
