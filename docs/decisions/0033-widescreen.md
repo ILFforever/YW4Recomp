@@ -114,7 +114,9 @@ draw copies that into one of **two** window images (1920×1080) that it presents
    middle is in that area goes with it at any size (same day: R's ring stayed behind).
    **The Diary** (added 2026-12-01, issue #39: at 19.5:9 its labels, portrait, outer members and CLEAR mark left the
    book for the edges): it is no menu mousemenu.c follows, so the rule also stops while the Diary's update runs
-   (`savefs_diary_shown`, with the save slots on or off). **The title screen** the same (its Manual button went
+   (`savefs_diary_shown`, with the save slots on or off). Since 2027-01-01 (owner: the HUD jumped to the middle
+   while the Diary opened and closed) it stops only from the Diary's background on: the first textured layer over the
+   screen's own picture, not the copy of the 3D before it, nor the minimap's small picture. **The title screen** the same (its Manual button went
    left): nothing moves from SceneTitle until SceneRpg opens (`scene_on_title`).
    Two gates failed first: "the field HUD menu (vt `main+0x14c5698`) had the last focus" (after a save loads, menu
    vt `main+0x14bf268` hash `0xa5d50e5d` focuses last and keeps it), and "no layer over the whole width this frame"

@@ -3268,8 +3268,18 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
     /* Stopwatching: its menu, and Switch Members, where the party list stays up; Items covers it with its own list */
     int watch = stage == BATTLE_STOPWATCH && !mousemenu_open() ? mousemenu_stopwatch_page() : -1, watching = watch == 0 || watch == 2;
     if (stage && stage != BATTLE_MAIN) menus = !watching;
+    /* The Diary: the field's HUD under it stays at the edges while it opens and closes (owner, 2027-01-01: it jumped to the
+     * middle); from the Diary's background on, a textured layer over the whole width, its own pieces stay in the book. */
+    static uint64_t diary_frame = UINT64_MAX;
+    int diary = s->after_composite && gpu_hud_edges() && savefs_diary_shown();
+    if (diary && samples && !dyn_reads_screen && covers_screen(s, vs, r)) {
+        /* on the screen's own picture: the minimap fills a small one of its own first */
+        const GpuImage *di = s->ncolor && s->rt.color[0] ? image_find(s->rt.color[0]) : NULL;
+        if (di && di->wide_num > di->wide_den) __atomic_store_n(&diary_frame, gpu_frames(), __ATOMIC_RELAXED);
+    }
+    diary = diary && __atomic_load_n(&diary_frame, __ATOMIC_RELAXED) == gpu_frames();
     if (s->after_composite && !dyn_reads_screen && !layer && !cover && !dyn_in_scene && gpu_hud_edges() && !menus &&
-        !savefs_diary_shown() && scene_in_game()) {
+        !diary && scene_in_game()) {
         uint32_t wn, wd;
         gpu_wide_factor(&wn, &wd);
         float lo[2], hi[2];
