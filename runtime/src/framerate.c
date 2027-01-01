@@ -35,6 +35,8 @@
 #include <string.h>
 
 #include "framerate.h"
+
+#include "book3d.h"
 #include "gamemenu.h"
 #include "gpu.h"
 #include "host.h"
@@ -110,12 +112,13 @@ void framerate_wait(void) {
     if (movie) hz = 30;
     /* Nobody sees the game's frames: the window is minimised, our pause shows its kept picture over the game's own pause
      * screen, or the overlay covers a screen that doesn't pause (the title: its kept picture is the whole window).
+     * Not while the Ark Book turns its pages over it (book3d.h: at 30 they'd look choppy).
      * Not while its pause screen may still be opening (window_paused, up to 2 s). The game goes on (its step is the measured
      * time) at 30, or less if the cap is less. Not in a room with other players, whose games go on. YW4_IDLE_30=0 turns it
      * off. */
     static int idle_30 = -1, said_idle;
     if (idle_30 < 0) idle_30 = !(getenv("YW4_IDLE_30") && !strcmp(getenv("YW4_IDLE_30"), "0"));
-    int idle = idle_30 && !movie && hz != 30 && !ldn_active() &&
+    int idle = idle_30 && !movie && hz != 30 && !ldn_active() && !(gamemenu_open() && book3d_moving()) &&
                (window_minimized() || (window_paused() && pause_state() == PAUSE_ON) ||
                 (gamemenu_open() && !window_paused() && !gamemenu_previewing() && !gamemenu_live()));
     if (idle != said_idle) {
