@@ -235,7 +235,9 @@ static void read_texts(const uint8_t *b, size_t n, Map *m) {
     map_sort(m);
 }
 
-int arkfiles_read(void) {
+static const uint8_t *config_made, *yokai_made;
+void arkfiles_open(void) {
+    if (config_made) return;
 #define DATA "data/common/gamedata.cpk"
 #define TEXT "data/common/text/text_jp.cpk"
     static const char *const path[FILES][2] = {
@@ -268,13 +270,17 @@ int arkfiles_read(void) {
         }
     }
     map_sort(&af.item_icon), map_sort(&af.item_name);
-    uint8_t *config = read_config(af.file[F_NFC], n[F_NFC]);
+    config_made = read_config(af.file[F_NFC], n[F_NFC]);
     const uint8_t *base[2] = {af.file[F_BASE0], af.file[F_BASE]};
     const size_t nbase[2] = {n[F_BASE0], n[F_BASE]};
-    uint8_t *yokai = read_yokai(base, nbase, &chara);
+    yokai_made = read_yokai(base, nbase, &chara);
     free(items.e), free(chara.e);
+}
+
+int arkfiles_read(void) {
+    arkfiles_open();
     ArkNames names = {NULL, yokai_name, item_name};
-    return arks_read(config, yokai, NULL, &names);
+    return arks_read(config_made, yokai_made, NULL, &names);
 }
 
 /* ---- pictures: .g4tx (tools/yw4/g4tx.py), BC7 in the Switch's block order (tools/yw4/bc7.py, which this follows) */
@@ -566,6 +572,6 @@ void arkfiles_done(void) {
     for (int i = 0; i < FILES; i++) free(af.file[i]);
     for (int i = 0; i < af.nmade; i++) free(af.made[i]);
     free(af.yokai_model.e), free(af.yokai_name.e), free(af.item_icon.e), free(af.item_name.e);
-    npics = nsheets = 0;
+    npics = nsheets = 0, config_made = yokai_made = NULL;
     memset(&af, 0, sizeof af), memset(sheets, 0, sizeof sheets);
 }

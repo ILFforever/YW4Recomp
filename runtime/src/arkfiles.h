@@ -8,6 +8,8 @@
 
 /* Reads the tables and fills arks.c's list as arks_read does, none of them used. romfs_open first. Returns how many Arks. */
 int arkfiles_read(void);
+/* Only what the pictures need: the game's own list (arks_read) stays. */
+void arkfiles_open(void);
 
 enum { ARKPIC_YOKAI, ARKPIC_ITEM, ARKPIC_TRIBE, ARKPIC_RANK, ARKPIC_SOUL, ARKPIC_KEY };
 enum { ARKKEY_GOLD, ARKKEY_PURPLE, ARKKEY_RED, ARKKEY_WHITE, ARKKEY_BLUE };  /* the blank Arks' colours, ARKPIC_KEY */

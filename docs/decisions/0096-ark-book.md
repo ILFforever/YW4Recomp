@@ -4,11 +4,15 @@
 state: accepted
 date: 2027-01-02
 replaces: none
-code: runtime/src/book3d.c, runtime/src/arkbook.c, runtime/src/arkfiles.c, runtime/src/arks.c, runtime/shaders/book.vert, runtime/shaders/book.frag, recomp/build.py, tools/dev/book_bench.c
+code: runtime/src/book3d.c, runtime/src/arkshow.c, runtime/src/arkbook.c, runtime/src/arkfiles.c, runtime/src/arks.c, runtime/shaders/book.vert, runtime/shaders/book.frag, recomp/build.py, tools/dev/book_bench.c
 -->
 
-Status: begun 2027-01-02, not in use yet: the drawing and the making of the pages work outside the game, Ark Scan still shows
-the list of decision 0095.
+Status: begun 2027-01-02. F4 in Ark Scan opens it: turning, the tabs, picking and using an Ark; its search is still the list of
+decision 0095 (F). Run outside the game with its own threads (opening, turns, a flick through every page, using an Ark, closing),
+with and without made pages; not played yet.
+
+**Credit:** the virtual Ark, its reader and the reading of the game's Ark table are [TwHProx](https://github.com/TwHProx)'s work
+(PR #59, issue #52, decision 0095). The book is a new front on it: without them there would be nothing to open.
 
 ## Context
 
@@ -31,6 +35,12 @@ frames/s (`framerate.c`) is lifted (`book3d_moving`).
 (`arkbook.c`): it reads the tables, names and pictures from the player's files with their mods laid over them (`arkfiles.c`), fills
 the same list the game's memory fills (`arks.c`), and writes the spreads, the cover and the empty page to
 `<work_dir>/arkbook/pages.bin`. They are game pictures and text: never in the repo.
+
+**In the game** (`arkshow.c`) the made pages are loaded as the book opens, 30 ms on a thread of its own. That thread then draws the
+open spread again at the window's own size and with what was used, about 80 ms a page at 5120x2160; the sharper page is taken
+when nothing moves. Made pages that don't fit the Arks the game has (other mods since the build: `arkbook_print`) are left
+aside and all are drawn, which takes about a third of a second before the cover opens. The overlay draws only the tabs and the key
+hints; the book lies over it in 3D. A screenshot (F12) is then read from the window.
 
 **Odds.** A prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by
 how likely that number is, one less the chance that every draw misses. That the draws don't depend on each other is assumed: not
@@ -61,7 +71,6 @@ unit (the book at 2560 x 1080).
 
 ## Not done
 
-- Using the book in Ark Scan: opening, turning, picking, tabs, favourites, search, a controller.
-- Making the pages again when the mods changed since the build.
-- Drawing the open pages sharper on screens above 2560 x 1080.
+- Favourites, and the search as the book's index.
+- The taller layout for 16:9 and 16:10: there the book is as wide as the window, with space above and below.
 - Our own words in the book are English only.

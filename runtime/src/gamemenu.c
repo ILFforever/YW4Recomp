@@ -11,6 +11,7 @@
 
 #include "gamemenu.h"
 #include "arks.h"
+#include "arkshow.h"
 #include "battle.h"
 #include "bindings.h"
 #include "mousemenu.h"
@@ -599,11 +600,12 @@ uint32_t gamemenu_look(uint64_t now) {
     uint32_t tick = confirm ? (uint32_t)(now / 1000) * 0x10000u : 0;
     tick += (uint32_t)(window_pause_title_state() + 1) * 0x01000000u;  /* Return to title greyed or not: drawn again */
     return tick + (__atomic_load_n(&changes, __ATOMIC_ACQUIRE) + textin_changes() + nfc_changes() +
-                   arks_changes()) * 4u + (now < toast_until) +
+                   arks_changes() + arkshow_changes()) * 4u + (now < toast_until) +
            2u * (uint32_t)bindings_capturing() + (gamemenu_peeking() ? 0x40000000u + 0x20000000u * (uint32_t)battle_active() : 0);
 }
 
 static void close_and_resume(void) {
+    arkshow_drop();
     if (settings_legacy_open()) settings_legacy_toggle();
     bindings_cancel();
     textin_focus(NULL);  /* no typing into a closed overlay (what was typed stays for next time) */
@@ -652,6 +654,9 @@ void gamemenu_toggle(void) {
 }
 
 enum { AR_SEARCH, AR_FILTERS, AR_LIST };
+/* The Virtual Ark page is the Ark Book (decision 0096); its search is still the list of decision 0095, a key away */
+static int ark_list;
+int gamemenu_book(void) { return gamemenu_open() && sel == GM_ARKS && focus && !ark_list && !confirm && arkshow_on(); }
 
 static void accept(void) {
     switch (sel) {
@@ -659,7 +664,7 @@ static void accept(void) {
     case GM_SETTINGS: focus = 1, in_rows = 0; break;  /* into its page: its sections first */
     case GM_CONTROLS: focus = 1, mb_open = 0, bindings_run_page_set(0); break;
     case GM_ONLINE: focus = 1; break;
-    case GM_ARKS: focus = 1, arow = AR_LIST; break;
+    case GM_ARKS: focus = 1, arow = AR_LIST, ark_list = 0, arkshow_open(); break;
     case GM_PERF: focus = 1; break;
     case GM_CHEATS: focus = 1; break;
     case GM_BUG: focus = 1, bug_page = 0, brow = 0; break;  /* the report's first page (below) */
@@ -711,6 +716,11 @@ static void preview_stop(void) {
 void gamemenu_open_page(int item) {
     if (gamemenu_prompting() || item <= GM_RESUME || (item >= GM_TITLE && item != GM_ARKS)) return;  /* the items with a page */
     if (item == GM_CHEATS && !cheats_allowed()) return;
+    if (gamemenu_book()) {
+        if (item == GM_ARKS) arkshow_close(0);  /* it folds up first (gamemenu_tick) */
+        if (item == GM_ARKS) return;
+        arkshow_drop();
+    }
     if (gamemenu_open() && sel == item && focus && !preview && !confirm) {  /* the same key again: back to the game */
         close_and_resume();
         return;
@@ -1164,14 +1174,53 @@ static void ark_send(void) {
     if (!ark_cannot(&l) && nfc_ark_send(l.ark.number)) close_and_resume();  /* else the page says why, by the button */
 }
 
+static void ark_book_use(void) {
+    ArkshowState s;
+    if (!arkshow_state(&s)) return;
+    const char *why = ark_cannot(&s.line);
+    if (why) toast(why);
+    else arkshow_close(s.line.ark.number);  /* held to the reader once the book is shut */
+}
+static void ark_book_action(int a) {
+    if (a == GM_BACK || a == GM_LEAVE) {
+        arkshow_close(0);
+        return;
+    }
+    /* a key while it moves: it is where it was going. Opening, that is all the key does; turning, it counts as well */
+    ArkshowState s;
+    if (!arkshow_state(&s)) return;
+    int opening = !s.tabs;
+    arkshow_hurry();
+    if (opening) return;
+    if (a == GM_PREV || a == GM_NEXT) arkshow_turn(a == GM_NEXT ? 1 : -1);
+    else if (a >= GM_UP && a <= GM_RIGHT)
+        arkshow_move(a == GM_LEFT ? ARKSHOW_LEFT : a == GM_RIGHT ? ARKSHOW_RIGHT : a == GM_UP ? ARKSHOW_UP : ARKSHOW_DOWN);
+    else if (a == GM_ACCEPT) ark_book_use();
+    else if (a == GM_ALT) ark_list = 1, arkshow_drop(), ark_search_begin();
+}
+
+void gamemenu_tick(void) {
+    uint32_t send = 0;
+    if (gamemenu_open() && sel == GM_ARKS && focus && !ark_list && !arkshow_on() && arks_count()) arkshow_open();  /* its list came after it */
+    if (arkshow_tick(&send)) {  /* it has closed */
+        if (send) nfc_ark_send(send);
+        if (gamemenu_open() && sel == GM_ARKS) close_and_resume();
+    }
+}
+
 static void ark_page_action(int a) {
+    if (gamemenu_book()) {
+        ark_book_action(a);
+        return;
+    }
     if (textin_has(&ark_search)) {  /* typing: as in the bug report's box */
         if (a == GM_BACK || a == GM_LEAVE || a == GM_ACCEPT) textin_edit(TI_DONE);
         return;
     }
     int n = ark_query(0, NULL, 0), last = n > 0 ? n - 1 : 0;
     if (aline > last) aline = last;
-    if (a == GM_BACK || a == GM_LEAVE) close_and_resume();
+    if ((a == GM_BACK || a == GM_LEAVE) && ark_list) ark_list = 0, arkshow_open(), arkshow_hurry();  /* from the search back to the book */
+    else if (a == GM_BACK || a == GM_LEAVE) close_and_resume();
     else if (!arks_count()) return;  /* nothing but the words how to get the list */
     else if (a == GM_UP && arow == AR_LIST && aline > 0) aline--;
     else if (a == GM_UP) arow = arow > AR_SEARCH ? arow - 1 : AR_SEARCH;
@@ -1275,7 +1324,8 @@ enum { HIT_SIDE, HIT_SECTION, HIT_ROW, HIT_ROW_PREV, HIT_ROW_NEXT, HIT_BIND, HIT
        HIT_PROMPT_FIELD, HIT_PROMPT_OK, HIT_PROMPT_CANCEL, HIT_OSK_KEY, HIT_OSK_PAGE,
        HIT_KV_TAB, HIT_KV_MODE, HIT_KV_KEY, HIT_PV_PART,
        HIT_MB_BACK, HIT_MB_SET, HIT_MB_ROW, HIT_MB_STEP, HIT_MB_OPT, HIT_MB_SCRIM, HIT_MB_POP, HIT_ROW_SLIDER, HIT_PICK_ROW,
-       HIT_ON_ITEM, HIT_ARK_SEARCH, HIT_ARK_FILTER, HIT_ARK_LINE, HIT_ARK_SEND };
+       HIT_ON_ITEM, HIT_ARK_SEARCH, HIT_ARK_FILTER, HIT_ARK_LINE, HIT_ARK_SEND,
+       HIT_BOOK_PLACE, HIT_BOOK_USE, HIT_BOOK_TURN, HIT_BOOK_TAB, HIT_BOOK_SEARCH };
 enum { ROW_SLIDER_PAD = 12 };  /* HIT_ROW_SLIDER: the track's hit box reaches this far past each end */
 #define HINT_CLOSE (-1)  /* a key hint's action: close the overlay */
 typedef struct {
@@ -1550,6 +1600,18 @@ void gamemenu_mouse(float x, float y, int button) {
     if (!gamemenu_open() || settings_legacy_open() || bindings_capturing()) return;
     Hit h;
     int found = hit_find(x, y, &h);
+    if (gamemenu_book() && !gamemenu_prompting() && button != 3) {  /* a click: what it is on; while the book moves: on with it */
+        if (button != 1 && button != 2) return;
+        if (arkshow_hurry() || !found) return;
+        if (h.kind == HIT_BOOK_PLACE && button == 2) ark_book_use();
+        else if (h.kind == HIT_BOOK_PLACE) arkshow_pick(h.a);
+        else if (h.kind == HIT_BOOK_USE) ark_book_use();
+        else if (h.kind == HIT_BOOK_TURN) arkshow_turn(h.a);
+        else if (h.kind == HIT_BOOK_TAB) arkshow_tab(h.a);
+        else if (h.kind == HIT_BOOK_SEARCH) ark_book_action(GM_ALT);
+        changed();
+        return;
+    }
     if (gamemenu_prompting()) {
         gamemenu_mouse_prompt(x, y, button, found, &h);
         return;
@@ -1599,6 +1661,10 @@ void gamemenu_wheel(int dy) {
      * on the Controls page's keyboard view (nothing there to choose). */
     if (!gamemenu_open() || settings_legacy_open() || bindings_capturing() || confirm || preview || gamemenu_prompting()) return;
     if (sel == GM_BUG && textin_has(&bug_text)) return;
+    if (gamemenu_book()) {
+        if (!arkshow_hurry()) arkshow_turn(dy > 0 ? -1 : 1);
+        return;
+    }
     if (focus && sel == GM_ARKS) {  /* the list, wherever the keys are; typing goes on */
         int n = ark_query(0, NULL, 0), to = aline + (dy > 0 ? -1 : 1);
         if (!textin_has(&ark_search)) arow = AR_LIST;
@@ -4508,6 +4574,51 @@ static void draw_side_panel(const UiCanvas *c, const GameMenuInfo *in, float H, 
     ui_text(c, UI_GOTHIC_400, 13, 20, vy, 19, ver, MUTED);
 }
 
+/* What of the Ark Book the overlay draws under it: the tabs, and where the mouse finds things (the book itself is
+ * window.c's, in 3D). Measures are the book's design's, which lies as arkshow_fit says. */
+static void draw_ark_book(const UiCanvas *c) {
+    ArkshowState s;
+    if (!arkshow_state(&s) || !s.tabs) return;
+    float k, x0, y0;
+    arkshow_fit((float)c->w, (float)c->h, &k, &x0, &y0);
+    k /= c->s, x0 = (x0 - c->ox) / c->s, y0 = (y0 - c->oy) / c->s;
+#define BX(v) (x0 + (v) * k)
+#define BY(v) (y0 + (v) * k)
+    for (int t = ARKTAB_TRIBE, i = 0; t <= ARKTAB_GENERAL; t++, i++) {
+        int on = t == s.spread.tab;
+        float x = on ? 28 : 36, y = 52 + 64 * (float)i, w = 200 - x;
+        char name[ARK_TRIBE_MAX];
+        if (t < ARKTAB_SPECIAL) arks_tribe_name(t - ARKTAB_TRIBE + 1, name);
+        else snprintf(name, sizeof name, "%s", t == ARKTAB_SPECIAL ? "Special" : "General");
+        ui_box(c, BX(x), BY(y), w * k, 56 * k, 14 * k, on ? 0xf6ecd6 : 0x6a1a21, 2 * k, on ? 0xd0a066 : 0x8f3a3f);
+        arkshow_tab_picture(c, t, BX(x + 14), BY(y + 13), 30 * k);
+        ui_text_in(c, UI_GOTHIC_700, 16 * k, BX(x + 54), BY(y), (w - 60) * k, 56 * k, 0, name, on ? 0x3a1216 : 0xf0d9c0);
+        hit_add(BX(x), BY(y), w * k, 56 * k, HIT_BOOK_TAB, t, 0);
+    }
+    for (int i = 0; i < s.spread.n; i++) {
+        float r[4];
+        arkbook_place(s.spread.n > 16 ? 5 : 4, i, r);
+        hit_add(BX(212 + r[0]), BY(26 + r[1]), r[2] * k, r[3] * k, HIT_BOOK_PLACE, i, 0);
+    }
+    hit_add(BX(834 + 290), BY(26 + 500), 312 * k, 48 * k, HIT_BOOK_USE, 0, 0);
+    hit_add(BX(212), BY(26 + 548), 250 * k, 28 * k, HIT_BOOK_TURN, -1, 0);
+    hit_add(BX(834 + 372), BY(26 + 548), 250 * k, 28 * k, HIT_BOOK_TURN, 1, 0);
+#undef BX
+#undef BY
+}
+
+static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx, float by) {
+    static const char *const shoulders[3] = {"LB RB", "L1 R1", "L R"};
+    int ps = in->pad == 2;
+    hx += hint(c, hx, by, in->pad ? "D-pad" : "W A S D", "Choose") + 28;
+    hx += hint(c, hx, by, in->pad ? shoulders[bindings_pad_style() % 3] : "Q E", "Turn the page") + 28;
+    hx += hint(c, hx, by, in->pad ? (ps ? "Cross" : "A") : "Enter", "Use this Ark") + 28;
+    float at = hx;
+    hx += hint(c, hx, by, in->pad ? alt_button(in) : "F", "Search") + 28;
+    hit_add(at, by, hx - at - 14, 56, HIT_BOOK_SEARCH, 0, 0);
+    hint(c, hx, by, in->pad ? (ps ? "Circle" : "B") : "Esc", "Close");
+}
+
 /* The Virtual Ark page's key hints: what Enter / A does where the focus is */
 static void draw_ark_hints(const UiCanvas *c, const GameMenuInfo *in, float hx, float by) {
     static const char *const shoulders[3] = {"LB RB", "L1 R1", "L R"};
@@ -4577,6 +4688,8 @@ static void draw_hint_bar(const UiCanvas *c, const GameMenuInfo *in, float W, fl
         if (can_preview()) hx += hint(c, hx, by, in->pad ? alt_button(in) : "P", "Preview") + 28;
         hx += hint(c, hx, by, in->pad ? (in->pad == 2 ? "Circle" : "B") : "Esc", "Back") + 28;
         if (in->pad) hint(c, hx, by, in->close, "Close overlay");
+    } else if (gamemenu_book()) {
+        draw_book_hints(c, in, hx, by);
     } else if (focus && sel == GM_ARKS) {
         draw_ark_hints(c, in, hx, by);
     } else if (focus && in->pad) {  /* on a page */
@@ -4693,7 +4806,8 @@ void gamemenu_draw(const UiCanvas *c, const GameMenuInfo *in) {
     if (page && sel == GM_SETTINGS) draw_settings_page(c, in);
     if (page && sel == GM_CONTROLS) draw_controls_page(c, in);
     if (page && sel == GM_ONLINE) draw_online_page(c, in);
-    if (page && sel == GM_ARKS) draw_ark_page(c, in);
+    if (page && sel == GM_ARKS && gamemenu_book()) draw_ark_book(c);
+    else if (page && sel == GM_ARKS) draw_ark_page(c, in);
     if (page && sel == GM_PERF) draw_perf_page(c, in);
     if (page && sel == GM_CHEATS) draw_cheats_page(c, in);
     if (page && sel == GM_BUG) draw_bug_page(c, in);

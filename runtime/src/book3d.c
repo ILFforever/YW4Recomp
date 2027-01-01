@@ -7,7 +7,7 @@
 
 #include "gpu_internal.h"
 
-enum { POINTS = 48, MAX_VERTS = 2 * BOOK_SPREADS * (POINTS + 1) * 2 + 512, MAX_DRAWS = 128 };
+enum { POINTS = 48, MAX_VERTS = 2 * BOOK_SPREADS * (POINTS + 1) * 2 + 512, MAX_DRAWS = 128, FRAMES = 4 };
 static const float PI = 3.14159265f, SPINE = 834, TOP = 26, PAGE_W = 622, PAGE_H = 576, BOARD_TOP = 14, BOARD_W = 638,
                    BOARD_H = 604, THICK = 13, MID_Y = 316.5f;
 static const float EYE_PAGE = 13000, EYE_BOARD = 4800;  /* how far we look from: nearer, a raised edge looks taller */
@@ -18,7 +18,7 @@ typedef struct { VkImage image; VkDeviceMemory mem; VkImageView view; } Picture;
 
 static struct {
     Picture pic[BOOK_TEX];
-    struct { VkBuffer buf; VkDeviceMemory mem; } staging[BOOK_TEX];
+    struct { VkBuffer buf; VkDeviceMemory mem; int age; } staging[2 * BOOK_TEX];
     int nstaging;
     VkSampler sampler;
     VkDescriptorSetLayout dsl;
@@ -28,9 +28,9 @@ static struct {
     VkPipelineLayout layout;
     VkPipeline pipe;
     VkFormat format;
-    VkBuffer verts[2];
-    VkDeviceMemory verts_mem[2];
-    Vertex *ptr[2];
+    VkBuffer verts[FRAMES];
+    VkDeviceMemory verts_mem[FRAMES];
+    Vertex *ptr[FRAMES];
     int failed;
 } bk;
 
@@ -71,13 +71,21 @@ static void level_barrier(VkCommandBuffer cmd, VkImage image, uint32_t level, ui
 }
 
 int book3d_picture(VkCommandBuffer cmd, int n, const uint8_t *rgba, uint32_t w, uint32_t h) {
-    if (n < 0 || n >= BOOK_TEX || bk.nstaging == BOOK_TEX || bk.pic[n].image) return -1;
+    if (n < 0 || n >= BOOK_TEX || bk.nstaging == 2 * BOOK_TEX) return -1;
     void *ptr;
     VkDeviceSize size = (VkDeviceSize)w * h * 4;
     if (buffer_make(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &bk.staging[bk.nstaging].buf, &bk.staging[bk.nstaging].mem, &ptr))
         return -1;
     memcpy(ptr, rgba, size);
+    bk.staging[bk.nstaging].age = 0;
     VkBuffer from = bk.staging[bk.nstaging++].buf;
+    if (bk.pic[n].image) {  /* its new drawing: no frame uses the old one any more, the sets that name it are made again */
+        vkDestroyImageView(vk.device, bk.pic[n].view, NULL), vkDestroyImage(vk.device, bk.pic[n].image, NULL);
+        vkFreeMemory(vk.device, bk.pic[n].mem, NULL);
+        bk.pic[n] = (Picture){0};
+        if (bk.pool) vkResetDescriptorPool(vk.device, bk.pool, 0);
+        bk.nsets = 0;
+    }
     uint32_t levels = 1;
     while (levels < 5 && (w >> levels) && (h >> levels)) levels++;
     Picture *p = &bk.pic[n];
@@ -116,10 +124,13 @@ int book3d_picture(VkCommandBuffer cmd, int n, const uint8_t *rgba, uint32_t w, 
     return 0;
 }
 
-void book3d_uploaded(void) {
-    for (int i = 0; i < bk.nstaging; i++)
+/* The buffers pictures were copied from go a few frames later */
+static void old_staging(void) {
+    for (int i = 0; i < bk.nstaging; i++) {
+        if (++bk.staging[i].age < 4) continue;
         vkDestroyBuffer(vk.device, bk.staging[i].buf, NULL), vkFreeMemory(vk.device, bk.staging[i].mem, NULL);
-    bk.nstaging = 0;
+        bk.staging[i--] = bk.staging[--bk.nstaging];
+    }
 }
 
 static int resources(VkFormat format) {
@@ -148,7 +159,7 @@ static int resources(VkFormat format) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
                                       .pSetLayouts = &bk.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
     if (vkCreatePipelineLayout(vk.device, &pli, NULL, &bk.layout) != VK_SUCCESS) return -1;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < FRAMES; i++)
         if (buffer_make(sizeof vtx, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &bk.verts[i], &bk.verts_mem[i], (void **)&bk.ptr[i]))
             return -1;
     VkPipelineShaderStageCreateInfo st[2] = {
@@ -277,6 +288,18 @@ static void sheet_shade(float q, float most) {
     shade(SPINE + x, SPINE + side * far, TOP, PAGE_H, 0.55f * a, 0);
 }
 
+/* A red ring, its corners rounded as the places' (12 units); the shader draws it from the distance to the box's middle */
+static void ring(float x, float y, float w, float h) {
+    static const float red[4] = {0.70f, 0.15f, 0.18f, 1};
+    enum { OUT = 3 };
+    begin(BOOK_BLANK, BOOK_BLANK, 2, 0);
+    for (int i = 0; i < 4; i++) {
+        float sx = i >> 1 ? 1.0f : -1.0f, sy = i & 1 ? 1.0f : -1.0f;
+        point(x + w / 2 + sx * (w / 2 + OUT), y + h / 2 + sy * (h / 2 + OUT), 0, EYE_PAGE, SPINE, sx * (w / 2 + OUT), sy * (h / 2 + OUT), w / 2, h / 2, red);
+    }
+    end();
+}
+
 static void gutter(float k) {
     shade(SPINE - 16, SPINE, TOP, PAGE_H, 0, 0.16f * k);
     shade(SPINE, SPINE + 16, TOP, PAGE_H, 0.16f * k, 0);
@@ -322,8 +345,9 @@ float book3d_turn_ms(int from, int to) {
 static int moving;
 int book3d_moving(void) { return __atomic_load_n(&moving, __ATOMIC_RELAXED); }
 
-int book3d_draw(VkCommandBuffer cmd, VkFormat format, uint32_t w, uint32_t h, const BookPose *p, int frame) {
+int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint32_t w, uint32_t h, const BookPose *p, int frame) {
     if (resources(format)) return -1;
+    old_staging();
     int on = (p->open > 0 && p->open < 1) || (p->from != p->to && p->turn < book3d_turn_ms(p->from, p->to));
     __atomic_store_n(&moving, on, __ATOMIC_RELAXED);
     nvtx = ndraws = 0;
@@ -355,6 +379,7 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, uint32_t w, uint32_t h, co
         flat(2 * lo, SPINE - PAGE_W, TOP, PAGE_W, PAGE_H, 3);
         flat(2 * (lo + k) + 1, SPINE, TOP, PAGE_W, PAGE_H, 2);
         gutter(1);
+        if (!k && p->ring[2] > 0) ring(SPINE - PAGE_W + p->ring[0], TOP + p->ring[1], p->ring[2], p->ring[3]);
         int first_right = k;
         for (int i = 0; i < k; i++) {
             q[i] = clamp01((t - turn_gap(k) * (float)i) / turn_each(k));
@@ -364,14 +389,15 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, uint32_t w, uint32_t h, co
         for (int i = 0; i < first_right; i++) sheet_shade(q[i], 0.34f), sheet(2 * (lo + i) + 1, 2 * (lo + i) + 2, q[i]);
         for (int i = k - 1; i >= first_right; i--) sheet_shade(q[i], 0.34f), sheet(2 * (lo + i) + 1, 2 * (lo + i) + 2, q[i]);
     }
-    memcpy(bk.ptr[frame & 1], vtx, (size_t)nvtx * sizeof *vtx);
+    frame &= FRAMES - 1;
+    memcpy(bk.ptr[frame], vtx, (size_t)nvtx * sizeof *vtx);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bk.pipe);
-    VkViewport v = {0, 0, win_w, win_h, 0, 1};
-    VkRect2D sc = {{0, 0}, {w, h}};
+    VkViewport v = {(float)x, (float)y, win_w, win_h, 0, 1};
+    VkRect2D sc = {{x, y}, {w, h}};
     vkCmdSetViewport(cmd, 0, 1, &v);
     vkCmdSetScissor(cmd, 0, 1, &sc);
     VkDeviceSize at = 0;
-    vkCmdBindVertexBuffers(cmd, 0, 1, &bk.verts[frame & 1], &at);
+    vkCmdBindVertexBuffers(cmd, 0, 1, &bk.verts[frame], &at);
     for (int i = 0; i < ndraws; i++) {
         VkDescriptorSet set = pair(draws[i].a, draws[i].b);
         if (!set) continue;

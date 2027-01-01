@@ -189,6 +189,14 @@ static void slot(const UiCanvas *c, const ArkEntry *e, float x, float y, float w
     }
     label(c, entry_label(e), x + 4, y + h - 27, w - 8, five ? 13.0f : 15.0f, INK);
     if (a->rank) picture(c, arkfiles_picture(ARKPIC_RANK, a->rank, 0), x + w - 32, y + 5, 26, 26);
+    if (!e->line.left) {  /* nothing left to use: faded, with a stamp */
+        const char *t = a->daily ? "TOMORROW" : "USED";
+        uint32_t ink = a->daily ? 0x2d5fa8 : 0xc4342b;
+        float px = a->daily ? 12.5f : 17, tw = ui_text_w(UI_ROUNDED_800, px, t) + 16;
+        ui_box_alpha(c, x + 2, y + 2, w - 4, h - 4, 10, SLOT, 0.62f);
+        ui_box(c, x + (w - tw) / 2, y + 32, tw, 27, 6, 0xfaf3e2, 3, ink);
+        ui_text_in(c, UI_ROUNDED_800, px, x, y + 32, w, 27, 1, t, ink);
+    }
     if (e->line.left > 1) {
         char t[24];
         snprintf(t, sizeof t, "%d left", e->line.left);
@@ -222,7 +230,7 @@ static void star(const UiCanvas *c, float cx, float cy, float r, float in, uint3
     snprintf(d + strlen(d), sizeof d - strlen(d), "Z\" fill=\"#000\"/>");
     ui_shape(c, d, cx - r, cy - r, 2 * r, 2 * r, 100, rgb);
 }
-static void tab_icon(const UiCanvas *c, int tab, float x, float y, float size) {
+void arkbook_draw_tab(const UiCanvas *c, int tab, float x, float y, float size) {
     ArkPicture p = tab_picture(tab);
     if (tab < ARKTAB_SPECIAL || !p.px) {
         picture(c, p, x, y, size, size);
@@ -237,22 +245,30 @@ static void tab_icon(const UiCanvas *c, int tab, float x, float y, float size) {
     star(c, x + size / 2, cy, size * 0.30f, 0.5f, 0x4a2800), star(c, x + size / 2, cy, size * 0.25f, 0.5f, 0xffc420);
 }
 
+void arkbook_place(int cols, int i, float r[4]) {
+    float gap = cols == 5 ? 6 : 7;
+    r[2] = (578 - gap * (float)(cols - 1)) / (float)cols, r[3] = 113;
+    r[0] = 22 + (float)(i % cols) * (r[2] + gap), r[1] = 69 + (float)(i / cols) * 120;
+}
+
 void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread, int sel) {
     paper(c, 1);
     if (spread < 0 || spread >= b->nspreads) return;
     const ArkSpread *s = &b->spread[spread];
     char t[64], title[ARK_TRIBE_MAX];
     tab_title(s, title);
-    tab_icon(c, s->tab, 22, 12, 40);
+    arkbook_draw_tab(c, s->tab, 22, 12, 40);
     ui_text(c, UI_ROUNDED_800, 29, 74, 14, 38, title, INK);
     if (s->parts > 1) snprintf(t, sizeof t, "Page %d of %d", s->part, s->parts);
     else snprintf(t, sizeof t, s->n == 1 ? "%d Ark" : "%d Arks", s->n);
     ui_text_in(c, UI_GOTHIC_700, 17, 300, 16, 300, 34, 2, t, 0x75664d);
     ui_rect(c, 22, 57, 578, 3, RED_DEEP, 1);
     int cols = s->n > 16 ? 5 : 4;
-    float gap = cols == 5 ? 6 : 7, w = (578 - gap * (float)(cols - 1)) / (float)cols, h = 113;
-    for (int i = 0; i < s->n; i++)
-        slot(c, &b->entry[s->first + i], 22 + (float)(i % cols) * (w + gap), 69 + (float)(i / cols) * (h + 7), w, h, cols == 5, i == sel);
+    for (int i = 0; i < s->n; i++) {
+        float r[4];
+        arkbook_place(cols, i, r);
+        slot(c, &b->entry[s->first + i], r[0], r[1], r[2], r[3], cols == 5, i == sel);
+    }
     next_label(b, spread - 1, title, sizeof title);
     if (title[0]) {
         ui_shape(c, "<path d=\"M9 1L2 5.5L9 10Z\" fill=\"#000\"/>", 24, 555, 11, 11, 11, 0x75664d);
@@ -355,8 +371,8 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
             y += 35, shown++;
         }
     }
-    ui_box(c, 290, 500, 312, 48, 13, RED_BRIGHT, 0, 0);
-    ui_text_in(c, UI_ROUNDED_800, 21, 290, 500, 312, 48, 1, "Use this Ark", 0xffffff);
+    ui_box(c, 290, 500, 312, 48, 13, e->line.left ? RED_BRIGHT : 0xb9a98a, 0, 0);
+    ui_text_in(c, UI_ROUNDED_800, 21, 290, 500, 312, 48, 1, e->line.left ? "Use this Ark" : a->daily ? "Ready again tomorrow" : "Already used", 0xffffff);
     int spread = 0;
     while (spread + 1 < b->nspreads && entry >= b->spread[spread + 1].first) spread++;
     next_label(b, spread + 1, t, sizeof t);
@@ -484,7 +500,7 @@ int arkbook_make(const char *romfs, const char *out) {
     snprintf(part, sizeof part, "%s.part", out);
     FILE *f = fopen(part, "wb");
     if (!f) return fprintf(stderr, "yw4: ark book: cannot write %s\n", part), 1;
-    uint32_t head[4] = {0x424b5241, 1, (uint32_t)(2 * b.nspreads + 4), (uint32_t)b.nspreads};  /* "ARKB", the format */
+    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nspreads + 4), (uint32_t)b.nspreads, arkbook_print(&b)};
     int bad = fwrite(head, sizeof head, 1, f) != 1;
     uint64_t t2 = SDL_GetTicks();
     for (int i = 0; i < 2 * b.nspreads + 4 && !bad; i++) {  /* numbered as book3d.h's pictures */

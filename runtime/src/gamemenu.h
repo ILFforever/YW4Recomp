@@ -116,6 +116,8 @@ void gamemenu_toggle(void);    /* the overlay button: open, or close and resume 
 /* LEGACY MENUS off (settings.h): F1, F2 and F3 open the overlay straight on GM_SETTINGS, GM_CONTROLS or GM_PERF
  * (pausing the game); the same key on its own page closes it and resumes. */
 void gamemenu_open_page(int item);
+int gamemenu_book(void);    /* 1: the Ark Book shows (arkshow.h): the window draws it over the overlay, in 3D */
+void gamemenu_tick(void);   /* the window's thread, each time the input is read: the book opens, turns and closes by itself */
 void gamemenu_action(int action);  /* GM_UP... while it is open and no settings page covers it */
 /* The mouse at (x, y) in the design's units (1600 x 900 for 16:9): button 0 moved (hovering chooses), 1 the left
  * button pressed (as Enter on what is under it), 3 the right one (back, as Escape), 4 moved with the left one held

@@ -40,6 +40,7 @@
 #include "gpu.h"
 #include "gpu_internal.h"
 #include "hud.h"
+#include "arkshow.h"
 #include "gamemenu.h"
 #include "relay.h"
 #include "pause.h"
@@ -2051,6 +2052,64 @@ static void peek_blur(VkImage dst, int32_t x0, int32_t y0, uint32_t bw, uint32_t
             VK_ACCESS_TRANSFER_WRITE_BIT);
 }
 
+/* The Ark Book (arkshow.h) over the overlay: in 3D, every frame, so nothing of it is drawn or copied by the CPU while it moves */
+static void book_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint32_t bw, uint32_t bh) {
+    arkshow_upload(cmd, bw, bh);
+    hb_barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo att = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = swap_views[index],
+                                     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, swap_extent},
+                          .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &att};
+    vkCmdBeginRendering(cmd, &ri);
+    arkshow_draw(cmd, swap_format, x0, y0, bw, bh);
+    vkCmdEndRendering(cmd);
+    hb_barrier(dst, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+}
+
+/* A screenshot while the book shows: what the window shows, as the book is in no picture the CPU has */
+static struct {
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    void *ptr;
+    VkDeviceSize size;
+    uint32_t w, h;
+    int ready;
+} bks;
+static void book_shot(VkImage dst, int32_t x0, int32_t y0, uint32_t bw, uint32_t bh) {
+    VkDeviceSize need = (VkDeviceSize)bw * bh * 4;
+    bks.ready = 0;
+    if (bks.buf && bks.size < need) {
+        vkDestroyBuffer(vk.device, bks.buf, NULL), vkFreeMemory(vk.device, bks.mem, NULL);
+        bks.buf = VK_NULL_HANDLE;
+    }
+    if (!bks.buf) {
+        VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = need, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        if (vkCreateBuffer(vk.device, &bci, NULL, &bks.buf) != VK_SUCCESS) return;
+        VkMemoryRequirements mr;
+        vkGetBufferMemoryRequirements(vk.device, bks.buf, &mr);
+        VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
+                                    .memoryTypeIndex = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+        if (vkAllocateMemory(vk.device, &mai, NULL, &bks.mem) != VK_SUCCESS) {
+            vkDestroyBuffer(vk.device, bks.buf, NULL), bks.buf = VK_NULL_HANDLE;
+            return;
+        }
+        vkBindBufferMemory(vk.device, bks.buf, bks.mem, 0);
+        vkMapMemory(vk.device, bks.mem, 0, VK_WHOLE_SIZE, 0, &bks.ptr);
+        bks.size = need;
+    }
+    barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT);
+    VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageOffset = {x0, y0, 0}, .imageExtent = {bw, bh, 1}};
+    vkCmdCopyImageToBuffer(cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, bks.buf, 1, &copy);
+    barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT);
+    bks.w = bw, bks.h = bh, bks.ready = 1;
+}
+
 static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint32_t bw, uint32_t bh) {
     int peek = gamemenu_peeking();  /* F2's quick look: the keyboard card alone over the running game, not paused */
     /* the shortcut wheel (shortcutwheel.h): drawn as the quick look is, see-through and blended, but no blur */
@@ -2142,6 +2201,7 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
                         .dstOffsets = {{x0 + rx, y0 + ry, 0}, {x0 + rx + rw, y0 + ry + rh, 1}}};
     vkCmdBlitImage(cmd, ov.img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                    &blit, VK_FILTER_NEAREST);  /* a blit: the window's format may order the channels differently */
+    if (!pv && gamemenu_book()) book_draw(dst, index, x0, y0, bw, bh);
 }
 
 
@@ -2216,6 +2276,19 @@ static void hud_onto(uint8_t *rgba, uint32_t w, uint32_t h) {
                 uint8_t *dp = rgba + ((size_t)(ny + j) * w + (size_t)(nx + i)) * 4;
                 for (int k = 0; k < 3; k++) dp[k] = (uint8_t)(sp[k] + dp[k] * (255 - sp[3]) / 255);
             }
+    }
+    uint8_t *seen = shot_menu && bks.ready ? malloc((size_t)bks.w * bks.h * 4) : NULL;
+    if (seen) {  /* the Ark Book: the window's own picture, scaled to the frame's */
+        memcpy(seen, bks.ptr, (size_t)bks.w * bks.h * 4);
+        int b = swap_format == VK_FORMAT_B8G8R8A8_UNORM || swap_format == VK_FORMAT_B8G8R8A8_SRGB;
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                const uint8_t *sp = seen + ((size_t)((uint64_t)y * bks.h / h) * bks.w + (size_t)((uint64_t)x * bks.w / w)) * 4;
+                uint8_t *dp = rgba + ((size_t)y * w + x) * 4;
+                dp[0] = sp[b ? 2 : 0], dp[1] = sp[1], dp[2] = sp[b ? 0 : 2];
+            }
+        free(seen);
+        return;
     }
     int wheel = swheel_visible() && !gamemenu_open() && !gamemenu_peeking();  /* the shortcut wheel, as menu_draw */
     if (!shot_menu || !(gamemenu_open() || gamemenu_peeking() || wheel) || settings_legacy_open() || !ov.px || !ov.uploaded)
@@ -2628,6 +2701,8 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
     } else {
         dlssg_ui(VK_NULL_HANDLE, VK_NULL_HANDLE, swap_format, 0, 0);
     }
+    bks.ready = 0;
+    if (readback && gamemenu_book()) book_shot(dst, x0, y0, bw, bh);
     barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_WRITE_BIT, 0);
     CHECK(vkEndCommandBuffer(cmd));
 
@@ -3271,6 +3346,7 @@ static void update_input(void) {
     input_map_pan(s);
     /* the overlay's keyboard and controller views light up what is pressed */
     gamemenu_held(SDL_GetKeyboardState(NULL), SDL_GetMouseState(NULL, NULL), pad_parts_held());
+    gamemenu_tick();
     int is_open, peek;
     input_gate_overlay(&b, s, &is_open, &peek);
     /* the mouse in a supported menu (mousemenu.c): the cursor shows while it is open, and hovering and clicking
@@ -4062,6 +4138,7 @@ static void handle_overlay_key(SDL_Event e) {
          * keys bound to the game's A, B and up / down work on it too, whatever they are (owner,
          * 2026-11-17: "E or whatever the user has it set as"), before the overlay's own keys */
         int bound = 0;
+        if (k == SDLK_F && gamemenu_book()) gamemenu_action(GM_ALT), yw4_hid_note_key("M_ALT"), bound = 1;  /* the Ark Book's search */
         if (gamemenu_live() || gamemenu_diary_showing()) {  /* also the first game's, game held */
             uint32_t m = bindings_key_inputs(0, (int)e.key.scancode);
             for (int i = 0; i < 32 && m && !bound; i++) {

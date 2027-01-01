@@ -5,7 +5,7 @@ layout(set = 0, binding = 0) uniform sampler2D front;
 layout(set = 0, binding = 1) uniform sampler2D back;
 layout(push_constant) uniform Push {
     float alpha;   /* the whole book's */
-    int plain;     /* 1: no picture, tint alone */
+    int plain;     /* 1: no picture, tint alone; 2: a ring, uv is then from its middle and its half size, in units */
     int feather;   /* smooth the sheet's edges: 1 all, 2 all but its left one, 3 all but its right one (the spine's side) */
 } pc;
 layout(location = 0) in vec4 v_uv;
@@ -16,7 +16,11 @@ void main() {
     vec4 c;
     /* both pictures are read with the same gradients, outside any branch: the choice changes inside a quad at a fold */
     vec2 dx = dFdx(uv), dy = dFdy(uv);
-    if (pc.plain != 0) c = v_tint;
+    if (pc.plain == 2) {
+        vec2 q = abs(uv) - v_uv.zw + 12.0;
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 12.0, px = max(length(vec2(dx.x, dy.x)), 1e-6);
+        c = v_tint * clamp((1.5 - abs(d)) / px + 0.5, 0.0, 1.0);
+    } else if (pc.plain != 0) c = v_tint;
     else {
         vec4 a = textureGrad(front, uv, dx, dy);
         vec4 b = textureGrad(back, vec2(1.0 - uv.x, uv.y), vec2(-dx.x, dx.y), vec2(-dy.x, dy.y));

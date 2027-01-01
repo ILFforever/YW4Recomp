@@ -153,12 +153,11 @@ int main(int argc, char **argv) {
     CHECK(vkEndCommandBuffer(cmd));
     CHECK(vkQueueSubmit(vk.queue, 1, &si, fence));
     vkWaitForFences(vk.device, 1, &fence, VK_TRUE, UINT64_MAX), vkResetFences(vk.device, 1, &fence);
-    book3d_uploaded();
     printf("pictures: %.0f MB on the card, %.0f ms to read and copy them all\n", bytes / 1e6, ms() - t0);
 
     struct { const char *name; BookPose a; float len; } scene[] = {
-        {"open and still", {3, 3, 0, 1}, 0}, {"one page", {3, 4, 0, 1}, 0}, {"opening", {3, 3, 0, 0}, 2300},
-        {"every page", {0, 10, 0, 1}, 0}, {"every page back", {10, 0, 0, 1}, 0}};
+        {"open and still", {3, 3, 0, 1, {22, 69, 139, 113}}, 0}, {"one page", {3, 4, 0, 1, {0}}, 0}, {"opening", {3, 3, 0, 0, {0}}, 2300},
+        {"every page", {0, 10, 0, 1, {0}}, 0}, {"every page back", {10, 0, 0, 1, {0}}, 0}};
     for (int s = 0; s < 5; s++) {
         float len = scene[s].len ? scene[s].len : book3d_turn_ms(scene[s].a.from, scene[s].a.to);
         int frames = len ? (int)(len * 0.06f) + 1 : 120, points = 0;
@@ -185,7 +184,7 @@ int main(int argc, char **argv) {
             vkCmdBeginRendering(cmd, &ri);
             vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, times, 0);
             double c0 = ms();
-            points = book3d_draw(cmd, im.format, W, H, &p, f);
+            points = book3d_draw(cmd, im.format, 0, 0, W, H, &p, f);
             c0 = ms() - c0;
             if (points < 0) return printf("book3d_draw failed\n"), 1;
             vkCmdEndRendering(cmd);

@@ -292,7 +292,8 @@ Reflex are Windows only. Or skip all this: the launcher's Linux AppImage does th
 - **[LAS Recomp](https://github.com/peiikai/LASRecomp)** by peiikai: a static recompilation of *Link's Awakening*
   for Switch; its approach to the Switch SDK and its README layout inspired this project's.
 - **[Quandiy](https://github.com/Quandiy)**: online play, first built in their fork.
-- **[TwHProx](https://github.com/TwHProx)**: the post-game prizes cheat for the Crank-a-kai.
+- **[TwHProx](https://github.com/TwHProx)**: the virtual Ark for Ark Scan (the reader, and the Arks, prizes and limits read
+  from the game's own table) that the Ark Book is built on, and the post-game prizes cheat for the Crank-a-kai.
 - **[yw4-save-converter](https://github.com/bowtie/yw4-save-converter)** by bowtie: the notes on the save format that
   PS4 save import is built on; none of its code is used.
 - **[musl](https://musl.libc.org/)**: the math library (`third_party/musl`, MIT).

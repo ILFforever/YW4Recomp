@@ -36,5 +36,10 @@ void arkbook_draw_cover(const UiCanvas *c);
 void arkbook_draw_lining(const UiCanvas *c);
 void arkbook_draw_board(const UiCanvas *c);  /* the back cover's inside with the sheets' edges on it */
 
+enum { ARKBOOK_MAGIC = 0x424b5241, ARKBOOK_FORMAT = 2 };  /* "ARKB": pages.bin's head, then how many pictures, spreads, and arkbook_print */
+uint32_t arkbook_print(const ArkBook *b);  /* of the names and prizes in it: made pages with another one are of other mods */
+void arkbook_place(int cols, int i, float r[4]);  /* where the i-th Ark of a left page is: x, y, w, h */
+void arkbook_draw_tab(const UiCanvas *c, int tab, float x, float y, float size);
+
 int arkbook_make(const char *romfs, const char *out);  /* yw4 --make-ark-book; 0: done */
 #endif

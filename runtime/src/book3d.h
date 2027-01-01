@@ -18,16 +18,16 @@ typedef struct {
     int from, to;     /* the spread shown, and the one the pages turn to (the same: nothing turns) */
     float turn;       /* ms since the turn began (book3d_turn_ms: done) */
     float open;       /* 0 closed .. 1 open */
+    float ring[4];    /* a ring on the left page: x, y, w, h from its corner; w 0: none */
 } BookPose;
 
 /* Puts an RGBA picture (premultiplied) on the card as picture `n`, with smaller copies of itself for when it is seen at an
- * angle. Records into cmd; the buffer it is copied from is kept until book3d_uploaded, called when cmd has finished. */
+ * angle; the one that was there goes. Records into cmd, outside a rendering, when no earlier frame is still being drawn. */
 int book3d_picture(VkCommandBuffer cmd, int n, const uint8_t *rgba, uint32_t w, uint32_t h);
-void book3d_uploaded(void);
 float book3d_turn_ms(int from, int to);
-/* Draws into an open rendering of `format`, w x h pixels, blended over what is there. frame: 0 or 1, a frame still in
- * flight keeps its points. Returns the number of points used, -1 on an error. */
-int book3d_draw(VkCommandBuffer cmd, VkFormat format, uint32_t w, uint32_t h, const BookPose *pose, int frame);
+/* Draws into an open rendering of `format`, into its part at (x, y) of w x h pixels, blended over what is there. frame: counts up,
+ * a frame still in flight keeps its points. Returns the number of points used, -1 on an error. */
+int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint32_t w, uint32_t h, const BookPose *pose, int frame);
 /* 1 while the last drawn picture had something in the air (the frame rate isn't held at 30 then, framerate.c). Any thread. */
 int book3d_moving(void);
 #endif
