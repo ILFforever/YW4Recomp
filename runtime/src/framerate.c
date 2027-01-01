@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "framerate.h"
+#include "gamemenu.h"
 #include "gpu.h"
 #include "host.h"
 #include "kernel.h"
@@ -107,16 +108,19 @@ void framerate_wait(void) {
                                                        : "the video ended: back to the panel's frame rate");
     }
     if (movie) hz = 30;
-    /* Nobody sees the game's frames: the window is minimised, or our pause shows its kept picture over the game's own pause
-     * screen. The game goes on (its step is the measured time) at 30, or less if the cap is less. Not in a room with other
-     * players, whose games go on. YW4_IDLE_30=0 turns it off. */
+    /* Nobody sees the game's frames: the window is minimised, our pause shows its kept picture over the game's own pause
+     * screen, or the overlay covers a screen that doesn't pause (the title: its kept picture is the whole window).
+     * Not while its pause screen may still be opening (window_paused, up to 2 s). The game goes on (its step is the measured
+     * time) at 30, or less if the cap is less. Not in a room with other players, whose games go on. YW4_IDLE_30=0 turns it
+     * off. */
     static int idle_30 = -1, said_idle;
     if (idle_30 < 0) idle_30 = !(getenv("YW4_IDLE_30") && !strcmp(getenv("YW4_IDLE_30"), "0"));
     int idle = idle_30 && !movie && hz != 30 && !ldn_active() &&
-               (window_minimized() || (window_paused() && pause_state() == PAUSE_ON));
+               (window_minimized() || (window_paused() && pause_state() == PAUSE_ON) ||
+                (gamemenu_open() && !window_paused() && !gamemenu_previewing() && !gamemenu_live()));
     if (idle != said_idle) {
         said_idle = idle;
-        fprintf(stderr, "yw4: frame rate: %s\n", idle ? "paused or minimised: 30 frames/s until it ends"
+        fprintf(stderr, "yw4: frame rate: %s\n", idle ? "paused, covered or minimised: 30 frames/s until it ends"
                                                       : "back to the panel's frame rate");
     }
     if (idle) hz = 30;
