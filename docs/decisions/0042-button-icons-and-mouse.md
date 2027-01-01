@@ -44,7 +44,8 @@ field camera (`f_846260`) that the Switch build never feeds.
    controller's sheet (a Nintendo controller keeps the Switch sheet and its style suffix). The game's own name is
    remembered per request address, so a request swapped once can be swapped again when the device changes even if
    the game doesn't rewrite it. Groups (a whole stick, the whole D-pad) keep the Switch icon in keyboard mode: the
-   keyboard sheet has no icon for a set of keys. Keyboard icons for punctuation and numpad operators are left out
+   keyboard sheet has no icon for a set of keys. The map's zoom is the exception (owner,
+   2027-01-01): the wheel does it, so its hint shows the sheet's wheel with arrows and its slider's knob the wheel without. Keyboard icons for punctuation and numpad operators are left out
    until someone looks at the sheet (`gaiji_symbolNN` / `gaiji_num_euNN` are not named by key).
 2. **Hooks inside a function.** The recompiler's hooks only ran at a function's start (0024). A `[[hook]]` with
    `at = "<offset>"` now runs the native function just before that instruction, also when a branch lands there;

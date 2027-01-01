@@ -1006,6 +1006,8 @@ static uint32_t gaiji_crc(const char *s) {
     return ~c;
 }
 
+#define WHEEL_ICON "gaiji_mouse_scr"  /* the same sheet's wheel, both ways */
+
 /* The icon in gaiji_key.g4tx for a key or mouse binding, or NULL. */
 static const char *key_gaiji(int sc) {
     switch (sc) {
@@ -1252,6 +1254,13 @@ static uint32_t pad_icon(int shown, int g, int style, int *sheet) {
     return gaiji_crc(name);
 }
 
+/* The map's zoom slider asks for the right stick in this style, in the lens of its magnifying glass. */
+static int zoom_knob(uint32_t crc) {
+    static uint32_t knob;
+    if (!knob) knob = gaiji_crc("gaiji_rst_s010");
+    return crc == knob;
+}
+
 /* The icon to show for a Switch icon name the game asked for, or 0 to leave it; *sheet: which sheet it is in. */
 static uint32_t gaiji_swap(uint32_t crc, int *sheet) {
     const int i = nx_find(crc);
@@ -1272,6 +1281,10 @@ static uint32_t gaiji_swap(uint32_t crc, int *sheet) {
         if (in_rr == -2) in_rr = input_by_id("R");
         if (row == in_rr && ldn_active() && !ldn_in_room())
             return *sheet = SHEET_KEY, gaiji_crc(key_gaiji(SDL_SCANCODE_F4));
+        /* the map: the wheel zooms, as the right stick does on a controller (bindings_read), so its hint and the knob of
+         * the zoom's slider show the wheel; the knob, which has arrows of its own, the one without (owner, 2027-01-01) */
+        if ((g == G_RSTICK || g == G_RSTICK_UPDOWN) && mousemenu_map() && !mousemenu_mirapo() && !mousemenu_map_pin())
+            return *sheet = SHEET_KEY, gaiji_crc(zoom_knob(crc) ? key_gaiji(MOUSE_BIND_MIDDLE) : WHEEL_ICON);
         /* the row's first key that has an icon, else its mouse part (the keyboard first: owner, 2026-11-13); in
          * battles the mouse first (owner, 2026-11-13: you attack and aim with the mouse there, so the hint shows
          * the mouse button, not U or O). Groups (a stick, the whole D-pad) keep the Switch icon: the keyboard sheet
@@ -1349,16 +1362,17 @@ static float icon_scale(int sheet) {
  * (owner, 2026-11-04: 1.3% smaller, 0.987; 2026-11-11: "still too large", 30% smaller again, 0.987 x 0.7). They get
  * this much of the keys' scale (YW4_MOUSE_ICON_SCALE); centred in the same place. */
 static float mouse_icon_scale(uint32_t crc) {
-    static uint32_t crcs[7];
+    static uint32_t crcs[8];
     static float k;
     if (!k) {
         static const int ids[7] = {MOUSE_BIND_LEFT, MOUSE_BIND_RIGHT, MOUSE_BIND_MIDDLE, MOUSE_BIND_X1, MOUSE_BIND_X2,
                                    MOUSE_BIND_WHEEL_UP, MOUSE_BIND_WHEEL_DOWN};
         for (int i = 0; i < 7; i++) crcs[i] = gaiji_crc(key_gaiji(ids[i]));
+        crcs[7] = gaiji_crc(WHEEL_ICON);
         const char *e = getenv("YW4_MOUSE_ICON_SCALE");
         k = e && atof(e) > 0 ? (float)atof(e) : 0.69f;
     }
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 8; i++)
         if (crcs[i] == crc) return k;
     return 1.0f;
 }
@@ -1511,6 +1525,7 @@ int yw4_hook_gaiji_render(CPUState *ctx) {
         if (sheet != SHEET_NX) {
             float mk = sheet == SHEET_KEY ? mouse_icon_scale(shown) : 1.0f;
             float k = icon_scale(sheet) * mk;
+            if (sheet == SHEET_KEY && zoom_knob(game)) k *= 0.75f;  /* a mouse, with the lens showing round it */
             int na = na_style(shown);  /* N/A in the keyboard sheet: the size of its style's own icons */
             if (na >= 0) k = na == GAIJI_NA_KEY ? icon_scale(SHEET_KEY) : na == GAIJI_NA_NX ? 1.0f : icon_scale(SHEET_PAD);
             /* the box is whole pixels of the HUD's 1080-line space: rounded to the nearest (the mouse icons were
