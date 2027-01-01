@@ -288,18 +288,26 @@ static void working_images(VkCommandBuffer cb, uint32_t w, uint32_t h) {
     if (encoded.image && encoded.w == w && encoded.h == h) return;
     if (encoded.image) {
         gpu_wait(gpu_submitted(), UINT64_MAX);
-        image_free(&encoded), image_free(&edges), image_free(&weights);
+        image_free(&encoded);
         image_free(&history[0]), image_free(&history[1]);
     }
     history_valid = 0;
     VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     image_make(&encoded, VK_FORMAT_R16G16B16A16_SFLOAT, w, h, u);
-    image_make(&edges, VK_FORMAT_R8G8_UNORM, w, h, u);
-    image_make(&weights, VK_FORMAT_R8G8B8A8_UNORM, w, h, u);
     image_make(&history[0], VK_FORMAT_R16G16B16A16_SFLOAT, w, h, u);
     image_make(&history[1], VK_FORMAT_R16G16B16A16_SFLOAT, w, h, u);
-    to_general(cb, encoded.image), to_general(cb, edges.image), to_general(cb, weights.image);
-    to_general(cb, history[0].image), to_general(cb, history[1].image);
+    to_general(cb, encoded.image), to_general(cb, history[0].image), to_general(cb, history[1].image);
+}
+
+/* SMAA's two images, only while it is on (or a debug view, which borrows one): 50 MB at 4K. */
+static void smaa_images(VkCommandBuffer cb, uint32_t w, uint32_t h, int wanted) {
+    if (wanted ? edges.image && edges.w == w && edges.h == h : !edges.image) return;
+    if (edges.image) gpu_wait(gpu_submitted(), UINT64_MAX), image_free(&edges), image_free(&weights);
+    if (!wanted) return;
+    VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    image_make(&edges, VK_FORMAT_R8G8_UNORM, w, h, u);
+    image_make(&weights, VK_FORMAT_R8G8B8A8_UNORM, w, h, u);
+    to_general(cb, edges.image), to_general(cb, weights.image);
 }
 
 /* FSR's result at the output's size (made again when it changes). */
@@ -404,11 +412,12 @@ static VkPipeline pipeline(int pass, VkFormat out) {
 static float pass_params[4];  /* the passes' second push constant (TAA's) */
 
 /* One full-screen pass into `view` (w x h, format out), reading the given images: binding 0 scene_in (NULL:
- * the encoded scene), 1 in1 (NULL: edges), 2 and 3 SMAA's tables, 4 in4 (NULL: weights). */
+ * the encoded scene), 1 in1 (NULL: edges), 2 and 3 SMAA's tables, 4 in4 (NULL: weights). Without SMAA's images a table
+ * fills their places, which the other passes don't read. */
 static void pass_with(VkCommandBuffer cb, int p, VkImageView view, VkFormat out, uint32_t w, uint32_t h, int clear,
                       VkImageView scene_in, VkImageView in1, VkImageView in4) {
-    VkImageView in[5] = {scene_in ? scene_in : encoded.view, in1 ? in1 : edges.view, area.view, search.view,
-                         in4 ? in4 : weights.view};
+    VkImageView in[5] = {scene_in ? scene_in : encoded.view, in1 ? in1 : edges.image ? edges.view : area.view, area.view,
+                         search.view, in4 ? in4 : weights.image ? weights.view : area.view};
     VkDescriptorSet set = gpu_alloc_set(set_layout);
     VkDescriptorImageInfo ii[5];
     VkWriteDescriptorSet wr[5];
@@ -1113,6 +1122,7 @@ void gpu_aa_apply(VkCommandBuffer cb, GpuState *s) {
      * of the scene, anti-aliased as usual */
     static int debug = -1;
     if (debug < 0) debug = getenv("YW4_AA_DEBUG") ? atoi(getenv("YW4_AA_DEBUG")) : 0;
+    smaa_images(cb, w, h, mode == 2 || debug);
     static const char *const label[7] = {"anti-aliasing off: SHARPENING", "anti-aliasing: FXAA", "anti-aliasing: SMAA",
                                          "anti-aliasing: TAA", "anti-aliasing: FSR", "anti-aliasing: DLSS",
                                          "anti-aliasing: XeSS"};

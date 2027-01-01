@@ -27,8 +27,10 @@ The passes get a copy of the block with another step (`pixel_step_copy`), never 
 
 - Lines: one real pixel (the owner's pick, 2026-12-29). They are paler than the game's and the finest break up (under
   the boar's chin, Summer's nose). MEDIUM is half-way between that and the game's: bolder, no breaks,
-  a little less detail. OFF skips the blend draw (`89f685`): parts of faces go with the lines.
-- FXAA: step 0 with TAA, FSR, DLSS or XeSS, which makes it a plain copy: they smooth the edges themselves. Without
+  a little less detail. OFF skips the three passes (only the blend, `89f685`, until
+  2026-12-31): parts of faces go with the lines.
+- FXAA: step 0 with TAA, FSR, DLSS or XeSS, which makes it a plain copy (our program then reads one texel, not nine):
+  they smooth the edges themselves. Without
   them, one real pixel.
 
 At the game's own resolution without those four nothing changes.

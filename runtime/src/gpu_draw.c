@@ -1729,7 +1729,7 @@ static int cb8_scaled_copy(uint64_t addr, VkDeviceSize range, const Shader *sh, 
 /* Full-screen passes that keep their pixel step in cbuf 0 row 0, always the game's 1/1600 and 1/900 (or 1/1920 and
  * 1/1080): at a higher YW4_RES that is several pixels (decision 0094).
  * - The characters' ink lines (.zw): ace8e4 finds edges in the normals and depth, 4893be shapes them (89f685 then
- *   multiplies them over the scene: skipped when the lines are off, draw_effects_prep).
+ *   multiplies them over the scene). All three are skipped when the lines are off (draw_effects_prep).
  * - The game's own FXAA (.xy, in both its programs): a step of 0 makes it a plain copy.
  * The settings panel's INK LINES and GAME'S EDGE BLUR (developer options), YW4_INK_LINES and YW4_GAME_FXAA. */
 enum { INK_EDGES = 0xace8e42817db353eull, INK_SHAPE = 0x4893be871919f792ull,
@@ -1762,6 +1762,8 @@ void gpu_game_fxaa_cycle(void) {
     __atomic_store_n(&fxaa_mode, m, __ATOMIC_RELEASE);
     fprintf(stderr, "yw4: gpu: the game's FXAA %s\n", fxaa_names[m]);
 }
+
+static int ink_pass(uint64_t fs) { return fs == INK_EDGES || fs == INK_SHAPE || fs == INK_BLEND_SHADER; }
 
 static int pixel_step_pass(const Shader *sh) {
     return sh->key == INK_EDGES || sh->key == INK_SHAPE || sh->key == GAME_FXAA_FS || sh->key == GAME_FXAA_VS;
@@ -2796,7 +2798,7 @@ static inline int draw_effects_prep(VkCommandBuffer cb, GpuState *s, Program *g)
         if (!g->sh[ST_FRAG]->dof && s->ncolor) gpu_keep_game_ratio(s->rt.color[0]);
         if (g->sh[ST_FRAG]->dof && !gpu_dof()) return 0;  /* distance blur off */
     }
-    if (g->sh[ST_FRAG] && g->sh[ST_FRAG]->key == INK_BLEND_SHADER && gpu_ink_lines() == INK_OFF) return 0;
+    if (g->sh[ST_FRAG] && ink_pass(g->sh[ST_FRAG]->key) && gpu_ink_lines() == INK_OFF) return 0;
     if (s->color[2] != 8) {
         static int logged;
         if (!logged++) fprintf(stderr, "yw4: gpu: alpha test %u ignored for now\n", s->color[2]);

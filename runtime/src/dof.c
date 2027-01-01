@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gpu.h"
 #include "host.h"
 #include "post.h"
 #include "yw4rt.h"
@@ -97,7 +98,10 @@ static void skipped_effects(uint64_t device, uint64_t renderer, uint32_t draws) 
 /* hook on main+0x8007d0 (device, renderer), before its body */
 int yw4_hook_dof(CPUState *ctx) {
     int m = dof_mode();
-    if (m == MODE_GAME) return 0;
+    if (m == MODE_GAME) {
+        if (gpu_dof()) return 0;
+        m = MODE_NATIVE;  /* DISTANCE BLUR off: ours, which draws nothing then */
+    }
     uint64_t device = ctx->x[0], renderer = ctx->x[1];
     uint32_t rounds = U32(renderer + 0x868);
     if (!rounds) return 0;  /* the engine draws nothing either */
