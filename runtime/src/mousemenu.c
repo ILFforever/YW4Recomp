@@ -294,7 +294,7 @@ int mousemenu_stopwatch(void) {
  * save loads another menu (vt main+0x14bf268, hash 0xa5d50e5d) takes the focus last and keeps it while exploring
  * (YW4_MOUSE_LOG, 2026-11-25). With YW4_MOUSE_MENUS=0 nothing is followed and this is always 1. */
 int mousemenu_field(void) {
-    return !(mousemenu_open() || mousemenu_talking() || mousemenu_map() || mousemenu_naviwoof() ||
+    return !(mousemenu_open() || mousemenu_talking() || mousemenu_map() ||
              mousemenu_stopwatch());
 }
 

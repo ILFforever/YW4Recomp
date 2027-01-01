@@ -124,12 +124,12 @@ static int near_box(const float *lo, const float *hi, float x0, float x1, float 
 
 /* battle: 0 exploring, 1 a fight, 2 its Stopwatching menu, 4 Switch Members */
 static int hud_piece_side(int battle, int jointed, const float *lo, const float *hi) {
-    static struct { float x0, x1, y0, y1; int side; } plate[24];  /* what may lie on each: a little more than the plate */
+    static struct { float x0, x1, y0, y1; int side, rings; } plate[24];  /* what may lie on each: a little more than the plate */
     static int n;
     static uint64_t frame = UINT64_MAX;
     if (frame != gpu_frames()) frame = gpu_frames(), n = 0;
     float w = hi[0] - lo[0], h = hi[1] - lo[1], x0 = lo[0] - 0.02f, x1 = hi[0] + 0.02f, y0 = lo[1] - 0.02f, y1 = hi[1] + 0.02f;
-    int side = 0;
+    int side = 0, rings = 0;
     if (w > 0.3f && w < 0.8f && h > 0.01f && h < 0.2f && lo[0] < -0.99f && hi[0] > -1 && hi[0] < 0) {
         side = -1;
         if (!battle) y1 = hi[1] + 0.08f;  /* "Check new Quests": its button's plate and "Hold" stand out over the strip */
@@ -151,15 +151,20 @@ static int hud_piece_side(int battle, int jointed, const float *lo, const float 
         if (hi[0] <= 0 && lo[0] + hi[0] < -2.0f / 3 && hi[1] <= -0.17f) return -1;
         if (lo[0] >= 0 && lo[0] + hi[0] > 2.0f / 3 && hi[1] <= -0.35f) return 1;
     } else if (h > 0.03f && h < 0.51f && fabsf(w - h * 0.5624f) < 0.012f && fabsf(lo[0] + hi[0] + 1.551f) < 0.012f &&
-               fabsf(lo[1] + hi[1] + 1.393f) < 0.012f) side = -1, x0 = -0.94f, x1 = -0.58f, y0 = -0.96f, y1 = -0.40f;
+               fabsf(lo[1] + hi[1] + 1.393f) < 0.012f) side = -1, rings = 1, x0 = -0.94f, x1 = -0.58f, y0 = -0.96f, y1 = -0.40f;
     else if (fabsf(hi[0] - 0.921f) < 0.012f && fabsf(lo[1] + 0.926f) < 0.012f && lo[0] > 0.35f && lo[0] < 0.57f &&
              hi[1] > -0.29f && hi[1] < 0.14f) side = 1, x0 = 0.35f, y1 = hi[1] < 0.05f ? 0.05f : hi[1] + 0.02f;
     if (side) {
-        if (n < 24) plate[n].x0 = x0, plate[n].x1 = x1, plate[n].y0 = y0, plate[n].y1 = y1, plate[n++].side = side;
+        if (n < 24) plate[n].x0 = x0, plate[n].x1 = x1, plate[n].y0 = y0, plate[n].y1 = y1, plate[n].rings = rings, plate[n++].side = side;
         return side;
     }
     for (int i = n - 1; i >= 0; i--)
         if (lo[0] >= plate[i].x0 && hi[0] <= plate[i].x1 && lo[1] >= plate[i].y0 && hi[1] <= plate[i].y1) return plate[i].side;
+    /* the ring that spreads from a shortcut's button when it is pressed grows past the plate (owner, 2027-01-01: R's stayed
+     * behind): a square piece whose middle is on the plate */
+    float mx = (lo[0] + hi[0]) / 2, my = (lo[1] + hi[1]) / 2;
+    for (int i = n - 1; i >= 0 && w < 0.4f && fabsf(w - h * 0.5625f) < 0.01f; i--)
+        if (plate[i].rings && mx >= plate[i].x0 && mx <= plate[i].x1 && my >= plate[i].y0 && my <= plate[i].y1) return plate[i].side;
     return 0;
 }
 
