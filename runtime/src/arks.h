@@ -10,6 +10,13 @@
 
 enum { ARKS_MAX = 1024, ARK_NAME_MAX = 64, ARK_TRIBE_MAX = 32, ARK_GIVES_MAX = 320 };
 enum { ARK_TRIBES = 6, ARK_RANKS = 6 };  /* numbered from 1 */
+enum { ARK_PRIZES_MAX = 24, ARK_PRIZE_NAME = 48 };
+/* Something an Ark gives: the chance that one Ark gives at least one of it. ID 0: its Yo-kai's soul, without a name. */
+typedef struct {
+    uint32_t id;
+    float chance;  /* 0..1; 1: always */
+    char name[ARK_PRIZE_NAME];
+} ArkPrize;
 /* What an Ark is named after: its Yo-kai, its own item, its tribe's Ark, or only two items it may give */
 enum { ARK_YOKAI, ARK_PRIZE, ARK_TRIBE, ARK_ITEMS };
 
@@ -25,6 +32,9 @@ typedef struct {
     char first_time[ARK_NAME_MAX]; /* an item it gives once in a save, the first time ("": none) */
     char always[ARK_GIVES_MAX]; /* the items it always gives, ", " between */
     char gives[ARK_GIVES_MAX];  /* the ones it may give, its special one first; what didn't fit is left out */
+    uint32_t yokai, own;        /* its Yo-kai's ID, the ID of the item it is named after (0: none): for its picture */
+    int nprizes;
+    ArkPrize prize[ARK_PRIZES_MAX];  /* the likeliest first */
 } Ark;
 
 /* Every tag has an ID of its own, which the game keeps once it is used. A virtual Ark's is made from its number, always
@@ -50,6 +60,7 @@ typedef struct {
     Ark ark;    /* the one to send: the first not used, else the first */
     int count;  /* how many there are */
     int left;   /* how many aren't used */
+    uint32_t first;  /* the lowest number of them, used or not: the book's order */
 } ArkLine;
 
 enum { ARK_SORT_NAME, ARK_SORT_TRIBE, ARK_SORT_RANK, ARK_SORTS };

@@ -242,6 +242,30 @@ def native_shaders(cfg: config.Config) -> bool:
     return True
 
 
+def ark_book(cfg: config.Config, exe: Path) -> None:
+    """<work_dir>/arkbook/pages.bin: the Ark Book's pages (decision 0095), made by the game's own program from the player's
+    files, so opening the book only loads them. Game pictures and text: never in the repo (rule 1). Only a warning
+    without them: the book is then drawn when it opens. Made again when the code that draws it or the mods changed."""
+    out = cfg.work_dir / "arkbook" / "pages.bin"
+    srcs = [RUNTIME / "src" / n for n in ("arkbook.c", "arkfiles.c", "arks.c", "ui.c")]
+    ini = cfg.work_dir / "build" / "game.ini"
+    newest = max(p.stat().st_mtime for p in [*srcs, *([ini] if ini.is_file() else [])])
+    if out.is_file() and out.stat().st_mtime >= newest:
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = subprocess.run([str(exe), "--make-ark-book", str(cfg.romfs_dir), str(out)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"warning: the Ark Book's pages were not made ({e})", file=sys.stderr)
+        return
+    said = [line for line in r.stderr.splitlines() if "ark book" in line]
+    if r.returncode:
+        print(f"warning: the Ark Book's pages were not made: {said[-1] if said else f'exit {r.returncode}'}", file=sys.stderr)
+    else:
+        print(said[-1].removeprefix("yw4: ") if said else "ark book: made")
+
+
 DEV_INI_HEADER = "# Written by recomp.build from config.local.toml"
 
 
@@ -650,6 +674,7 @@ def main(argv: list[str] | None = None) -> int:
     if not native_shaders(cfg):
         return 1
     dev_game_ini(cfg)
+    ark_book(cfg, exe)
     if args.run:
         save = cfg.work_dir / "save"  # the game's save data (the owner's: never commit)
         save.mkdir(exist_ok=True)

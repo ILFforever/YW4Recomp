@@ -79,7 +79,16 @@ sheets in the air is the most there can be; pages not open are kept at half size
 | Radeon 780M | 1280x800 | | | 0.63 (0.72) ms |
 
 The CPU's part is 0.04 ms. While something moves, the overlay's 30 frames/s (framerate.c) is lifted (`book3d_moving`).
-Still to do: making the page pictures in the game, and using it in place of the list.
+
+The pages are made when the game is built (the owner's wish: opening the book must not wait): the build's last step runs the game's
+own program, `yw4 --make-ark-book <romfs> <file>` (`arkbook.c`), which reads the tables, names and pictures from the player's files with
+their mods laid over them (`arkfiles.c`), fills the same list the game's memory fills (`arks.c`), and writes the nine spreads, the
+cover and the empty page to `<work_dir>/arkbook/pages.bin` (82 MB, 1.6 pixels a unit; game data, never in the repo). 1.3 to 2.4 s.
+Each prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by how
+likely that number is, one less the chance that every draw misses. That the game's draws don't depend on each other is
+assumed: not yet checked in f_724e30, nor measured.
+Still to do: using the book in place of the list, making the pages again when the mods changed since the build, and drawing
+the open pages sharper on screens above 2560 x 1080.
 
 ## Not done
 

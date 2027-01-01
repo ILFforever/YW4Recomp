@@ -34,6 +34,7 @@
 #include "game_ini.h"
 #include "host.h"
 #include "kernel.h"
+#include "arkbook.h"
 #include "romfs.h"
 #include "savefs.h"
 #include "settings.h"
@@ -166,6 +167,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         return romfs_mod_clashes(romfs, stdout);
+    }
+    /* the build's last step: the Ark Book's pages from the player's files, no game start (arkbook.h) */
+    if (argc == 4 && !strcmp(argv[1], "--make-ark-book")) {
+        game_ini_load();  /* the mods: their names and pictures are in it too */
+        return arkbook_make(argv[2], argv[3]);
     }
     if (yw4_guest_memory_init()) {
         const char *retried = getenv("YW4_ASLR_RETRY");

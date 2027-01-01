@@ -59,6 +59,7 @@ typedef struct {
     const Line *order[ARK_SORTS][ARKS_MAX];
     char tribe[ARK_TRIBES + 1][ARK_NAME_MAX], tribe_fold[ARK_TRIBES + 1][ARK_NAME_MAX];  /* 0: none, "" */
     size_t tribe_end;  /* how many bytes at their end all the tribes' names share */
+    size_t tribe_start;  /* and at their start (the Japanese names: the word for an Ark comes first) */
 } ArkList;
 
 static HostLock lock = HOST_LOCK_INIT;
@@ -326,6 +327,48 @@ static int drawable(List t, const uint8_t *food, Item *out, int n, int max) {
     return n;
 }
 
+/* The chance that an Ark of this group gives each of these items at least once: for each number of draws it may make, by how
+ * likely that number is, one less the chance that every draw gives something else. An item two kinds give is one prize. */
+static void add_chances(Ark *ark, const ArkNames *names, const uint8_t *config, uint32_t group, uint32_t kind,
+                        const Item *items, int n) {
+    List counts = {NULL, 0}, groups = list_at(config, LIST_COUNTS, TABLES_MAX);
+    for (int i = 0; i < groups.n && !counts.n; i++) {
+        if (get32(groups.p + i * TABLE_SIZE) != group) continue;
+        List kinds = list_at(groups.p + i * TABLE_SIZE, INNER_LIST, INFOS_MAX);
+        for (int k = 0; k < kinds.n; k++)
+            if (get32(kinds.p + k * INFO_SIZE) == kind) counts = list_at(kinds.p + k * INFO_SIZE, INNER_LIST, ITEMS_MAX);
+    }
+    double all = 0;
+    for (int i = 0; i < n; i++) all += items[i].weight;
+    for (int i = 0; i < n && all > 0; i++) {
+        double miss = 1 - items[i].weight / all, hit = 0, total = 0;
+        for (int m = 0; m < counts.n; m++) {
+            uint32_t v = get32(counts.p + m * ITEM_SIZE), weight = get32(counts.p + m * ITEM_SIZE + COUNT_WEIGHT);
+            if (v > 64) continue;
+            double none = 1;
+            while (v--) none *= miss;
+            hit += weight * (1 - none), total += weight;
+        }
+        double chance = total > 0 ? hit / total : 1 - miss;  /* no numbers: one draw (draws) */
+        if (chance <= 0) continue;
+        int at = 0;
+        while (at < ark->nprizes && ark->prize[at].id != items[i].id) at++;
+        if (at < ark->nprizes) {
+            ark->prize[at].chance = (float)(1 - (1 - ark->prize[at].chance) * (1 - chance));
+            continue;
+        }
+        char s[ARK_GIVES_MAX];
+        if (at == ARK_PRIZES_MAX || !item_name(names, items[i].id, s)) continue;
+        ArkPrize *p = &ark->prize[ark->nprizes++];
+        p->id = items[i].id, p->chance = (float)chance;
+        clip(p->name, sizeof p->name, s);
+    }
+}
+static int by_chance(const void *a, const void *b) {
+    const ArkPrize *x = a, *y = b;
+    return x->chance != y->chance ? (x->chance < y->chance ? 1 : -1) : (x->id > y->id) - (x->id < y->id);
+}
+
 /* What an Ark is, from its row: all but its number. The prizes are the game's draw without the chance (f_724e30). */
 static void describe(ArkList *l, const uint8_t *config, const uint8_t *yokai, const ArkNames *names, const RowKey *key,
                      Ark *ark) {
@@ -346,16 +389,19 @@ static void describe(ArkList *l, const uint8_t *config, const uint8_t *yokai, co
     List t = table_items(config, KIND_SOUL, key->soul ? key->soul : key->group);
     for (int i = 0; soul && key->yokai && i < t.n; i++)
         if (!get32(t.p + i * ITEM_SIZE) && get16(t.p + i * ITEM_SIZE + ITEM_WEIGHT)) ark->soul = 1;
+    if (ark->soul) ark->prize[ark->nprizes++].chance = 1;
 
     draws(config, key->group, KIND_SPECIAL, &min, &max);
     List special = table_items(config, KIND_SPECIAL, key->special ? key->special : key->group);
     n = max ? drawable(special, NULL, items, 0, MAX) : 0;
+    add_chances(ark, names, config, key->group, KIND_SPECIAL, items, n);
     room = add_prizes(names, ark, items, n, min > 0, room);
 
     draws(config, key->group, KIND_TRIBE, &min, &max);
     t = table_items(config, KIND_TRIBE, tribe_table(tribe));
     if (!t.n) t = table_items(config, KIND_TRIBE, NO_TRIBE);
     n = max ? drawable(t, NULL, items, 0, MAX) : 0;
+    add_chances(ark, names, config, key->group, KIND_TRIBE, items, n);
     room = add_prizes(names, ark, items, n, min > 0, room);
 
     draws(config, key->group, KIND_MAY, &min, &max);
@@ -368,18 +414,23 @@ static void describe(ArkList *l, const uint8_t *config, const uint8_t *yokai, co
         named = added < 0 ? 2 : named + added;
     }
     if (battle && n) n = drawable(table_items(config, KIND_FOOD, key->group), battle, items, n, MAX);
+    add_chances(ark, names, config, key->group, KIND_MAY, items, max ? n : 0);
     room = add_prizes(names, ark, items, max ? n : 0, min > 0, room);
 
     draws(config, key->group, KIND_COIN, &min, &max);
     t = table_items(config, KIND_COIN, key->coin ? key->coin : key->group);
     n = max && !soul ? drawable(t, NULL, items, 0, MAX) : 0;
+    add_chances(ark, names, config, key->group, KIND_COIN, items, n);
     add_prizes(names, ark, items, n, min > 0, room);
 
     /* its name: the Yo-kai, the gift of the first time (the item the toy is), the special prize, the tribe's Ark */
     char prize[ARK_GIVES_MAX] = "";
-    if (item_name(names, key->gift, prize)) clip(ark->first_time, sizeof ark->first_time, prize);
+    if (item_name(names, key->gift, prize)) clip(ark->first_time, sizeof ark->first_time, prize), ark->own = key->gift;
     else if (key->special)
-        for (int i = 0; i < special.n && !*prize; i++) item_name(names, get32(special.p + i * ITEM_SIZE), prize);
+        for (int i = 0; i < special.n && !*prize; i++)
+            if (item_name(names, get32(special.p + i * ITEM_SIZE), prize)) ark->own = get32(special.p + i * ITEM_SIZE);
+    ark->yokai = key->yokai;
+    qsort(ark->prize, (size_t)ark->nprizes, sizeof *ark->prize, by_chance);
     const char *y = key->yokai && names && names->yokai ? names->yokai(names->ctx, key->yokai) : NULL;
     clean(ark->name, sizeof ark->name, y ? y : "");
     if (*ark->name) ark->kind = ARK_YOKAI;
@@ -388,12 +439,21 @@ static void describe(ArkList *l, const uint8_t *config, const uint8_t *yokai, co
     else ark->kind = ARK_ITEMS, clip(ark->name, sizeof ark->name, likeliest);
 }
 
+static int same_odds(const Ark *a, const Ark *b) {
+    if (a->nprizes != b->nprizes) return 0;
+    for (int i = 0; i < a->nprizes; i++) {
+        float d = a->prize[i].chance - b->prize[i].chance;
+        if (a->prize[i].id != b->prize[i].id || d > 0.0005f || d < -0.0005f) return 0;
+    }
+    return 1;
+}
+
 /* Would the page show the two the same? */
 static int same_line(const Line *l, const RowKey *key, const Ark *a) {
     const Ark *b = &l->line.ark;
     return !memcmp(&l->key, key, offsetof(RowKey, yokai)) && a->kind == b->kind && a->tribe == b->tribe &&
            a->rank == b->rank && a->daily == b->daily && a->soul == b->soul && !strcmp(a->name, b->name) &&
-           !strcmp(a->always, b->always) && !strcmp(a->gives, b->gives);
+           !strcmp(a->always, b->always) && !strcmp(a->gives, b->gives) && same_odds(a, b);
 }
 
 static Line *line_of(ArkList *l, const uint8_t *config, const uint8_t *yokai, const ArkNames *names,
@@ -459,6 +519,14 @@ static size_t shared_end(const char names[ARK_TRIBES + 1][ARK_NAME_MAX]) {
     return k;
 }
 
+static size_t shared_start(const char names[ARK_TRIBES + 1][ARK_NAME_MAX]) {
+    size_t k = 0, c;
+    for (; (c = utf8_char(names[1] + k)); k += c)
+        for (int t = 2; t <= ARK_TRIBES; t++)
+            if (strncmp(names[t] + k, names[1] + k, c)) return k;
+    return 0;  /* all the same: nothing would be left */
+}
+
 int arks_read(const void *config, const void *yokai, const void *used, const ArkNames *names) {
     static Tag tags[ARKS_MAX];
     ArkList *l = &lists[!shown];  /* only this function changes shown */
@@ -470,7 +538,7 @@ int arks_read(const void *config, const void *yokai, const void *used, const Ark
         clip(l->tribe[t], sizeof l->tribe[t], s);
         fold(l->tribe_fold[t], sizeof l->tribe_fold[t], l->tribe[t]);
     }
-    l->tribe_end = shared_end(l->tribe);
+    l->tribe_end = shared_end(l->tribe), l->tribe_start = l->tribe_end ? 0 : shared_start(l->tribe);
 
     /* In the order of their numbers, so a line's first Ark is its lowest. A number two rows have is one tag still. */
     List rows = list_at(config, LIST_A, ARKS_MAX);
@@ -488,7 +556,7 @@ int arks_read(const void *config, const void *yokai, const void *used, const Ark
         Line *r = line_of(l, config, yokai, names, rows.p + tags[i].row * ROW_SIZE);
         Ark *ark = &r->line.ark;
         int u = is_used(used, tags[i].number, ark->daily);
-        if (!r->line.count) r->first = tags[i].number;
+        if (!r->line.count) r->first = r->line.first = tags[i].number;
         if (!r->line.count || (ark->used && !u)) ark->number = tags[i].number, ark->used = (uint8_t)u;
         r->line.count++, r->line.left += !u;
         l->count++, nused += u;
@@ -521,12 +589,12 @@ void arks_tribe_name(int tribe, char *out) {
     char name[ARK_NAME_MAX];
     host_lock(&lock);
     memcpy(name, lists[shown].tribe[tribe], sizeof name);
-    size_t n = strlen(name), end = lists[shown].tribe_end;
+    size_t n = strlen(name), end = lists[shown].tribe_end, start = lists[shown].tribe_start;
     host_unlock(&lock);
     if (n > end) n -= end;
     while (n && name[n - 1] == ' ') n--;
     name[n] = 0;
-    clip(out, ARK_TRIBE_MAX, name);
+    clip(out, ARK_TRIBE_MAX, name + (n > start ? start : 0));
 }
 
 /* How many bytes of space are at p: also the wide one (U+3000) a Japanese keyboard types */
