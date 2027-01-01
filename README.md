@@ -167,7 +167,7 @@ First built by [Quandiy](https://github.com/Quandiy) in their fork. [How to play
 | Goal | What it will be |
 |---|---|
 | **More cheats** | More switches on the overlay's Cheats page, next to unlimited Crank-a-kai and unlimited coins |
-| **Real Yo-kai Arks** | Ark Scan takes a virtual Ark from the overlay's Virtual Ark page; a USB NFC reader would let it read the toys themselves, as the Switch does |
+| **Real Yo-kai Arks** | Ark Scan takes a virtual Ark (F4, or R on a controller, while it waits); a USB NFC reader would let it read the toys themselves, as the Switch does |
 
 </details>
 

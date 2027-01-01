@@ -45,9 +45,10 @@ the page's "decrypt the tag" step writes it where the tag's would be, and the pa
 - Arks the page would show alike (the same Yo-kai, limit and prizes) are one line: 506 Arks, 174 lines. Sending one
   takes the first not used.
 
-**In the overlay**: a page, Virtual Ark, between Overlay and Cheats. Search (Yo-kai, tribe, prize), tribe, rank, once or
-daily, used ones shown or hidden, order by name, tribe or rank. While Ark Scan waits, F4 (R on a pad) opens it, as it
-does for Online on the Ark Swap pages, and a corner card says so. Sending closes the overlay, and the game does the rest.
+**In the overlay**: a page of its own, Virtual Ark. It isn't in the side panel (owner, 2027-01-01): who doesn't use Ark Scan
+never sees it, and there is nothing to switch on or off. While Ark Scan waits, a corner card names the key, and F4 (R on a pad)
+opens the page alone in the middle of the screen; back is back to the game. Search (Yo-kai, tribe, prize), tribe, rank, once
+or daily, used ones shown or hidden, order by name, tribe or rank. Sending closes the overlay, and the game does the rest.
 
 **What it costs**: nothing until Ark Scan opens (a few flags read at each input). While it is open:
 
@@ -58,6 +59,27 @@ does for Online on the Ark Swap pages, and a corner card says so. Sending closes
 - The list is read once for each Ark, in 1 to 2 ms, and takes about 0.5 MB.
 - The overlay covers the whole window, and Ark Scan doesn't pause: the frame rate is held at 30 meanwhile
   (`framerate.c`), as in the pause, also for the other screens that don't pause.
+
+## The Ark Book's drawing (begun 2027-01-02)
+
+The page becomes a book (the owner's design): a cover that opens, a spread for each tribe, and search as its index, which the
+pages in between flick past to reach. The overlay (decision 0053) is drawn by the CPU and the whole window is copied again on
+every change, 44 MB at 5120x2160: fine for a key press, not for something that moves. So the book is a 3D object of its own
+(`runtime/src/book3d.c`, `runtime/shaders/book.vert`, `book.frag`): the pages are pictures on the graphics card, made once, and each
+frame only the sheets in the air are bent again, 48 steps each, lit smoothly by the way the paper faces. Edges are smoothed in the
+shader by how far a pixel is from them; 4x multisampling would need about 180 MB more at that size.
+
+Measured outside the game with `tools/dev/book_bench.c` (the design's own pages; the card's clock, mean and worst per frame). Ten
+sheets in the air is the most there can be; pages not open are kept at half size, 173 MB of pictures at 5120x2160:
+
+| Card | Size | Open, still | Opening | Ten pages |
+|---|---|---|---|---|
+| RTX 4070 Laptop | 5120x2160 | 0.27 ms | 0.29 ms | 0.76 (0.86) ms |
+| Radeon 780M | 5120x2160 | | | 5.8 (6.5) ms |
+| Radeon 780M | 1280x800 | | | 0.63 (0.72) ms |
+
+The CPU's part is 0.04 ms. While something moves, the overlay's 30 frames/s (framerate.c) is lifted (`book3d_moving`).
+Still to do: making the page pictures in the game, and using it in place of the list.
 
 ## Not done
 

@@ -709,7 +709,7 @@ static void preview_stop(void) {
 }
 
 void gamemenu_open_page(int item) {
-    if (gamemenu_prompting() || item <= GM_RESUME || item >= GM_TITLE) return;  /* the items with a page */
+    if (gamemenu_prompting() || item <= GM_RESUME || (item >= GM_TITLE && item != GM_ARKS)) return;  /* the items with a page */
     if (item == GM_CHEATS && !cheats_allowed()) return;
     if (gamemenu_open() && sel == item && focus && !preview && !confirm) {  /* the same key again: back to the game */
         close_and_resume();
@@ -1171,7 +1171,7 @@ static void ark_page_action(int a) {
     }
     int n = ark_query(0, NULL, 0), last = n > 0 ? n - 1 : 0;
     if (aline > last) aline = last;
-    if (a == GM_BACK || a == GM_LEAVE) focus = 0, sel = GM_RESUME;
+    if (a == GM_BACK || a == GM_LEAVE) close_and_resume();
     else if (!arks_count()) return;  /* nothing but the words how to get the list */
     else if (a == GM_UP && arow == AR_LIST && aline > 0) aline--;
     else if (a == GM_UP) arow = arow > AR_SEARCH ? arow - 1 : AR_SEARCH;
@@ -1254,11 +1254,11 @@ void gamemenu_action(int a) {
     if (a == GM_UP) sel = sel > 0 ? sel - 1 : 0;
     else if (a == GM_DOWN) sel = sel < GM_ITEMS - 1 ? sel + 1 : GM_ITEMS - 1;
     if ((a == GM_UP || a == GM_DOWN) && sel == GM_CHEATS && !cheats_allowed())
-        sel = a == GM_UP ? GM_ARKS : GM_BUG;  /* hidden (the launcher's "Cheats" off): passed over */
+        sel = a == GM_UP ? GM_PERF : GM_BUG;  /* hidden (the launcher's "Cheats" off): passed over */
     if ((a == GM_UP || a == GM_DOWN) && sel == GM_TITLE && window_pause_title_state() <= 0)
         sel = a == GM_UP ? GM_BUG : GM_EXIT;  /* greyed out: passed over */
     else if (a == GM_ACCEPT ||
-             (a == GM_RIGHT && (sel == GM_SETTINGS || sel == GM_CONTROLS || sel == GM_ONLINE || sel == GM_ARKS || sel == GM_PERF ||
+             (a == GM_RIGHT && (sel == GM_SETTINGS || sel == GM_CONTROLS || sel == GM_ONLINE || sel == GM_PERF ||
                                 sel == GM_CHEATS || sel == GM_BUG)))
         accept();
     else if (a == GM_BACK) close_and_resume();  /* Escape, Backspace, B on the side panel: back to the game */
@@ -3607,8 +3607,9 @@ static void draw_ark_detail(const UiCanvas *c, float x, float y, float w, float 
 static void draw_ark_page(const UiCanvas *c, const GameMenuInfo *in) {
     static int top;  /* the first line on screen */
     ark_pad = in->pad;
-    ui_box(c, 448, 40, 1104, 764, 20, PAPER, 0, 0);
-    float x = 488, w = 1024, th = 34 * 1.25f, y = 76;
+    float left = ((float)c->w / c->s - 1104) / 2;  /* alone, in the middle: no side panel */
+    ui_box(c, left, 40, 1104, 764, 20, PAPER, 0, 0);
+    float x = left + 40, w = 1024, th = 34 * 1.25f, y = 76;
     ui_text(c, UI_ROUNDED_800, 34, x, y, th, "Virtual Ark", TITLE);
     int waiting = nfc_ark_waiting();
     const char *state = waiting ? "Ark Scan is waiting for an Ark" : "Ark Scan isn't waiting";
@@ -4482,9 +4483,8 @@ static void draw_side_panel(const UiCanvas *c, const GameMenuInfo *in, float H, 
     ui_text(c, UI_GOTHIC_400, 14, 100, ty + th + 4, sh, "Game version " GAME_VERSION, ON_DARK);
 
     /* the items with a page, GM_RESUME..GM_BUG; Cheats only while the launcher allows them (cheats.h) */
-    static const char *const labels[] = {"Resume", "Settings", "Controls", "Online", "Overlay", "Virtual Ark", "Cheats",
-                                         "Report a bug"};
-    const char *icons[] = {ICON_RESUME, ICON_SETTINGS, ICON_CONTROLS, ICON_ONLINE, ICON_PERF, GAMEMENU_ICON_ARK, ICON_CHEATS, ICON_BUG};
+    static const char *const labels[] = {"Resume", "Settings", "Controls", "Online", "Overlay", "Cheats", "Report a bug"};
+    const char *icons[] = {ICON_RESUME, ICON_SETTINGS, ICON_CONTROLS, ICON_ONLINE, ICON_PERF, ICON_CHEATS, ICON_BUG};
     for (int i = 0, k = 0; i <= GM_BUG; i++) {
         if (i == GM_CHEATS && !cheats) continue;
         side_button(c, 20, T + 128 + k * 66, 356, icons[i], labels[i], sel == i, PLUM);
@@ -4529,8 +4529,9 @@ static void draw_ark_hints(const UiCanvas *c, const GameMenuInfo *in, float hx, 
 /* Bottom key-hint bar to the right of the side panel, tailored to the active page and focus (present thread). */
 static void draw_hint_bar(const UiCanvas *c, const GameMenuInfo *in, float W, float by) {
     /* the key hints along the bottom */
-    ui_rect(c, 400, by, W - 400, 56 + 1, NIGHT, 1);
-    float hx = 448;
+    const float panel = sel == GM_ARKS ? 0 : 400;  /* the side panel's width */
+    ui_rect(c, panel, by, W - panel, 56 + 1, NIGHT, 1);
+    float hx = panel + 48;
     if (focus && sel == GM_BUG && textin_has(&bug_text)) {  /* typing in the report */
         if (in->pad) {
             hint(c, hx, by, in->pad == 2 ? "Circle" : "B", "Done typing");
@@ -4697,7 +4698,7 @@ void gamemenu_draw(const UiCanvas *c, const GameMenuInfo *in) {
     if (page && sel == GM_CHEATS) draw_cheats_page(c, in);
     if (page && sel == GM_BUG) draw_bug_page(c, in);
 
-    draw_side_panel(c, in, H, T, E, cheats);
+    if (sel != GM_ARKS) draw_side_panel(c, in, H, T, E, cheats);
     draw_hint_bar(c, in, W, by);
 
     /* a short note (toast_msg): top right */
