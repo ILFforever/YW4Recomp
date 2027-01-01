@@ -299,38 +299,6 @@ def romfs_lookup(img: bytes, path: str) -> bytes | None:
     return img[data + doff:data + doff + size]
 
 
-def cfg(entries):  # Level-5 cfg.bin: (name, values), a value a string or an int
-    import struct as st
-    import zlib
-    strs, body = b"", b""
-    for name, vals in entries:
-        types, raw = bytearray((len(vals) + 3) // 4), []
-        for i, v in enumerate(vals):
-            if isinstance(v, str):
-                raw.append(len(strs))
-                strs += v.encode() + b"\0"
-            else:
-                types[i // 4] |= 1 << 2 * (i % 4)
-                raw.append(v)
-        head = st.pack("<IB", zlib.crc32(name.encode()), len(vals)) + types
-        body += head + b"\xff" * (-len(head) % 4) + st.pack(f"<{len(raw)}I", *raw)
-    return st.pack("<4I", len(entries), 16 + len(body), len(strs), 0) + body + strs
-
-
-def values(b):
-    import struct as st
-    n, st_off, _, _ = st.unpack_from("<4I", b)
-    out, p = [], 16
-    for _ in range(n):
-        k = b[p + 4]
-        types, p = b[p + 5:], (p + 5 + (k + 3) // 4 + 3) & ~3
-        raw = st.unpack_from(f"<{k}I", b, p)
-        out.append([v if types[i // 4] >> 2 * (i % 4) & 3 else
-                    b[st_off + v:b.index(b"\0", st_off + v)].decode() for i, v in enumerate(raw)])
-        p += 4 * k
-    return out
-
-
 class RomfsTest(unittest.TestCase):
     """The virtual RomFS image (runtime/src/romfs.c): what the game's RomFS code would find."""
 
@@ -489,8 +457,38 @@ class RomfsTest(unittest.TestCase):
     def test_post_game_prizes(self):
         """The "Post-game prizes" cheat (decision 0074): only the story's end is taken off the Crank-a-kai's prizes, in
         a mod's copy of the table too, and the table is freed from its archive in the list."""
+        import struct as st
+        import zlib
+
         table = "data/common/gamedata/capsule/capsule_config.cfg.bin"
         story, chapter = "AAAAABgFNSo9RUMACgEoAAYCNCy4aiUyAAAAAXg=", "AAAAABgFNb4EpZgACgEoAAYCNA3hFXcyAAAA/3g="
+
+        def cfg(entries):  # Level-5 cfg.bin: (name, values), a value a string or an int
+            strs, body = b"", b""
+            for name, vals in entries:
+                types, raw = bytearray((len(vals) + 3) // 4), []
+                for i, v in enumerate(vals):
+                    if isinstance(v, str):
+                        raw.append(len(strs))
+                        strs += v.encode() + b"\0"
+                    else:
+                        types[i // 4] |= 1 << 2 * (i % 4)
+                        raw.append(v)
+                head = st.pack("<IB", zlib.crc32(name.encode()), len(vals)) + types
+                body += head + b"\xff" * (-len(head) % 4) + st.pack(f"<{len(raw)}I", *raw)
+            return st.pack("<4I", len(entries), 16 + len(body), len(strs), 0) + body + strs
+
+        def values(b):
+            n, st_off, _, _ = st.unpack_from("<4I", b)
+            out, p = [], 16
+            for _ in range(n):
+                k = b[p + 4]
+                types, p = b[p + 5:], (p + 5 + (k + 3) // 4 + 3) & ~3
+                raw = st.unpack_from(f"<{k}I", b, p)
+                out.append([v if types[i // 4] >> 2 * (i % 4) & 3 else
+                            b[st_off + v:b.index(b"\0", st_off + v)].decode() for i, v in enumerate(raw)])
+                p += 4 * k
+            return out
 
         prize = "CPSL_PRIZE_TABLE_INFO_DATA"
         game = [(prize, [1, 20, 0, 0, 0]), (prize, [2, 20, 0, 0, story]), (prize, [3, 20, 0, 0, chapter]),
@@ -532,45 +530,6 @@ class RomfsTest(unittest.TestCase):
             # a table where nothing waits for the story (a mod that unlocks it all) stays as it is
             (t / "romfs" / table).write_bytes(cfg([game[0], game[2]]))
             self.assertEqual(start(YW4_CHEAT_PRIZES="1"), ([game[0][1], game[2][1]], "x.cpk", False))
-
-
-    def test_ark_scan_message(self):
-        """Ark Scan's error with no NFC reader says it isn't supported (issue #52), also with the Diary's slots off,
-        and a language without the line, or with a mod's own words in it, stays as it is."""
-        def text(line, line_id=0xf9868d36):
-            b = cfg([("TEXT_INFO", [line_id, 0, line]), ("TEXT_INFO", [7, 0, "another"])])
-            return b + b"\xff" * (-len(b) % 16)
-
-        path = "data/common/text/{}/system_text.cfg.bin".format
-        langs = {"ja": text("NFC\u30c7\u30d0\u30a4\u30b9\u304c\u3000[\u898b/\u307f]\u3064\u304b\u308a\u307e\u305b\u3093\u3067\u3057\u305f\u3002"),
-                 "zh_hans": text("\u6ca1\u6709\u627e\u5230NFC\u8bbe\u5907\u3002"), "zh_hant": text("\u627e\u4e0d\u5230NFC\u88dd\u7f6e\u3002"),
-                 "en": text("NFC device not found."), "de": text("NFC device not found.", 5), "fr": text("A mod's words")}
-        with tempfile.TemporaryDirectory() as t:
-            t = Path(t)
-            files = {f"romfs/{path(k)}": b for k, b in langs.items()}
-            files["romfs/data/cpk_list.cfg.bin"] = cfg(
-                [("CPK_ITEM", ["data/other", "x.cpk", 4])] + [("CPK_ITEM", [path(k), "", len(b)]) for k, b in langs.items()])
-            for name, data in files.items():
-                (t / name).parent.mkdir(parents=True, exist_ok=True)
-                (t / name).write_bytes(data)
-            (t / "drv.c").write_text(ROMFS_DRIVER)
-            exe = t / "romfs.exe"
-            srcs = [str(RUNTIME / "src" / n) for n in ("romfs.c", "modmerge.c", "diaryrows.c", "crankprizes.c", "host.c")]
-            subprocess.run([check.host_cc(), "-std=c11", "-O1", "-Wall", *POSIX, f"-I{RUNTIME / 'src'}", "-o", str(exe),
-                            str(t / "drv.c"), *srcs, "-pthread", *(["-lwinmm"] if sys.platform == "win32" else [])],
-                           check=True, capture_output=True)
-            for slots in ("1", "0"):
-                r = subprocess.run([str(exe), str(t / "romfs"), str(t / "image.bin")], capture_output=True, text=True,
-                                   env={**os.environ, "YW4_MODS": "none", "YW4_DIARY_SLOTS": slots})
-                self.assertEqual(r.returncode, 0, r.stderr)
-                img = (t / "image.bin").read_bytes()
-                got = {k: values(romfs_lookup(img, path(k))) for k in langs}
-                self.assertEqual(got["en"][0][2], "Ark Scan isn't supported\\nin this version.")
-                self.assertIn("[\u5bfe\u5fdc/\u305f\u3044\u304a\u3046]\u3057\u3066\u3044\u307e\u305b\u3093", got["ja"][0][2])
-                self.assertIn("\u4e0d\u652f\u6301", got["zh_hans"][0][2])
-                self.assertIn("\u672a\u652f\u63f4", got["zh_hant"][0][2])
-                self.assertEqual([got["de"][0][2], got["fr"][0][2]], ["NFC device not found.", "A mod's words"])
-                self.assertTrue(all(v[1][2] == "another" for v in got.values()))
 
 
 SWKBD_DRIVER = r"""

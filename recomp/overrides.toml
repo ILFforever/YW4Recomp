@@ -1062,7 +1062,8 @@ symbol = "_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS
 native = "yw4_web_ShowOfflineHtmlPage"
 why = "starts the system's web applet on the game's own manual pages (an applet we don't have: the run stopped); here they open in the PC's browser from work/manual (tools/yw4/manual.py)"
 
-# nn::nfc: the Yo-kai Pad's Ark Scan reads the Ark toys; no NFC reader here (runtime/src/nfc.c, issue #52)
+# nn::nfc: the Yo-kai Pad's Ark Scan reads the Ark toys; a reader of our own that the overlay's Virtual Ark page holds an Ark
+# to (runtime/src/nfc.c, issue #52)
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc10InitializeEv"
@@ -1079,67 +1080,100 @@ why = "the counterpart of nn::nfc::Initialize"
 module = "sdk"
 symbol = "_ZN2nn3nfc29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE"
 native = "yw4_nfc_AttachAvailabilityChangeEvent"
-why = "needs the nfc service: an event that is never signalled"
+why = "needs the nfc service: an event that is never signalled, our reader stays"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc11ListDevicesEPNS0_12DeviceHandleEPii"
 native = "yw4_nfc_ListDevices"
-why = "no NFC reader: the game shows its own message"
+why = "needs the nfc service: lists our own reader"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc14StartDetectionERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_StartDetection"
+why = "our reader: an Ark can be sent from the overlay from here"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc13StopDetectionERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_StopDetection"
+why = "our reader: no more"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_GetTagInfo"
+why = "our reader: the ID of the virtual Ark on it"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc22KeepPassThroughSessionERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_session"
+why = "our reader: nothing to keep"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc25ReleasePassThroughSessionERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_session"
+why = "our reader: nothing to release"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc24SendCommandByPassThroughEPvPmRKNS0_12DeviceHandleEPKvmmNS_8TimeSpanE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_SendCommandByPassThrough"
+why = "our reader: a virtual Ark has no pages to read; what they say is written by yw4_hook_ark_data"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc9GetNpadIdEPjRKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_GetNpadId"
+why = "our reader: in the handheld's controller"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_AttachActivateEvent"
+why = "our reader: signalled when the overlay sends an Ark"
 
 [[override]]
 module = "sdk"
 symbol = "_ZN2nn3nfc21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE"
-native = "yw4_nfc_no_device"
-why = "a call on an NFC reader: there is none"
+native = "yw4_nfc_AttachDeactivateEvent"
+why = "our reader: an event that is never signalled"
+
+[[hook]]
+module = "main"
+offset = "0x7243f0"
+native = "yw4_hook_ark_wait"
+why = "Ark Scan's page is about to wait for an Ark: its table is loaded, so the overlay's list is read from it (runtime/src/nfc.c)"
+
+[[hook]]
+module = "main"
+offset = "0x724850"
+native = "yw4_hook_ark_data"
+why = "Ark Scan's page reads the tag's data: a virtual Ark's number goes there instead (runtime/src/nfc.c)"
+
+[[hook]]
+module = "main"
+offset = "0x959610"
+at = "0x95978c"
+native = "yw4_hook_ark_reader_wait"
+why = "Ark Scan's reader thread looks for a tag every 0.1 ms: 10 ms, an Ark still ends the wait at once (runtime/src/nfc.c)"
+
+[[hook]]
+module = "main"
+offset = "0x8a22f0"
+at = "0x8a2358"
+native = "yw4_hook_ark_close_wait"
+why = "closing Ark Scan stopped the main thread for 100 ms until the reader thread ended: looks every 1 ms"
+
+[[hook]]
+module = "main"
+offset = "0x8a22f0"
+at = "0x8a23b0"
+native = "yw4_hook_ark_close_wait"
+why = "the same wait, for the reader's Finalize"
 
 # nn::ssl: the game's internet (Online) menu starts it; no ssl service, no servers to reach (decision 0082)
 [[override]]
