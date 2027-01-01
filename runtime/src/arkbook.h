@@ -1,4 +1,4 @@
-/* The Ark Book's contents and its pages' drawing (docs/decisions/0095-virtual-ark.md). arkbook.c
+/* The Ark Book's contents and its pages' drawing (docs/decisions/0096-ark-book.md). arkbook.c
  *
  * The pages are made right after the build (`yw4 --make-ark-book`, recomp.build) from the player's own files, into
  * <work_dir>/arkbook/pages.bin: opening the book only loads them. Measures are the design's (book3d.h). */

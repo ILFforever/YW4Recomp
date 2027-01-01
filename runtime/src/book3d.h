@@ -1,4 +1,4 @@
-/* The Ark Book as a 3D object, drawn by the graphics card (docs/decisions/0095-virtual-ark.md).
+/* The Ark Book as a 3D object, drawn by the graphics card (docs/decisions/0096-ark-book.md).
  *
  * The page drawings are pictures on the card, made once; every frame only the sheets in the air are bent again: a few
  * hundred points each, worked out here and lit smoothly by the direction the paper faces. Nothing is drawn by the CPU

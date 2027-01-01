@@ -104,3 +104,4 @@ lists later records that replace a record, or part of it.
 | 0093 | [Upscaled character textures: a tool that makes a mod](0093-upscaled-character-textures.md) | accepted | 2026-12-29 |  | `tools/yw4/upscale.py` |
 | 0094 | [Ink lines and the game's FXAA in real pixels](0094-pixel-steps.md) | accepted | 2026-12-29 |  | `runtime/src/gpu_draw.c`, `runtime/src/settings.c` |
 | 0095 | [A virtual Ark for Ark Scan](0095-virtual-ark.md) | accepted | 2027-01-01 |  | `runtime/src/nfc.c`, `runtime/src/arks.c`, `runtime/src/gamemenu.c`, `runtime/src/window.c` |
+| 0096 | [The Ark Book: a 3D book drawn by the graphics card, its pages made by the build](0096-ark-book.md) | accepted | 2027-01-02 |  | `runtime/src/book3d.c`, `runtime/src/arkbook.c`, `runtime/src/arkfiles.c`, `runtime/src/arks.c`, `runtime/shaders/book.vert`, `runtime/shaders/book.frag`, `recomp/build.py`, `tools/dev/book_bench.c` |

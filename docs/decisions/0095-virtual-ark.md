@@ -60,35 +60,7 @@ or daily, used ones shown or hidden, order by name, tribe or rank. Sending close
 - The overlay covers the whole window, and Ark Scan doesn't pause: the frame rate is held at 30 meanwhile
   (`framerate.c`), as in the pause, also for the other screens that don't pause.
 
-## The Ark Book's drawing (begun 2027-01-02)
-
-The page becomes a book (the owner's design): a cover that opens, a spread for each tribe, and search as its index, which the
-pages in between flick past to reach. The overlay (decision 0053) is drawn by the CPU and the whole window is copied again on
-every change, 44 MB at 5120x2160: fine for a key press, not for something that moves. So the book is a 3D object of its own
-(`runtime/src/book3d.c`, `runtime/shaders/book.vert`, `book.frag`): the pages are pictures on the graphics card, made once, and each
-frame only the sheets in the air are bent again, 48 steps each, lit smoothly by the way the paper faces. Edges are smoothed in the
-shader by how far a pixel is from them; 4x multisampling would need about 180 MB more at that size.
-
-Measured outside the game with `tools/dev/book_bench.c` (the design's own pages; the card's clock, mean and worst per frame). Ten
-sheets in the air is the most there can be; pages not open are kept at half size, 173 MB of pictures at 5120x2160:
-
-| Card | Size | Open, still | Opening | Ten pages |
-|---|---|---|---|---|
-| RTX 4070 Laptop | 5120x2160 | 0.27 ms | 0.29 ms | 0.76 (0.86) ms |
-| Radeon 780M | 5120x2160 | | | 5.8 (6.5) ms |
-| Radeon 780M | 1280x800 | | | 0.63 (0.72) ms |
-
-The CPU's part is 0.04 ms. While something moves, the overlay's 30 frames/s (framerate.c) is lifted (`book3d_moving`).
-
-The pages are made when the game is built (the owner's wish: opening the book must not wait): the build's last step runs the game's
-own program, `yw4 --make-ark-book <romfs> <file>` (`arkbook.c`), which reads the tables, names and pictures from the player's files with
-their mods laid over them (`arkfiles.c`), fills the same list the game's memory fills (`arks.c`), and writes the nine spreads, the
-cover and the empty page to `<work_dir>/arkbook/pages.bin` (82 MB, 1.6 pixels a unit; game data, never in the repo). 1.3 to 2.4 s.
-Each prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by how
-likely that number is, one less the chance that every draw misses. That the game's draws don't depend on each other is
-assumed: not yet checked in f_724e30, nor measured.
-Still to do: using the book in place of the list, making the pages again when the mods changed since the build, and drawing
-the open pages sharper on screens above 2560 x 1080.
+The page itself becomes the Ark Book: decision 0096.
 
 ## Not done
 

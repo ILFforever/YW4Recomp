@@ -1,6 +1,6 @@
 /* The Arks from the game's files instead of its memory: the same list (arks.h), and their pictures. arkfiles.c
  *
- * For the Ark Book (docs/decisions/0095-virtual-ark.md): its pages are made right after the build, when no game is running,
+ * For the Ark Book (docs/decisions/0096-ark-book.md): its pages are made right after the build, when no game is running,
  * from the player's own files with their mods laid over them (romfs.h). Nothing of the game is in the repo. */
 #ifndef YW4_ARKFILES_H
 #define YW4_ARKFILES_H

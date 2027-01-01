@@ -243,7 +243,7 @@ def native_shaders(cfg: config.Config) -> bool:
 
 
 def ark_book(cfg: config.Config, exe: Path) -> None:
-    """<work_dir>/arkbook/pages.bin: the Ark Book's pages (decision 0095), made by the game's own program from the player's
+    """<work_dir>/arkbook/pages.bin: the Ark Book's pages (decision 0096), made by the game's own program from the player's
     files, so opening the book only loads them. Game pictures and text: never in the repo (rule 1). Only a warning
     without them: the book is then drawn when it opens. Made again when the code that draws it or the mods changed."""
     out = cfg.work_dir / "arkbook" / "pages.bin"
