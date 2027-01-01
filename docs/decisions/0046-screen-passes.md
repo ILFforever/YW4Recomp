@@ -82,3 +82,18 @@ saving: the GPU shades 2x2 blocks).
 
 `lamp_light.frag` also gives the lamps shadows of the characters: decision 0081 (a short march across the screen was
 tried first and dropped there).
+
+## Change 2027-01-01: brightness measured over the whole picture
+
+The tone mapping (`22d015`) divides by a brightness the game eases toward the scene's. The scene's comes from a compute
+shader, `1e0bf61b`: a 64 x 64 grid of texels at index * size / 64, the size from cbuf 0 row 0 .zw, always 1600 x 900. We draw
+the 3D at other sizes:
+
+- **Smaller** (540 lines, or upscaling from a low resolution): the grid's far rows and columns fell outside the image and
+  read as black, so the game took the scene for dark and blew it out, more the smaller the 3D was.
+- **Larger:** only the top left was measured, at 5120 x 2160 an eighth of the picture. With a dark corner the rest was too
+  bright (the owner saw a market's floor glow).
+
+`brightness_grid_copy` (gpu_draw.c) binds a copy of the constants with the size scaled to the image's. At the game's own size
+nothing changes. Compared live by the owner at 21:9 with a key that switched it: better, the too bright scenes are
+gone. Not compared with the Switch's picture side by side.

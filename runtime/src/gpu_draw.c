@@ -1770,6 +1770,33 @@ static int pixel_step_pass(const Shader *sh) {
     return sh->key == INK_EDGES || sh->key == INK_SHAPE || sh->key == GAME_FXAA_FS || sh->key == GAME_FXAA_VS;
 }
 
+/* The eye adaptation's first step (compute 1e0bf6, then ae88fe and 085b92; 22d015 tone maps by the result): the scene's brightness from
+ * a 64 x 64 grid of texels, each at index * size / 64 with the size from cbuf 0 row 0 .zw: always the game's own. With the 3D drawn
+ * smaller (upscaling at a low resolution) part of the grid fell outside the image and read as black, so the picture was
+ * brightened, more the smaller it was (owner, 2027-01-01: 540 lines with DLSS or FSR, blown out); drawn larger, only its top
+ * left was measured. The size here is the image's real one. */
+enum { BRIGHTNESS_GRID = 0x1e0bf61b4e56fd83ull };
+static int brightness_grid_copy(const GpuState *s, int ns, uint64_t addr, VkDeviceSize range, VkBuffer *buf, VkDeviceSize *offset) {
+    NvnTexEntry *e = tex_entry(s, s->tex[ns][0]);
+    const GpuImage *im = e ? image_find(e->tex) : NULL;
+    if (!im || !im->key.width || !im->key.height || range < 16 || range > 65536 ||
+        (im->width == im->key.width && im->height == im->key.height)) return 0;
+    uint8_t *p = ring_alloc(range, buf, offset);
+    if (!p) return 0;
+    memcpy(p, (const void *)(uintptr_t)addr, (size_t)range);
+    uint32_t *size = (uint32_t *)p + 2;
+    size[0] = (uint32_t)((uint64_t)size[0] * im->width / im->key.width);
+    size[1] = (uint32_t)((uint64_t)size[1] * im->height / im->key.height);
+    static uint32_t last;
+    if (last != (im->width << 16 | im->height)) {
+        last = im->width << 16 | im->height;
+        const uint32_t *was = (const uint32_t *)(uintptr_t)addr;
+        fprintf(stderr, "yw4: gpu: brightness measured over %ux%u (the game's %ux%u; image %ux%u for %ux%u)\n", size[0], size[1], was[2],
+                was[3], im->width, im->height, im->key.width, im->key.height);
+    }
+    return 1;
+}
+
 static int pixel_step_copy(uint64_t addr, VkDeviceSize range, const Shader *sh, VkBuffer *buf, VkDeviceSize *offset) {
     int fxaa = sh->key == GAME_FXAA_FS || sh->key == GAME_FXAA_VS;
     int mode = fxaa ? gpu_game_fxaa() : gpu_ink_lines();
@@ -2146,6 +2173,8 @@ static int bind_stage_set(VkCommandBuffer cb, const GpuState *s, const Shader *s
                     ((float *)p6)[3] *= 0.5f;
                 } else if (b->kind == 'c' && b->slot == 0 && r.size && pixel_step_pass(sh) &&
                            pixel_step_copy(r.addr, range, sh, &bi[i].buffer, &bi[i].offset)) {
+                } else if (b->kind == 'c' && b->slot == 0 && sh->key == BRIGHTNESS_GRID && r.size &&
+                           brightness_grid_copy(s, ns, r.addr, range, &bi[i].buffer, &bi[i].offset)) {
                 } else if (b->kind == 'c' && b->slot == 8 && (sh->pcf_float >= 0 || sh->screen_taps || sh->inv_proj) &&
                            r.size &&
                     cb8_scaled_copy(r.addr, range < sh->cb8_bytes ? range : sh->cb8_bytes, sh, &bi[i].buffer,
