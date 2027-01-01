@@ -97,3 +97,40 @@ field camera (`f_846260`) that the Switch build never feeds.
   drift on after the mouse stops and feel floaty.
 - Editing the generated C by hand (what the first draft of this did for the mouse hook): lost at the next
   `recomp.translate`.
+
+## Change 2026-12-31: SOULTIMATE, a button of one's own
+
+The game does the Soultimate on X and A pressed together in a fight. The Controls page gets a row for it, SOULTIMATE,
+under B BUTTON: a key, a mouse button, a controller button, or two or three controller buttons held together.
+
+- **What it does:** in a fight (`battle_stage` BATTLE_MAIN, or Blasters' missions, without the Stopwatching menu, the
+  chat or the missions' R menu, whose A can retire) it presses X and A in the same reading. Nothing of the game's
+  code is changed or hooked. The game has one command for this (`CMD_SUPECIAL_SKILL`): Great Change and Shadowside too.
+- **In place of X + A,** on the device it is set on: there A isn't sent while X is held in a fight. A and X on their
+  own are as always, and with nothing set (the default) nothing differs.
+- **The combo's buttons** are the game's too. From the moment they are all down until each is let go they press
+  nothing else; before that each does its own job, since waiting to see whether the others follow would delay it in
+  every fight. A button with no job in battles (L) is the best one to start with.
+- **Setting it:** the row waits until the first button is let go, so a combo is taken as it is held. Not the sticks'
+  directions, nor Back, Start and the others the overlay uses. It is the battle set's whatever set the page shows
+  (`BATTLE_PAD_SOULTIMATE=L SHOULDER + R SHOULDER` in the settings file); COPY THE EXPLORING KEYS leaves it alone.
+- **The fight's prompt shows it too.** Beside the move's name the HUD has an X icon, a "+" and an A icon, one under the
+  other (`docs/compare/img/61-ultrawide-battle.jpg`). The hint hook knows the pair by its
+  place, an A icon right under an X icon, and shows the player's button there, on the device in use: two buttons in the
+  two places; one in the middle, over the "+", with nothing in A's place; of three, the last two take turns in A's
+  place, as there are only two icons to change.
+- **Help and story texts too,** in battles or not. They hold the command's tag, `<CMD_SUPECIAL_SKILL>`, which the game
+  turns into its two icons (`main+0x4e5830`) with system text 0xd1d5cd2d between: a "+", full width in Japanese. So an X
+  icon with an A icon after it on the same line and room for that between, up to 1.7 icons: " or " would take 1.8, and
+  the shortest hint of a bar ("Pin") with the spaces to the next one 2.1 (measured on
+  `docs/compare/img/56-ultrawide-town-map.jpg`: an icon's box is as wide as its place in the line).
+- **Cost:** the icon names are looked up by a table now, not one by one, so the hint hook takes less time than before with
+  or without a button set (12 icons of a battle's HUD: 1.25 to 0.88 us, 1.02 with a combo). A reading of the buttons
+  takes 0.015 us more. Whether it is a fight is only asked when the buttons are down.
+- Known limits: a paddle has no icon in any sheet, so with one X + A stays. The help's pictures (`help_img/hlp_*.g4tx`)
+  are images: buttons drawn in them stay.
+
+Checked with `test_soultimate_button` and `test_soultimate_prompt` (tests/test_runtime.py): a made-up controller, keyboard
+and HUD. In the game (Windows, an XInput controller, Y + B): moves on this command came out. The Soultimate itself, the
+other devices, Blasters and what the prompt and the texts show were not looked at yet; that our icon is drawn over the
+"+" is a guess.

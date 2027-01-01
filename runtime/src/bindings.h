@@ -62,6 +62,7 @@ int bindings_capture_mouse(int button);
 int bindings_capture_wheel(int y);
 int bindings_capture_button(int button);
 int bindings_capture_axis(int axis, int value);
+void bindings_capture_button_up(int button);  /* the Soultimate's row: two or three buttons, ended by the first let go */
 void bindings_cancel(void);
 /* Chooses row r (and column c, -1: as it was), as the mouse over the overlay's Controls table; not while waiting. */
 void bindings_select(int r, int c);

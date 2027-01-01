@@ -1677,6 +1677,7 @@ static void sentence_case(const char *in, char *out, size_t n) {
             int acr = 0;
             for (size_t k = 0; k < sizeof keep / sizeof *keep; k++)
                 if (strlen(keep[k]) == len && !strncmp(keep[k], p, len)) acr = 1;
+            acr |= len == 1 && p - in >= 2 && p[-2] == '+';  /* "LB + A": a button, as the first word is */
             int times = *p == 'X' && p[1] >= '0' && p[1] <= '9';  /* "X16": a multiplier, lower case */
             for (const char *q = p; q < e && o + 1 < n; q++)
                 out[o++] = acr || (q == in && !times) ? *q : (char)(*q >= 'A' && *q <= 'Z' ? *q + 32 : *q);
@@ -1705,6 +1706,7 @@ static void prose_case(const char *in, char *out, size_t n) {
         /* names in Discord status's text: "Yo-kai Watch 4" ("KAI" stays lower case), "Watch rank", "this PC" */
         {"DISCORD", "Discord"}, {"PC", "PC"}, {"PCS", "PCs"}, {"YO", "Yo"}, {"WATCH", "Watch"},
         {"BLASTERS", "Blasters"},  /* the game mode, in Player name's text */
+        {"SOULTIMATE", "Soultimate"},
     };
     size_t o = 0;
     int start = 1;     /* at a sentence's start */
@@ -1727,7 +1729,8 @@ static void prose_case(const char *in, char *out, size_t n) {
         if (as && len == 6 && !strncmp(p, "SWITCH", 6) && !after_the) as = NULL;  /* the verb */
         if (as) {
             for (const char *q = as; *q && o + 1 < n; q++) out[o++] = *q;
-        } else if (len == 1 && (after_or || *e == ':' || *e == '/') && *p != 'I') {
+        } else if (len == 1 && (after_or || *e == ':' || *e == '/' || !strncmp(e, " + ", 3) ||
+                                (p - in >= 3 && !strncmp(p - 3, " + ", 3))) && *p != 'I') {
             out[o++] = *p;  /* a button: A, B, X, Y */
         } else {
             for (size_t k = 0; k < len && o + 1 < n; k++) {
@@ -2101,7 +2104,7 @@ static const char *kv_action(int mode, const char *id) {
         {"MINUS", "Auto battle"}, {"LS_PRESS", "Cycle allies"}, {"RS_PRESS", "Lock on / off"},
         {"DPAD_UP", "Switch character"},
         {"DPAD_DOWN", "Switch character"}, {"DPAD_LEFT", "Cycle targets (allies and enemies)"},
-        {"DPAD_RIGHT", "Cycle targets (allies and enemies)"}};  /* both ways, friend and foe (owner, 2026-11-18) */
+        {"DPAD_RIGHT", "Cycle targets (allies and enemies)"}, {"SOULTIMATE", "Soultimate"}};  /* both ways, friend and foe (owner, 2026-11-18) */
     static const char *const cutscene[][2] = {{"A", "Next line"}, {"B", "Next line"}, {"R", "Fast forward"},
                                               {"PLUS", "Pause"}};  /* B too (owner, 2026-11-13) */
     if (!strncmp(id, "LS_", 3) && strcmp(id, "LS_PRESS")) return mode == 2 ? NULL : "Move";

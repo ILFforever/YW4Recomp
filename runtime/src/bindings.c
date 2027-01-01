@@ -48,6 +48,7 @@ enum InputId {
     IN_DPAD_UP, IN_DPAD_DOWN, IN_DPAD_LEFT, IN_DPAD_RIGHT,
     IN_LS_UP, IN_LS_DOWN, IN_LS_LEFT, IN_LS_RIGHT,
     IN_RS_UP, IN_RS_DOWN, IN_RS_LEFT, IN_RS_RIGHT,
+    IN_SOUL,
     IN_RUN,
     NINPUTS
 };
@@ -80,6 +81,9 @@ static const Input inputs[NINPUTS] = {
     [IN_RS_DOWN] = {"RIGHT STICK", "DOWN", "RS_DOWN", -1, 3, -1, {SDL_SCANCODE_K}, AXIS(SDL_GAMEPAD_AXIS_RIGHTY, 1)},
     [IN_RS_LEFT] = {"RIGHT STICK", "LEFT", "RS_LEFT", -1, 2, -1, {SDL_SCANCODE_J}, AXIS(SDL_GAMEPAD_AXIS_RIGHTX, 0)},
     [IN_RS_RIGHT] = {"RIGHT STICK", "RIGHT", "RS_RIGHT", -1, 2, 1, {SDL_SCANCODE_L}, AXIS(SDL_GAMEPAD_AXIS_RIGHTX, 1)},
+    /* ours: X and A pressed together in a fight, the game's own buttons for the Soultimate, on a key or a button, or
+     * two or three buttons, of the player's choice (soul_read). Battles' only. */
+    [IN_SOUL] = {"BUTTONS", "SOULTIMATE", "SOULTIMATE", INPUT_OURS, 0, 0, {0}, PAD_NONE},
     /* ours, the last (issue #18), shown on the Controls page up with the settings, under NINTENDO ICONS (RUN_INPUT_ROW):
      * what it does follows the RUNNING mode (run.c). Left Shift; on a pad the left stick press, shared with Close
      * hints, every button having a job already (owner, 2026-11-18) */
@@ -98,16 +102,18 @@ enum { NMOUSE = 2,
        LAYOUT_ROW = RUMBLE_ROW + 1,
        /* Run / Walk (the last input, ours) and RUNNING up here with the other settings, under NINTENDO ICONS
         * (owner, 2026-11-17); the Switch's inputs follow KEYS FOR */
-       RUN_INPUT = IN_RUN, OURS = 1,
+       RUN_INPUT = IN_RUN, OURS = 2,  /* and IN_SOUL */
        RUN_ROW = LAYOUT_ROW + 1,  /* RUNNING, then the Run key under it (owner, 2026-11-18) */
        RUN_INPUT_ROW = RUN_ROW + 1,
        B_ROW = RUN_INPUT_ROW + 1,  /* B BUTTON: jump and run, or jump only (issue #34) */
-       SET_ROW = B_ROW + 1,
+       SOUL_ROW = B_ROW + 1,  /* the Soultimate's own button: battles', whatever set the page shows */
+       SET_ROW = SOUL_ROW + 1,
        FIRST_INPUT = SET_ROW + 1,
        RESET_ROW = FIRST_INPUT + NINPUTS - OURS, NROWS };
 /* The input a row binds, or -1 for a setting or the reset row. */
 static int row_input(int r) {
     if (r == RUN_INPUT_ROW) return RUN_INPUT;
+    if (r == SOUL_ROW) return IN_SOUL;
     return r >= FIRST_INPUT && r < RESET_ROW ? r - FIRST_INPUT : -1;
 }
 
@@ -127,6 +133,8 @@ static Bound sets[NSETS][NINPUTS];
 static HostLock sets_lock = HOST_LOCK_INIT;
 static int edit_set;  /* the set the controls page shows and changes */
 #define bound (sets[edit_set])
+/* the set an input's row on the page shows and changes: the Soultimate's is battles' in both */
+static int row_set(int i) { return i == IN_SOUL ? SET_BATTLE : edit_set; }
 static int bound_ready, battle_set_known;  /* the battle set was read from the settings file or copied */
 
 /* The battle set's starting keys (the owner's battle set, 2026-11-13), indexed by InputId; the controller's
@@ -154,6 +162,7 @@ static const int battle_keys[NINPUTS][BIND_KEYS] = {
     [IN_LS_LEFT] = {SDL_SCANCODE_A}, [IN_LS_RIGHT] = {SDL_SCANCODE_D},
     [IN_RS_UP] = {SDL_SCANCODE_I}, [IN_RS_DOWN] = {SDL_SCANCODE_K},
     [IN_RS_LEFT] = {SDL_SCANCODE_J}, [IN_RS_RIGHT] = {SDL_SCANCODE_L},
+    [IN_SOUL] = {0},                                     /* X and A, the game's own */
     [IN_RUN] = {0},                                      /* the field's only */
 };
 _Static_assert(sizeof battle_keys / sizeof *battle_keys == NINPUTS, "battle_keys[] length must match InputId");
@@ -202,10 +211,16 @@ static void battle_starting_set(void) {
 
 /* the battle row's COPY THE EXPLORING KEYS: the exploring set and its mouse, with the wheel on character selection */
 static void copy_exploring_to_battle(void) {
+    const Bound soul = sets[SET_BATTLE][IN_SOUL];  /* battles' only, its mouse part too: exploring has none to copy */
+    unsigned soul_mouse = 0;
+    for (int p = 0; p < BMOUSE_PARTS; p++) soul_mouse |= (unsigned)(mouse_map[SET_BATTLE][p] == IN_SOUL) << p;
     memcpy(sets[SET_BATTLE], sets[SET_FIELD], sizeof sets[SET_FIELD]);
+    sets[SET_BATTLE][IN_SOUL] = soul;
     memcpy(mouse_map[SET_BATTLE], mouse_map[SET_FIELD], sizeof mouse_map[SET_FIELD]);
     mouse_map[SET_BATTLE][BMOUSE_WHEEL_UP] = input_by_id("DPAD_UP");
     mouse_map[SET_BATTLE][BMOUSE_WHEEL_DOWN] = input_by_id("DPAD_DOWN");
+    for (int p = 0; p < BMOUSE_PARTS; p++)
+        if (soul_mouse >> p & 1) mouse_map[SET_BATTLE][p] = IN_SOUL;
 }
 
 static void reset_set(int set) {
@@ -419,6 +434,28 @@ static const struct {
     {PAD_FACE + 0, "A BUTTON"}, {PAD_FACE + 1, "B BUTTON"}, {PAD_FACE + 2, "X BUTTON"}, {PAD_FACE + 3, "Y BUTTON"},
 };
 
+/* The Soultimate's controller binding can be two or three buttons held together: a number of its own, a button in
+ * each of its three low bytes (0xff: none). combo_part: the n-th button of any binding, PAD_NONE past its last. */
+enum { COMBO = 1 << 30, COMBO_PARTS = 3 };
+static int combo_part(int pad, int n) {
+    if (pad < COMBO) return n ? PAD_NONE : pad;
+    const int p = pad >> 8 * n & 0xff;
+    return p == 0xff ? PAD_NONE : p;
+}
+static int combo_of(const int *parts, int n) {
+    if (n < 2) return n ? parts[0] : PAD_NONE;
+    int pad = COMBO;
+    for (int i = 0; i < COMBO_PARTS; i++) pad |= (i < n ? parts[i] : 0xff) << 8 * i;
+    return pad;
+}
+/* The buttons it can have: not the sticks' directions, nor Back, Start and the others the overlay uses. */
+static int combo_takes(int pad) {
+    return (pad >= SDL_GAMEPAD_BUTTON_SOUTH && pad <= SDL_GAMEPAD_BUTTON_NORTH) ||
+           (pad >= SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 && pad <= SDL_GAMEPAD_BUTTON_LEFT_PADDLE2) ||
+           (pad >= SDL_GAMEPAD_BUTTON_LEFT_STICK && pad <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ||
+           pad == AXIS(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 1) || pad == AXIS(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 1);
+}
+
 static const char *pad_name(int pad) {
     for (size_t i = 0; i < sizeof pad_names / sizeof *pad_names; i++)
         if (pad_names[i].pad == pad) return pad_names[i].name;
@@ -519,6 +556,37 @@ static int pad_from_name(const char *name) {
     return PAD_NONE;
 }
 
+/* The Soultimate's controller binding, one button or a combo: in the settings file "L SHOULDER + R SHOULDER", on the
+ * page by the controller's own names, the stick presses and the D-pad (its arrow alone) short, so three fit. */
+static void combo_name(int pad, int shown, char *s, size_t n) {
+    size_t o = (size_t)snprintf(s, n, "%s", pad == PAD_NONE ? "-" : "");
+    for (int i = 0; i < COMBO_PARTS && o < n; i++) {
+        const int p = combo_part(pad, i);
+        if (p == PAD_NONE) break;
+        const char *name = shown ? pad_label(p) : pad_name(p);
+        if (shown && pad >= COMBO) {
+            if (p == SDL_GAMEPAD_BUTTON_LEFT_STICK) name = "L3";
+            else if (p == SDL_GAMEPAD_BUTTON_RIGHT_STICK) name = "R3";
+            else if (p >= SDL_GAMEPAD_BUTTON_DPAD_UP && p <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) name += strlen("D-PAD ");
+        }
+        o += (size_t)snprintf(s + o, n - o, "%s%s", i ? " + " : "", name);
+    }
+}
+static int combo_from_name(const char *name) {
+    int parts[COMBO_PARTS], n = 0;
+    while (n < COMBO_PARTS) {
+        char one[32];
+        const char *end = strstr(name, " + ");
+        snprintf(one, sizeof one, "%.*s", (int)(end ? (size_t)(end - name) : strlen(name)), name);
+        const int p = pad_from_name(one);
+        if (p == PAD_NONE || (!combo_takes(resolve(p)) && (n || end))) return PAD_NONE;
+        parts[n++] = p;
+        if (!end) break;
+        name = end + 3;
+    }
+    return combo_of(parts, n);
+}
+
 static const char *key_name(int scancode) {
     switch (scancode) {
     case MOUSE_BIND_LEFT: return "MOUSE LEFT";
@@ -593,6 +661,44 @@ static int32_t pad_amount(SDL_Gamepad *g, int pad) {
 /* Our inputs (Run (hold), Run / Walk), as of the window's last poll (run.c reads them on the game's thread). */
 static int run_held;
 int bindings_run_held(void) { return __atomic_load_n(&run_held, __ATOMIC_ACQUIRE); }
+
+/* The Soultimate's button (IN_SOUL). The game does the Soultimate when X and A are down together in a fight, so in a
+ * fight this presses both. Its buttons are the game's too (L, R...): from the moment they are all down until each is
+ * let go, they press nothing else. Before that a button does its own job as always: waiting to see whether the others
+ * follow would delay it in every fight. */
+static int soul_hidden[COMBO_PARTS] = {PAD_NONE, PAD_NONE, PAD_NONE}, soul_hiding;  /* bindings_read's thread only */
+static int pad_down(SDL_Gamepad *g, int pad) { return pad_amount(g, pad) > (pad >= PAD_AXIS ? 16000 : 0); }
+
+/* The fight itself: not the start choice, the Stopwatching menu, Blasters' chat, the events and the results, where A
+ * confirms. Blasters' missions have no stages (battle.h): there, not with the R menu open, whose A can retire. */
+static int in_fight(int battle) {
+    if (!battle || mousemenu_stopwatch() || mousemenu_dpad_menu()) return 0;
+    return battle_busters() ? !mousemenu_open() : battle_stage() == BATTLE_MAIN;
+}
+
+static int soul_read(SDL_Gamepad *g, int pad, int battle) {
+    int down = battle && pad != PAD_NONE;
+    for (int i = 0; down && i < COMBO_PARTS; i++) {
+        const int p = combo_part(pad, i);
+        if (p != PAD_NONE && !pad_down(g, p)) down = 0;
+    }
+    down = down && in_fight(battle);  /* asked last: every reading of a battle comes here */
+    if (!down && !soul_hiding) return 0;
+    soul_hiding = 0;
+    for (int i = 0; i < COMBO_PARTS; i++) {
+        if (down) soul_hidden[i] = resolve(combo_part(pad, i));
+        else if (soul_hidden[i] != PAD_NONE && !pad_down(g, soul_hidden[i])) soul_hidden[i] = PAD_NONE;
+        soul_hiding |= soul_hidden[i] != PAD_NONE;
+    }
+    return down;
+}
+
+static int soul_hides(int pad) {
+    pad = resolve(pad);
+    for (int i = 0; i < COMBO_PARTS; i++)
+        if (pad != PAD_NONE && soul_hidden[i] == pad) return 1;
+    return 0;
+}
 
 static int battle_key_used(const Bound *battle_set, int key) {  /* the key does something in the battle set */
     for (int j = 0; key && j < NINPUTS; j++)
@@ -677,9 +783,10 @@ void bindings_read(const bool *keyboard, uint32_t mouse_buttons, int wheel_up, i
     } else {
         FLAG_SET(using_pad, 0), had_pad = 0;
     }
-    uint64_t b = 0;
+    uint64_t kb = 0, pb = 0;  /* the Switch buttons the keys and the mouse press, and the controller */
     int32_t key_stick[4] = {0, 0, 0, 0}, pad_stick[4] = {0, 0, 0, 0};
-    int any_key = 0, any_pad = 0;
+    const int soul_pad = soul_read(gamepad, use[IN_SOUL].pad, battle);
+    int any_key = 0, any_pad = soul_pad, soul_key = 0;
     /* the mouse's parts held now, and the Switch input each presses in this set (mouse_map) */
     const int held[BMOUSE_PARTS] = {(mouse_buttons & SDL_BUTTON_LMASK) != 0, (mouse_buttons & SDL_BUTTON_RMASK) != 0,
                                     (mouse_buttons & SDL_BUTTON_MMASK) != 0, wheel_up != 0, wheel_down != 0};
@@ -748,7 +855,11 @@ void bindings_read(const bool *keyboard, uint32_t mouse_buttons, int wheel_up, i
         for (int p = 0; p < BMOUSE_PARTS; p++)
             if (mouse[p] == i && held[p]) key = 1;
         any_key |= key;
-        int32_t amount = pad_amount(gamepad, use[i].pad);
+        if (i == IN_SOUL) {  /* its controller buttons: soul_read, above */
+            soul_key = key;
+            continue;
+        }
+        int32_t amount = soul_hiding && soul_hides(use[i].pad) ? 0 : pad_amount(gamepad, use[i].pad);
         if (inputs[i].bit == INPUT_OURS) {  /* Run (hold), Run / Walk: kept for run.c, never sent to the game */
             int pressed = amount > (use[i].pad >= PAD_AXIS ? 16000 : 0);
             any_pad |= pressed;
@@ -759,12 +870,26 @@ void bindings_read(const bool *keyboard, uint32_t mouse_buttons, int wheel_up, i
             /* a stick or trigger counts as a button pushed past half way */
             int pressed = amount > (use[i].pad >= PAD_AXIS ? 16000 : 0);
             any_pad |= pressed;
-            if (key || pressed) b |= 1ull << inputs[i].bit;
+            if (key) kb |= 1ull << inputs[i].bit;
+            if (pressed) pb |= 1ull << inputs[i].bit;
         } else {
             key_stick[inputs[i].stick] += inputs[i].sign * (key ? 32767 : 0);
             pad_stick[inputs[i].stick] += inputs[i].sign * amount;
         }
     }
+    /* a Soultimate button of the player's own takes the place of X + A, on the device it is on: there A isn't sent while
+     * X is held. A without X still is, as always */
+    const uint64_t a = 1ull << inputs[IN_A].bit, xa = a | 1ull << inputs[IN_X].bit;
+    int own_key = 0;
+    for (int k = 0; k < BIND_KEYS && (kb & xa) == xa; k++) own_key |= use[IN_SOUL].keys[k] != 0;
+    for (int p = 0; p < BMOUSE_PARTS && (kb & xa) == xa; p++) own_key |= mouse[p] == IN_SOUL;
+    const int own_pad = (pb & xa) == xa && use[IN_SOUL].pad != PAD_NONE;
+    if (soul_pad || ((soul_key || own_key || own_pad) && in_fight(battle))) {
+        if (own_key) kb &= ~a;
+        if (own_pad) pb &= ~a;
+        if (soul_key || soul_pad) kb |= xa;
+    }
+    uint64_t b = kb | pb;
     for (int i = 0; i < 4; i++) {
         int32_t v = pad_stick[i] > 32767 ? 32767 : pad_stick[i] < -32767 ? -32767 : pad_stick[i];
         int32_t k = key_stick[i] > 32767 ? 32767 : key_stick[i] < -32767 ? -32767 : key_stick[i];
@@ -1018,6 +1143,8 @@ static struct {
     uint8_t glyph, style;
 } nx_names[NGLYPHS * NSTYLES];
 static int n_nx_names;
+static uint8_t nx_slot[512];  /* nx_names by their CRC's low bits: 1 + where it is, the next free slot when taken */
+_Static_assert(NGLYPHS * NSTYLES < 255, "nx_slot holds 1 + an nx_names[] index");
 static uint32_t pad_crc[NGLYPHS];
 
 static void gaiji_init(void) {
@@ -1029,7 +1156,10 @@ static void gaiji_init(void) {
             nx_name(g, s, name, sizeof name);
             nx_names[n_nx_names].crc = gaiji_crc(name);
             nx_names[n_nx_names].glyph = (uint8_t)g;
-            nx_names[n_nx_names++].style = (uint8_t)s;
+            nx_names[n_nx_names].style = (uint8_t)s;
+            unsigned at = nx_names[n_nx_names++].crc % 512;
+            while (nx_slot[at]) at = (at + 1) % 512;
+            nx_slot[at] = (uint8_t)n_nx_names;
         }
     }
 }
@@ -1080,11 +1210,26 @@ static int na_style(uint32_t crc) {  /* which N/A icon a name is, or -1 */
     return -1;
 }
 
+static int nx_find(uint32_t crc) {  /* the Switch icon name with this CRC (nx_names), or -1: one of the game's own icons */
+    for (unsigned at = crc % 512; nx_slot[at]; at = (at + 1) % 512)
+        if (nx_names[nx_slot[at] - 1].crc == crc) return nx_slot[at] - 1;
+    return -1;
+}
+
+/* A controller button's icon in the hints' style, where the game asked for the Switch's glyph g; 0: that one is it. */
+static uint32_t pad_icon(int shown, int g, int style, int *sheet) {
+    if (hint_style() != STYLE_NINTENDO) return *sheet = SHEET_PAD, pad_crc[shown];
+    if (shown == g) return 0;
+    char name[48];
+    nx_name(shown, style, name, sizeof name);
+    if (!nx_has(name)) nx_name(shown, 0, name, sizeof name);  /* that icon lacks the style: the plain one */
+    return gaiji_crc(name);
+}
+
 /* The icon to show for a Switch icon name the game asked for, or 0 to leave it; *sheet: which sheet it is in. */
 static uint32_t gaiji_swap(uint32_t crc, int *sheet) {
-    int i = 0;
-    while (i < n_nx_names && nx_names[i].crc != crc) i++;
-    if (i == n_nx_names) return 0;  /* not a button: one of the game's own icons */
+    const int i = nx_find(crc);
+    if (i < 0) return 0;  /* not a button: one of the game's own icons */
     int g = nx_names[i].glyph, style = nx_names[i].style, row = glyphs[g].row;
     sets_ready();
     const Bound *use = keys_now(battle_active());  /* the keys in use now */
@@ -1158,12 +1303,7 @@ static uint32_t gaiji_swap(uint32_t crc, int *sheet) {
         int p = glyph_for_pad(resolve(use[row].pad));
         if (p >= 0) shown = p;
     }
-    if (hint_style() != STYLE_NINTENDO) return *sheet = SHEET_PAD, pad_crc[shown];
-    if (shown == g) return 0;
-    char name[48];
-    nx_name(shown, style, name, sizeof name);
-    if (!nx_has(name)) nx_name(shown, 0, name, sizeof name);  /* that icon lacks the style: the plain one */
-    return gaiji_crc(name);
+    return pad_icon(shown, g, style, sheet);
 }
 
 /* The keyboard, PlayStation and Xbox sheets' icons fill less of their cell than the Switch ones (more empty
@@ -1215,6 +1355,81 @@ static struct {
     Box game_box, shown_box;
 } remembered[REMEMBERED];
 
+/* What the game asked for in a request, its icon's name and *box: its own also while the request still holds ours. */
+static uint32_t request_asked(uint64_t req, Box *box) {
+    const unsigned slot = (unsigned)(((req >> 3) * 2654435761u) % REMEMBERED);
+    const uint32_t now = ld32(req);
+    *box = box_get(req);
+    if (remembered[slot].req != req || remembered[slot].shown != now ||
+        memcmp(&remembered[slot].shown_box, box, sizeof *box))
+        return now;
+    *box = remembered[slot].game_box;
+    return remembered[slot].game;
+}
+
+/* ---- the Soultimate's X + A on screen. Beside the move's name the fight shows X, a "+" and A, one under the other; the
+ * help and story texts have them in a line (the game joins a command's icons with a "+"). With a button of the player's
+ * own on the device in use (IN_SOUL), the two icons show that: two buttons in the two places; one in the middle, over the
+ * "+"; of three, the last two take turns in A's place (there are only two icons to change). The pair is known by its place
+ * (soul_pair). The icons seen in the last moments are kept for that, should the two ever come in different calls. */
+enum { SOUL_TURN_MS = 900, SOUL_SEEN_MS = 100, SOUL_SEEN = 64 };
+static struct {
+    Box box;
+    int is_a;
+    uint64_t ms;
+} soul_seen[SOUL_SEEN];
+static unsigned n_soul_seen;
+
+/* How many icons it is, 0 for the game's own X + A: a key's or mouse button's (*key), or the controller's (glyphs[]). */
+static int soul_icons(int icons[COMBO_PARTS], uint32_t *key) {
+    const char *name = NULL;  /* the mouse first, as gaiji_swap in battles */
+    sets_ready();
+    host_lock(&sets_lock);
+    const Bound use = sets[SET_BATTLE][IN_SOUL];
+    for (int p = 0; p < BMOUSE_PARTS && !name; p++)
+        if (mouse_map[SET_BATTLE][p] == IN_SOUL) name = key_gaiji(mouse_code[p]);
+    host_unlock(&sets_lock);
+    if (FLAG_GET(using_pad)) {
+        int n = 0;
+        for (int p; n < COMBO_PARTS && (p = combo_part(use.pad, n)) != PAD_NONE; n++)
+            if ((icons[n] = glyph_for_pad(resolve(p))) < 0) return 0;  /* a paddle: no sheet has an icon for it */
+        return n;
+    }
+    for (int k = 0; k < BIND_KEYS && !name; k++)
+        if (use.keys[k]) name = key_gaiji(use.keys[k]);
+    static const char *of;
+    static uint32_t crc;  /* of the name last asked for: the same one, frame after frame */
+    if (name && name != of) of = name, crc = gaiji_crc(name);
+    *key = crc;
+    return name != NULL;
+}
+
+/* These X and A icons are an "X + A": A right under X (the fight's prompt: a box's height between their middles), or
+ * after it on the same line with room for a "+" and its spaces between, 1.5 boxes. 1.7 at most: " or " takes 1.8, and
+ * the shortest hint of a bar ("Pin") with the spaces to the next one 2.1 (measured on docs/compare/img/56, 61). */
+static int soul_pair(Box x, Box a, int battle) {
+    const int aside = 2 * x.x + x.w - (2 * a.x + a.w), under = a.y - x.y, gap = a.x - (x.x + x.w);
+    if (battle && aside >= -x.w && aside <= x.w && 2 * under >= x.h && 4 * under <= 7 * x.h) return 1;
+    return 4 * under >= -x.h && 4 * under <= x.h && 4 * gap >= -x.w && 10 * gap <= 17 * x.w;
+}
+
+/* X's place (0) or A's (1) in an "X + A", or -1 for any other icon; *mate: the other one's box. */
+static int soul_place(uint32_t game, Box box, uint64_t ms, Box *mate) {
+    const int i = nx_find(game), g = i < 0 ? -1 : nx_names[i].glyph;
+    if (g != G_NORTH && g != G_EAST) return -1;
+    const int battle = battle_active();
+    for (unsigned k = 1; k <= SOUL_SEEN && k <= n_soul_seen; k++) {  /* the latest first */
+        const unsigned s = (n_soul_seen - k) % SOUL_SEEN;
+        if (ms - soul_seen[s].ms > SOUL_SEEN_MS) break;
+        if (soul_seen[s].is_a == (g == G_EAST)) continue;
+        const Box x = g == G_EAST ? soul_seen[s].box : box, a = g == G_EAST ? box : soul_seen[s].box;
+        if (!soul_pair(x, a, battle)) continue;
+        *mate = soul_seen[s].box;
+        return g == G_EAST;
+    }
+    return -1;
+}
+
 static void gc_follow(void);  /* the PlayStation sheet's middle buttons, below */
 
 int yw4_hook_gaiji_render(CPUState *ctx) {
@@ -1231,18 +1446,40 @@ int yw4_hook_gaiji_render(CPUState *ctx) {
     if (key) st8(key + 0x1c, 1);
     uint64_t reqs = ctx->x[2];
     uint32_t n = (uint32_t)ctx->x[3];
+    int soul[COMBO_PARTS], nxa = 0;
+    uint32_t soul_key = 0;
+    int nsoul = soul_icons(soul, &soul_key);  /* the Soultimate's X + A: 0, the game's */
+    const uint64_t ms = nsoul ? SDL_GetTicks() : 0;
+    for (uint32_t i = 0; nsoul && i < n; i++) {
+        Box box;
+        const uint32_t game = request_asked(reqs + (uint64_t)i * 0x38, &box);
+        const int k = game ? nx_find(game) : -1, g = k < 0 ? -1 : nx_names[k].glyph;
+        if (g != G_NORTH && g != G_EAST) continue;
+        const unsigned s = n_soul_seen++ % SOUL_SEEN;
+        soul_seen[s].box = box, soul_seen[s].is_a = g == G_EAST, soul_seen[s].ms = ms, nxa++;
+    }
+    if (!nxa) nsoul = 0;
     for (uint32_t i = 0; i < n; i++) {
         uint64_t req = reqs + (uint64_t)i * 0x38;
         uint32_t now = ld32(req);
         if (!now) continue;
         unsigned slot = (unsigned)(((req >> 3) * 2654435761u) % REMEMBERED);
-        Box box = box_get(req);
-        int ours = remembered[slot].req == req && remembered[slot].shown == now &&
-                   !memcmp(&remembered[slot].shown_box, &box, sizeof box);
-        uint32_t game = ours ? remembered[slot].game : now;
-        Box game_box = ours ? remembered[slot].game_box : box;
+        Box box = box_get(req), asked_box, mate;
+        uint32_t game = request_asked(req, &asked_box);
+        Box game_box = asked_box;
         int sheet = SHEET_NX;
-        uint32_t shown = gaiji_swap(game, &sheet);
+        uint32_t shown = 0;
+        const int place = nsoul ? soul_place(game, asked_box, ms, &mate) : -1;
+        if (place < 0) {
+            shown = gaiji_swap(game, &sheet);
+        } else if (place == 1 && nsoul == 1) {
+            game_box.w = game_box.h = 0;  /* one button: nothing in A's place, it is in the middle */
+        } else {
+            if (nsoul == 1) game_box.x = (asked_box.x + mate.x) / 2, game_box.y = (asked_box.y + mate.y) / 2;
+            const int part = place == 0 ? 0 : nsoul == 3 && ms / SOUL_TURN_MS % 2 ? 2 : 1, k = nx_find(game);
+            shown = soul_key ? soul_key : pad_icon(soul[part], nx_names[k].glyph, nx_names[k].style, &sheet);
+            if (soul_key) sheet = SHEET_KEY;
+        }
         if (!shown) shown = game;
         Box shown_box = game_box;
         if (sheet != SHEET_NX) {
@@ -1264,7 +1501,7 @@ int yw4_hook_gaiji_render(CPUState *ctx) {
             st32(req + 0xc, (uint32_t)shown_box.h), st32(req + 0x10, (uint32_t)shown_box.w);
         }
         remembered[slot].req = req, remembered[slot].game = game, remembered[slot].shown = shown;
-        remembered[slot].game_box = game_box, remembered[slot].shown_box = shown_box;
+        remembered[slot].game_box = asked_box, remembered[slot].shown_box = shown_box;
     }
     return 0;
 }
@@ -1420,6 +1657,7 @@ static void gc_follow(void) {
 
 static int row, col, capturing;
 static uint64_t capture_since;
+static int combo_held[COMBO_PARTS], combo_n;  /* the Soultimate's row waits: the buttons pressed so far */
 /* The controller was used last (window.c used_pad): the binding rows keep to the controller column, so a pad can't
  * change or clear a keyboard key (owner, 2026-11-13). The keyboard and mouse still reach every column. */
 static int pad_only;
@@ -1503,7 +1741,7 @@ void bindings_action(int action) {
         } else if (row == MOUSE_ROW) {  /* opens its page (gamemenu.c) */
         } else if (row == RUN_INPUT_ROW && run_mode() == RUN_DEFAULT) {  /* greyed out: it does nothing */
         } else {
-            capturing = 1, capture_since = SDL_GetTicks();
+            capturing = 1, capture_since = SDL_GetTicks(), combo_n = 0;
         }
         break;
     case SETTINGS_CLEAR:
@@ -1519,8 +1757,8 @@ void bindings_action(int action) {
         if (row == B_ROW && run_mode() != RUN_DEFAULT) run_b_jump_only_set(0), settings_save();
         if (row_input(row) < 0 || (row == RUN_INPUT_ROW && run_mode() == RUN_DEFAULT)) break;
         host_lock(&sets_lock);
-        if (col < BIND_KEYS) bound[row_input(row)].keys[col] = 0;
-        else bound[row_input(row)].pad = PAD_NONE;
+        if (col < BIND_KEYS) sets[row_set(row_input(row))][row_input(row)].keys[col] = 0;
+        else sets[row_set(row_input(row))][row_input(row)].pad = PAD_NONE;
         host_unlock(&sets_lock);
         settings_save();
         break;
@@ -1532,9 +1770,10 @@ int bindings_capture_key(int scancode) {
     capturing = 0;
     if (col < BIND_KEYS) {  /* a key for a key column; the other key of the row cleared if it is the same */
         host_lock(&sets_lock);
+        Bound *to = &sets[row_set(row_input(row))][row_input(row)];
         for (int k = 0; k < BIND_KEYS; k++)
-            if (bound[row_input(row)].keys[k] == scancode) bound[row_input(row)].keys[k] = 0;
-        bound[row_input(row)].keys[col] = scancode;
+            if (to->keys[k] == scancode) to->keys[k] = 0;
+        to->keys[col] = scancode;
         host_unlock(&sets_lock);
         FLAG_SET(using_pad, 0);
         settings_save();
@@ -1548,7 +1787,7 @@ static int capture_mouse_part(int part) {
     if (!bindings_capturing() || col >= BIND_KEYS || part < 0) return 0;
     capturing = 0;
     host_lock(&sets_lock);
-    mouse_map[edit_set][part] = row_input(row);
+    mouse_map[row_set(row_input(row))][part] = row_input(row);
     host_unlock(&sets_lock);
     FLAG_SET(using_pad, 0);
     settings_save();
@@ -1587,8 +1826,29 @@ int bindings_mouse_choices(int *out, int max) {
 int bindings_on_mouse_row(void) { return row == MOUSE_ROW; }
 int bindings_set_shown(void) { return edit_set; }
 
+/* The Soultimate's row takes up to three buttons held together: each press adds one, the first let go ends it. */
+static void combo_add(int pad) {
+    if (!combo_takes(pad) || combo_n == COMBO_PARTS) return;
+    for (int i = 0; i < combo_n; i++)
+        if (combo_held[i] == pad) return;
+    combo_held[combo_n++] = pad, capture_since = SDL_GetTicks();
+}
+static void combo_release(int pad) {
+    if (!bindings_capturing() || row != SOUL_ROW || col != BIND_KEYS) return;
+    int one = 0;  /* of these: not the press that opened the row, let go only now */
+    for (int i = 0; i < combo_n; i++) one |= combo_held[i] == pad;
+    if (!one) return;
+    capturing = 0;
+    host_lock(&sets_lock);
+    sets[SET_BATTLE][IN_SOUL].pad = combo_of(combo_held, combo_n);
+    host_unlock(&sets_lock);
+    FLAG_SET(using_pad, 1), settings_save();
+}
+void bindings_capture_button_up(int button) { combo_release(button); }
+
 int bindings_capture_button(int button) {
     if (!bindings_capturing()) return 0;
+    if (row == SOUL_ROW && col == BIND_KEYS) return combo_add(button), 1;
     capturing = 0;
     if (col == BIND_KEYS) {
         host_lock(&sets_lock);
@@ -1600,6 +1860,12 @@ int bindings_capture_button(int button) {
 }
 
 int bindings_capture_axis(int axis, int value) {
+    if (bindings_capturing() && row == SOUL_ROW && col == BIND_KEYS) {
+        /* the triggers. 0 always: the window's own trigger pages follow this pull and its end too (panel_pad_triggers) */
+        if (value > 24000) combo_add(AXIS(axis, 1));
+        else if (value < 8000) combo_release(AXIS(axis, 1));
+        return 0;
+    }
     if (!bindings_capturing() || col != BIND_KEYS || (value < 24000 && value > -24000)) return 0;
     capturing = 0;
     host_lock(&sets_lock);
@@ -1613,11 +1879,14 @@ int bindings_capture_axis(int axis, int value) {
 /* The other Switch input that a key or gamepad input also presses, or -1. On a pad, Run sharing a button with one of
  * the game's is meant (no button is free; owner, 2026-11-18): not marked. */
 static int also_used(int self, int key, int pad) {
+    const Bound *with = sets[row_set(self)];
     for (int i = 0; i < NINPUTS; i++) {
         if (i == self) continue;
         for (int k = 0; k < BIND_KEYS; k++)
-            if (key && bound[i].keys[k] == key) return i;
-        if (pad != PAD_NONE && resolve(bound[i].pad) == resolve(pad) && self != RUN_INPUT && i != RUN_INPUT) return i;
+            if (key && with[i].keys[k] == key) return i;
+        /* nor the Soultimate's buttons, which press nothing else while they do that (soul_read) */
+        if (self == IN_SOUL || i == IN_SOUL) continue;
+        if (pad != PAD_NONE && resolve(with[i].pad) == resolve(pad) && self != RUN_INPUT && i != RUN_INPUT) return i;
     }
     return -1;
 }
@@ -1636,12 +1905,14 @@ static void input_row(BindRow *r, int i) {
     memset(r, 0, sizeof *r);
     r->group = inputs[i].group, r->name = inputs[i].name, r->id = inputs[i].id;
     host_lock(&sets_lock);  /* only this file's own helpers below: key_name, pad_label, also_used */
+    const Bound *of = &sets[row_set(i)][i];
     for (int k = 0; k < BIND_KEYS; k++) {
-        snprintf(r->cells[k], BIND_NAME, "%s", key_shown(bound[i].keys[k]));
-        r->conflict[k] = also_used(i, bound[i].keys[k], PAD_NONE) >= 0;
+        snprintf(r->cells[k], BIND_NAME, "%s", key_shown(of->keys[k]));
+        r->conflict[k] = also_used(i, of->keys[k], PAD_NONE) >= 0;
     }
-    snprintf(r->cells[BIND_KEYS], BIND_NAME, "%s", pad_label(bound[i].pad));
-    r->conflict[BIND_KEYS] = also_used(i, 0, bound[i].pad) >= 0;
+    if (i == IN_SOUL) combo_name(of->pad, 1, r->cells[BIND_KEYS], BIND_NAME);
+    else snprintf(r->cells[BIND_KEYS], BIND_NAME, "%s", pad_label(of->pad));
+    r->conflict[BIND_KEYS] = also_used(i, 0, of->pad) >= 0;
     host_unlock(&sets_lock);
 }
 
@@ -1695,13 +1966,14 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
         r->group = "BUTTONS", r->name = "B BUTTON", r->value = 1, r->disabled = run_mode() == RUN_DEFAULT;
         snprintf(r->cells[0], BIND_NAME, "%s", run_b_jump_only_active() ? "JUMP ONLY" : "JUMP + RUN");
     }
+    if (n < max) input_row(&rows[n++], IN_SOUL);
     if (n < max) {
         BindRow *r = &rows[n++];
         memset(r, 0, sizeof *r);
         r->group = "KEYS FOR", r->name = "SET", r->value = 1;
         snprintf(r->cells[0], BIND_NAME, "%s", edit_set ? "BATTLES" : "EXPLORING");
     }
-    for (int i = 0; i < RUN_INPUT && n < max; i++) input_row(&rows[n++], i);  /* the Switch's inputs */
+    for (int i = 0; i < NINPUTS - OURS && n < max; i++) input_row(&rows[n++], i);  /* the Switch's inputs */
     if (n < max) {
         BindRow *r = &rows[n++];
         memset(r, 0, sizeof *r);
@@ -1784,12 +2056,13 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
     int in = row_input(row);
     input_title(in, title, sizeof title);
     host_lock(&sets_lock);
-    int key = col < BIND_KEYS ? bound[in].keys[col] : 0, pad = col == BIND_KEYS ? bound[in].pad : PAD_NONE;
+    const Bound *of = &sets[row_set(in)][in];
+    int key = col < BIND_KEYS ? of->keys[col] : 0, pad = col == BIND_KEYS ? of->pad : PAD_NONE;
     int o = also_used(in, key, pad);
     host_unlock(&sets_lock);
     if (o >= 0) input_title(o, other, sizeof other);
     /* the first part: ours say what they do here; the game's are left empty for the overlay (its action names) */
-    char what[160] = "";
+    char what[240] = "";
     if (in == RUN_INPUT) {  /* by the RUNNING mode below it */
         static const char *const by_mode[RUN_MODES] = {
             "OFF IN THE DEFAULT RUNNING MODE, WHERE B HOLDS TO RUN. PICK ANOTHER MODE ABOVE TO USE IT.", "HOLD TO WALK.",
@@ -1797,7 +2070,16 @@ int bindings_rows(BindRow *rows, int max, int *sel_row, int *sel_col, char *help
         if (run_mode() == RUN_DEFAULT) snprintf(what, sizeof what, "%s", by_mode[RUN_DEFAULT]);  /* names it already */
         else snprintf(what, sizeof what, "%s (RUNNING MODE: %s.)", by_mode[run_mode()], run_mode_name(run_mode()));
     }
-    if (bindings_capturing())
+    if (in == IN_SOUL)
+        snprintf(what, sizeof what, "%s",
+                 pad == PAD_NONE && !key ? "THE SOULTIMATE IN BATTLES, THE SWITCH'S X + A, ON A BUTTON OR BUTTONS OF YOUR OWN. "
+                                           "WITH NOTHING SET HERE IT STAYS X + A."
+                                         : "THE SOULTIMATE IN BATTLES, IN PLACE OF THE SWITCH'S X + A. ONCE ITS BUTTONS ARE "
+                                           "ALL DOWN THEY DO NOTHING ELSE UNTIL YOU LET GO.");
+    if (bindings_capturing() && in == IN_SOUL && col == BIND_KEYS)
+        snprintf(help, (size_t)help_size,
+                 "%s|HOLD ONE, TWO OR THREE BUTTONS TOGETHER, THEN LET GO. NOT THE STICKS' DIRECTIONS. A KEY CANCELS.", what);
+    else if (bindings_capturing())
         snprintf(help, (size_t)help_size,
                  col < BIND_KEYS ? "%s|PRESS THE KEY OR CLICK MOUSE FOR %s NOW. A GAMEPAD BUTTON CANCELS."
                                  : "%s|PRESS THE GAMEPAD BUTTON, OR PUSH THE STICK OR TRIGGER, FOR %s NOW. A KEY CANCELS.",
@@ -1886,7 +2168,7 @@ int bindings_load_line(const char *name, const char *value) {
         }
         snprintf(want, sizeof want, "PAD_%s", inputs[i].id);
         if (!strcmp(name, want)) {
-            b[i].pad = pad_from_name(value);
+            b[i].pad = i == IN_SOUL ? combo_from_name(value) : pad_from_name(value);
             static const char *const old[4] = {"EAST", "SOUTH", "NORTH", "WEST"};
             if (set == SET_FIELD && i < 4 && !strcmp(value, old[i])) old_places |= 1u << i;  /* migrate_places */
             return 1;
@@ -1905,7 +2187,9 @@ void bindings_save(FILE *f) {
         for (int i = 0; i < NINPUTS; i++) {
             for (int k = 0; k < BIND_KEYS; k++)
                 fprintf(f, "%sKEY%d_%s=%s\n", pre, k + 1, inputs[i].id, key_save_name(sets[s][i].keys[k]));
-            fprintf(f, "%sPAD_%s=%s\n", pre, inputs[i].id, pad_name(sets[s][i].pad));
+            char pad[80];
+            combo_name(sets[s][i].pad, 0, pad, sizeof pad);
+            fprintf(f, "%sPAD_%s=%s\n", pre, inputs[i].id, pad);
         }
         for (int p = 0; p < BMOUSE_PARTS; p++)
             fprintf(f, "%s%s=%s\n", pre, mouse_save[p], mouse_map[s][p] >= 0 ? inputs[mouse_map[s][p]].id : "-");
