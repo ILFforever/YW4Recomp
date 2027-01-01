@@ -22,14 +22,22 @@
 
 static int64_t seen_ns;  /* host time of the last call (0: never) */
 static int shown;        /* the byte at that call */
+static int64_t last_ns;  /* host time of the last call that had it set (0: never) */
 
 int yw4_hook_loading_frame(CPUState *ctx) {
     __atomic_store_n(&shown, *(volatile uint8_t *)(uintptr_t)(ctx->x[0] + 0x220) != 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&seen_ns, host_now_ns(), __ATOMIC_RELEASE);
+    int64_t now = host_now_ns();
+    if (__atomic_load_n(&shown, __ATOMIC_RELAXED)) __atomic_store_n(&last_ns, now, __ATOMIC_RELAXED);
+    __atomic_store_n(&seen_ns, now, __ATOMIC_RELEASE);
     return 0;
 }
 
 int loading_active(void) {
     int64_t t = __atomic_load_n(&seen_ns, __ATOMIC_ACQUIRE);
     return t && host_now_ns() - t < 250000000 && __atomic_load_n(&shown, __ATOMIC_RELAXED);
+}
+
+int loading_just_now(void) {
+    int64_t t = __atomic_load_n(&last_ns, __ATOMIC_RELAXED);
+    return loading_active() || (t && host_now_ns() - t < 1000000000);
 }

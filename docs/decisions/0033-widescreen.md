@@ -118,6 +118,11 @@ draw copies that into one of **two** window images (1920×1080) that it presents
    (the field draws one every frame). With `YW4_MOUSE_MENUS=0` the menus aren't followed, so menus would split too.
    Checked 2026-11-25 in the bamboo forest at 21:9 and 32:9 (the pieces at the edges) and the Yo-kai Pad at 21:9
    (unchanged). Not checked: a conversation, shops, the diary, the town.
+   **The loading screen** (owner, 2027-01-01): "LOADING" goes left and the running character right. Traced: every
+   loading frame ends with the black (the only untextured layer over the whole screen), the character (two sheets of
+   frames in one box) and "LOADING", so whatever follows the black goes to the edge it is nearest, whichever
+   character it is. This holds for a second after the game's own flag goes (`loading_just_now`): the black is still
+   fading then, and the pieces jumped.
    **Battles** (owner, same day: the party list and the moves bunched in the middle at 19.5:9): only the lower half
    moves there (the box wholly below the centre; for the UI clip y runs up, the minimap logs y -0.90..-0.51), so
    the party list, the "enemy stunned" banner and Auto Battle go left, the moves right, and the enemies' name

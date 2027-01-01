@@ -30,6 +30,7 @@
 #include "gbuffer.h"
 #include "post.h"
 #include "gpu_internal.h"
+#include "loading.h"
 #include "host.h"
 #include "kernel.h"
 #include "lamp_shadow.h"
@@ -3269,6 +3270,21 @@ static inline int draw_layout(VkCommandBuffer cb, GpuState *s, const CmdRec *r, 
         float lo[2], hi[2];
         if (wn > wd && draw_box(s, vs, r, 4096, lo, hi)) {
             dyn_hud_side = hud_piece_side(watching ? watch + 2 : battle, vs->ui_bones, lo, hi);
+        }
+    }
+    /* The loading screen (traced 2027-01-01): its black, the one layer over the whole screen without a texture, then only its
+     * own pieces: the running character (one of several, two sheets of frames in one box) and "LOADING". They go to the
+     * edge they are nearest, also while the black fades with the HUD back under it, so nothing jumps at the end. */
+    static uint64_t black_frame = UINT64_MAX;
+    if (s->after_composite && gpu_hud_edges() && loading_just_now()) {
+        uint32_t wn, wd;
+        gpu_wide_factor(&wn, &wd);
+        float lo[2], hi[2];
+        if (cover == 2 && !samples && vs->pos_input) __atomic_store_n(&black_frame, gpu_frames(), __ATOMIC_RELAXED);
+        else if (wn > wd && !cover && !layer && !dyn_reads_screen && __atomic_load_n(&black_frame, __ATOMIC_RELAXED) == gpu_frames() &&
+                 draw_box(s, vs, r, 4096, lo, hi)) {
+            float mid = (lo[0] + hi[0]) / 2;
+            dyn_hud_side = mid < -1 / 3.0f && hi[0] < 0 ? -1 : mid > 1 / 3.0f && lo[0] > 0 ? 1 : 0;
         }
     }
     ext_sides = 0;
