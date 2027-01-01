@@ -3072,13 +3072,16 @@ static void draw_controls_page(const UiCanvas *c, const GameMenuInfo *in) {
             float kx = k < 2 ? x + cw[0] + 22 : x + cw[0] + cw[1] + 22;
             if (k == 1) {  /* after the first key: "E, Enter" */
                 kx += key_mark(r->cells[0]) ? key_cell(NULL, kx, y, rh, r->cells[0], 0, 0) : cell_text(NULL, kx, y, rh, r->cells[0], 0);
-                ui_text_in(c, UI_GOTHIC_500, 17, kx, y, 0, rh, 0, ",", MUTED);
+                /* not beside a chosen first key: its gold box reaches over the comma and sets the two apart already */
+                if (!(on && col == 0 && !r->disabled) || key_mark(r->cells[0])) ui_text_in(c, UI_GOTHIC_500, 17, kx, y, 0, rh, 0, ",", MUTED);
                 kx += ui_text_w(UI_GOTHIC_500, 17, ", ") + 6;
             }
             const char *cell = r->cells[k];
             if (on && col == k && bindings_capturing()) cell = "PRESS...";
             int mark = k < 2 && key_mark(cell), chosen = on && col == k && !r->disabled;
-            uint32_t ink = r->disabled ? MUTED : r->conflict[k] ? WINE_INK : !strcmp(r->cells[k], "-") ? MUTED : INK;
+            /* on the gold box its own ink: dark mode's body text is light and gold stays pale (contrast 1.1 to 1.5 in
+             * all 11 themes; owner, 2027-01-01) */
+            uint32_t ink = chosen ? ON_GOLD : r->disabled ? MUTED : r->conflict[k] ? WINE_INK : !strcmp(r->cells[k], "-") ? MUTED : INK;
             float tw = mark ? key_cell(NULL, kx, y, rh, cell, 0, 0) : cell_text(NULL, kx, y, rh, cell, 0);
             hit_add(kx - 10, y, tw + 20, rh, HIT_BIND, i, k);
             if (mark) {
