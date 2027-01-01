@@ -412,24 +412,3 @@ uint8_t *diaryrows_save_hint(const uint8_t *b, size_t n, size_t *out_n) {
     if (cur) *out_n = cn;
     return cur;
 }
-
-/* ---- Ark Scan's error with no NFC reader (nfc.c, issue #52): "NFC device not found." reads as if plugging one in
- * would help, so it says the page isn't supported (owner, 2026-12-31). Only these languages have the line; the
- * English one is the translation patch's. The words are ones each language's system text already uses, so the font has
- * them. "\\n" is the game's own line break, a backslash and an n; [a/b] is a reading over a kanji. */
-#define ARK_TEXT_ID 0xf9868d36u
-
-uint8_t *diaryrows_ark_text(const uint8_t *b, size_t n, size_t *out_n) {
-    static const struct { const char *old, *text; } lines[] = {
-        {"NFC device not found.", "Ark Scan isn't supported\\nin this version."},
-        {"NFCデバイスが　[見/み]つかりませんでした。",
-         "このバージョンは　アーク[連動/れんどう]に\\n[対応/たいおう]していません。"},
-        {"没有找到NFC设备。", "此版本不支持钥匙联动。"},
-        {"找不到NFC裝置。", "此版本未支援聯動鑰匙功能。"},
-    };
-    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
-        uint8_t *out = hint_replace(b, n, out_n, ARK_TEXT_ID, lines[i].old, lines[i].text);
-        if (out) return out;
-    }
-    return NULL;
-}

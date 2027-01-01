@@ -139,7 +139,7 @@ wrong for posed parts and moving objects.
   the owner's settings (`YW4_SETTINGS_FILE` with the FULL path to `work/build/settings.ini`: a bare `settings.ini`
   is looked for in the home folder, the repo root, and a new default one is made there).
 - Replay keys `F1`, `F2`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `ENTER` work the **old** panel, whatever LEGACY MENUS is.
-  The in-game overlay has its own: `MENU` (Escape), `M_SET` / `M_CTRL` / `M_PERF` (its pages), `M_UP`, `M_DOWN`,
+  The in-game overlay has its own: `MENU` (Escape), `M_SET` / `M_CTRL` / `M_PERF` / `M_ARK` (its pages), `M_UP`, `M_DOWN`,
   `M_LEFT`, `M_RIGHT`, `M_OK`, `M_BACK`, `M_ALT` (on the Controls page: the keyboard view), and `KV_PEEK` (F2's
   quick look while playing) (`runtime/src/svc_hid.c`). `F12` in a replay takes a screenshot,
   overlay included (`YW4_SHOT_MENU=0` leaves it out). Example: settings page, Advanced, its last rows:

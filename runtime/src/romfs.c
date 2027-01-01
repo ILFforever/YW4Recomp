@@ -983,14 +983,15 @@ static void diary_rows(Dir *root) {
 }
 
 /* The in-game Save's hint names its slot paging (Left / Right): its line in each language's system text that has the
- * English one (the translation patch's), every language folder the archive list names. Ark Scan's error too. */
-static void system_texts(Dir *root) {
+ * English one (the translation patch's), every language folder the archive list names. */
+static void diary_save_hint(Dir *root) {
+    if (!diaryrows_slots_enabled()) return;
     File *list = find_file(root, "data/cpk_list.cfg.bin");
     if (!list) return;
     size_t ln = list->mem ? (size_t)list->size : 0;
     uint8_t *lb = list->mem ? list->mem : read_all(list->path, &ln);
     CpkEntry *e = NULL;
-    int ne = lb ? cpk_entries(lb, ln, &e) : -1, done = 0, ark = 0;
+    int ne = lb ? cpk_entries(lb, ln, &e) : -1, done = 0;
     char paths[16][128];
     int np = 0;
     for (int k = 0; k < ne && np < 16; k++) {
@@ -1007,11 +1008,10 @@ static void system_texts(Dir *root) {
     if (lb != list->mem) free(lb);
     for (int i = 0; i < np; i++) {
         const char *one[1] = {paths[i]};
-        static const Change hint[1] = {diaryrows_save_hint}, ark_text[1] = {diaryrows_ark_text};
-        if (diaryrows_slots_enabled() && memory_patch(root, "diary save hint", one, hint, 1, 1)) done++;
-        if (memory_patch(root, "Ark Scan's message", one, ark_text, 1, 1)) ark++;
+        static const Change ch[1] = {diaryrows_save_hint};
+        if (memory_patch(root, "diary save hint", one, ch, 1, 1)) done++;
     }
-    fprintf(stderr, "yw4: diary save hint: %d of %d system texts; Ark Scan's message: %d\n", done, np, ark);
+    fprintf(stderr, "yw4: diary save hint: %d of %d system texts\n", done, np);
 }
 
 /* The "Post-game prizes" cheat (crankprizes.h): the Crank-a-kai's prize table, changed the same way. */
@@ -1031,7 +1031,7 @@ int romfs_open(const char *dir) {
     }
     apply_mods(root);
     diary_rows(root);
-    system_texts(root);
+    diary_save_hint(root);
     crank_prizes(root);
     build(&game, root, dir);
     game_root = root;

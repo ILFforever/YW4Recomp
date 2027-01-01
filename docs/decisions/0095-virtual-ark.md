@@ -1,0 +1,73 @@
+# 0095 — A virtual Ark for Ark Scan
+
+<!-- decision
+state: accepted
+date: 2027-01-01
+replaces: none
+code: runtime/src/nfc.c, runtime/src/arks.c, runtime/src/gamemenu.c, runtime/src/window.c
+-->
+
+Status: built 2027-01-01. Tested outside the game: the page's own code (translated), the reader and the real table, every
+Ark sent once, twice and the day after, and each Ark's prizes drawn 20,000 times against what the overlay says it gives.
+In the game on Windows, 2027-01-01: nine Arks sent from the page, drawn and saved, one that works once and eight daily
+ones, one of those with an item of its own the first time.
+
+## Context
+
+Ark Scan (Yo-kai Pad) reads the Ark toys over NFC. Since issue #52 it said it isn't supported. The README's goals had
+"a virtual Ark instead (or a USB NFC reader for real ones)". Other recomps let the player pick a tag in their menu ([TOTK
+PC Recomp](https://github.com/valentderah/totk-pc-recomp)) or read one from a file or a Switch 2 Pro Controller
+([Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), which continues NotRexed's Hookshot). The idea is theirs; no
+code was copied. Both hold copies of tags (amiibo). Here nothing of the kind is needed.
+
+What the page does with a toy (`nfc.c` has the calls): its reader thread waits for a tag as long as the page is open,
+reads the tag's pages, unlocks the rest with the tag's password, and the page decrypts them. Of all that, **two things
+are used afterwards: a number (three base-36 digits) and a flag.** The number is looked up in the game's own Ark table,
+which says what the Ark may give. The tag's ID goes into the save's list of used Arks.
+
+## Decision
+
+**The virtual Ark is the number.** A reader of our own (`nn::nfc`, native) waits for the overlay; when it sends a number,
+the page's "decrypt the tag" step writes it where the tag's would be, and the page carries on.
+
+- **No tag data, no password, no key** in the repo, and none worked out by our code. The commands to the tag succeed
+  and write nothing.
+- **The list is read from the game's memory**, on the game's thread, when the page is about to wait: the Ark table, the
+  save's used lists, and the names through the game's own functions. So nothing of the game's is in the repo, nothing is
+  made at build time, and the names are in the language (or translation mod) being played. Before Ark Scan is opened
+  the overlay's page has no list: the game loads the table with the page.
+- **The game's limits stay.** The tag's ID is made from the number, always the same one, so an Ark that works once works
+  once, and a daily one once a day. Of 506 Arks, 466 work once and 40 daily. The page marks the used ones and won't
+  send them.
+- **What an Ark gives** is worked out as the game's draw does it (`describe` in `arks.c`): how many prizes of each kind its
+  group draws, from which table. So the page tells what always comes from what may: a special item is often only a chance.
+  Eleven Arks also give an item of their own once in a save, the first time.
+- Arks the page would show alike (the same Yo-kai, limit and prizes) are one line: 506 Arks, 174 lines. Sending one
+  takes the first not used.
+
+**In the overlay**: a page, Virtual Ark, between Overlay and Cheats. Search (Yo-kai, tribe, prize), tribe, rank, once or
+daily, used ones shown or hidden, order by name, tribe or rank. While Ark Scan waits, F4 (R on a pad) opens it, as it
+does for Online on the Ark Swap pages, and a corner card says so. Sending closes the overlay, and the game does the rest.
+
+**What it costs**: nothing until Ark Scan opens (a few flags read at each input). While it is open:
+
+- The game's reader thread looked for a tag every 0.1 ms, up to 3% of a core in a log from Windows. It now
+  waits up to 10 ms, under 1%; an Ark still ends the wait at once.
+- Closing the page stopped the picture for 100 ms: the main thread looks every 100 ms whether the reader has stopped. Now
+  every 1 ms, so it takes up to 10 ms.
+- The list is read once for each Ark, in 1 to 2 ms, and takes about 0.5 MB.
+- The overlay covers the whole window, and Ark Scan doesn't pause: the frame rate is held at 30 meanwhile
+  (`framerate.c`), as in the pause, also for the other screens that don't pause.
+
+## Not done
+
+- A real reader. It would pass the same commands on to the toy instead (`yw4_nfc_SendCommandByPassThrough`) and leave
+  the page's own decryption in place.
+- The flag (one more draw from a prize list) stays 0: what makes a toy have it isn't known.
+- The page doesn't tell one thing: every few different Arks of some groups give one more item.
+
+## Also worth knowing
+
+- Ark Scan autosaves, as with a toy (the notice it opens with says so).
+- Prizes here are free where a toy was bought, and Ark Swap trades Yo-kai online. The limits keep it to what a
+  collector of every toy would have.
