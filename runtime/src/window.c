@@ -4153,7 +4153,7 @@ static void handle_text_input_key(SDL_Event e) {
     }
     if (k == SDLK_V && (e.key.mod & SDL_KMOD_CTRL)) {  /* paste */
         char *clip = SDL_GetClipboardText();
-        if (clip && *clip) textin_type(clip), yw4_hid_note_text(clip);
+        if (clip && *clip) gamemenu_search_type(), textin_type(clip), yw4_hid_note_text(clip);
         SDL_free(clip);
         return;
     }
@@ -4182,13 +4182,11 @@ static void handle_text_input_key(SDL_Event e) {
             if (sk[i].action != GM_BACK) yw4_hid_note_key(sk[i].name);
             return;
         }
-    if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(e.key.repeat, k == SDLK_DELETE)) {  /* a tag */
-        if (!e.key.repeat) yw4_hid_note_key(k == SDLK_DELETE ? "M_DEL" : "M_ERASE");
-        return;
-    }
     for (size_t i = 0; i < sizeof ek / sizeof *ek; i++)
         if (k == ek[i].key && !(e.key.repeat && ek[i].op == TI_DONE)) {
-            textin_edit(ek[i].op), yw4_hid_note_key(ek[i].name);
+            if (gamemenu_search_edit(ek[i].op, e.key.repeat)) gamemenu_refresh();
+            else textin_edit(ek[i].op);
+            yw4_hid_note_key(ek[i].name);
             if (ek[i].op == TI_DONE) gamemenu_refresh();
         }
 }
@@ -4234,7 +4232,7 @@ static void handle_overlay_key(SDL_Event e) {
         int bound = 0;
         if (k == SDLK_F && gamemenu_book()) gamemenu_action(GM_ALT), yw4_hid_note_key("M_ALT"), bound = 1;  /* the Ark Book's search */
         if (k == SDLK_R && gamemenu_book()) gamemenu_action(GM_CLEAR), yw4_hid_note_key("M_CLEAR"), bound = 1;  /* a favourite */
-        if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(0, k == SDLK_DELETE))
+        if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(k == SDLK_DELETE))
             yw4_hid_note_key(k == SDLK_DELETE ? "M_DEL" : "M_ERASE"), bound = 1;  /* not out of the search */
         if (k == SDLK_TAB && gamemenu_book()) gamemenu_action(GM_NEXT), yw4_hid_note_key("M_NEXT"), bound = 1;
         if (gamemenu_live() || gamemenu_diary_showing()) {  /* also the first game's, game held */
@@ -4377,7 +4375,7 @@ static void handle_key_down(SDL_Event e) {
 static void handle_sdl_event(SDL_Event e) {
     switch (e.type) {
     case SDL_EVENT_TEXT_INPUT:
-        if (gamemenu_open() && textin_active()) textin_type(e.text.text), yw4_hid_note_text(e.text.text);
+        if (gamemenu_open() && textin_active()) gamemenu_search_type(), textin_type(e.text.text), yw4_hid_note_text(e.text.text);
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
         host_lock(&input_lock);

@@ -21,6 +21,7 @@ typedef struct {
     ArkFind find;
     ArkFound found;
     int cursor, typing;    /* in the text, bytes; 1: it is being typed */
+    int back;              /* typed in: how many tags the cursor is in front of (0: it is in the text) */
     int note;              /* 1: the filters lie on the page */
     int row;               /* the first row of results shown */
 } ArkIndex;

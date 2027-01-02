@@ -312,14 +312,14 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
         const char *k = replay_keys[next_key].name;
         int cx, cy;
         fprintf(stderr, "yw4: replay: key %s at tick %llu\n", k, (unsigned long long)tick);
-        if (!strcmp(k, "TEXT")) textin_type(replay_keys[next_key].text ? replay_keys[next_key].text : "");
+        if (!strcmp(k, "TEXT")) gamemenu_search_type(), textin_type(replay_keys[next_key].text ? replay_keys[next_key].text : "");
         else if (!strncmp(k, "T_", 2)) {  /* the typing keys (textin.h) */
             static const char *const ops[] = {
                 "T_LEFT", "T_RIGHT", "T_HOME", "T_END", "T_BACK", "T_DEL", "T_DONE", "T_CLEAR",
                 "T_SLEFT", "T_SRIGHT", "T_SHOME", "T_SEND", "T_ALL", "T_CUT", "T_COPY"
             };
             for (int i = 0; i < (int)(sizeof ops / sizeof *ops); i++)
-                if (!strcmp(k, ops[i])) textin_edit(i), gamemenu_refresh();
+                if (!strcmp(k, ops[i])) gamemenu_search_edit(i, 0) ? (void)0 : textin_edit(i), gamemenu_refresh();
         } else if (!strcmp(k, "F11")) gpu_request_trace(450);
         else if (!strcmp(k, "FULLSCR")) window_fullscreen_cycle();  /* F11 now (names are cut to 7 letters); "F11" in recordings is the trace */
         else if (!strcmp(k, "PAUSE")) window_pause_toggle();  /* the overlay's pause, as F4 */
@@ -345,7 +345,7 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
         else if (!strcmp(k, "M_CLEAR")) gamemenu_action(GM_CLEAR);
         else if (!strcmp(k, "M_L2") || !strcmp(k, "M_R2")) gamemenu_action(k[2] == 'R' ? GM_R2 : GM_L2);  /* the Ark Book */
         else if (!strcmp(k, "M_ALT")) gamemenu_action(GM_ALT);  /* Preview (Settings), hide the bar (in it) */
-        else if (!strcmp(k, "M_ERASE") || !strcmp(k, "M_DEL")) gamemenu_search_erase(0, k[2] == 'D');  /* Backspace, Delete on the Ark Book's search */
+        else if (!strcmp(k, "M_ERASE") || !strcmp(k, "M_DEL")) gamemenu_search_erase(k[2] == 'D');  /* Backspace, Delete on the Ark Book's search */
         else if (sscanf(k, "H_%d_%d", &cx, &cy) == 2) gamemenu_mouse((float)cx, (float)cy, 0);  /* the mouse over it */
         else if (sscanf(k, "C_%d_%d", &cx, &cy) == 2) gamemenu_mouse((float)cx, (float)cy, 1);  /* a click in the overlay, its units: 1600 x 900 */
         else if (!strcmp(k, "F10")) gpu_request_dump();

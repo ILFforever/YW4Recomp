@@ -1208,20 +1208,45 @@ int gamemenu_search_key(int a) {
     return 1;
 }
 
-int gamemenu_search_erase(int held, int del) {
+int gamemenu_search_erase(int del) {
     ArkshowState s;
     if (!gamemenu_book() || !arkshow_state(&s) || !s.search) return 0;
     char text[TEXTIN_MAX];
-    int cursor, anchor;
-    textin_read(&ark_search, text, sizeof text, &cursor, &anchor);
-    if (textin_has(&ark_search)) {
-        if (!(s.on_tag && !held) && (del || cursor > 0 || anchor != cursor)) return 0;
-        if (!held) arkshow_untag();
-    } else if (!held && !s.note && (s.on_tag || !del)) {
-        if (text[0] && !s.on_tag) textin_focus(&ark_search), textin_edit(TI_END), textin_edit(TI_BACK);
-        else arkshow_untag();
-    }
+    textin_read(&ark_search, text, sizeof text, NULL, NULL);
+    if (s.note || (del && !s.on_tag && !s.over_tag)) return 1;  /* (Delete is a favourite in the book) */
+    if (text[0] && !s.on_tag && !s.over_tag) textin_focus(&ark_search), textin_edit(TI_END), textin_edit(TI_BACK);
+    else arkshow_untag(-1);
     changed();
+    return 1;
+}
+
+void gamemenu_search_type(void) {
+    ArkshowState s;
+    if (textin_has(&ark_search) && gamemenu_book() && arkshow_state(&s) && s.back) arkshow_back(0), textin_edit(TI_END);
+}
+
+int gamemenu_search_edit(int op, int held) {
+    ArkshowState s;
+    if (!textin_has(&ark_search) || !gamemenu_book() || !arkshow_state(&s) || !s.ntags) return 0;
+    int cursor, anchor, erase = op == TI_BACK || op == TI_DEL, at = s.ntags - s.back;  /* the cursor is in front of the at-th tag */
+    char text[TEXTIN_MAX];
+    textin_read(&ark_search, text, sizeof text, &cursor, &anchor);
+    if (erase && s.over_tag && !held) {
+        arkshow_untag(-1);
+        return 1;
+    }
+    if (!s.back && (cursor > 0 || anchor != cursor || (op != TI_LEFT && op != TI_HOME && op != TI_BACK))) return 0;
+    if (op == TI_LEFT) arkshow_back(s.back + 1);
+    else if (op == TI_RIGHT) arkshow_back(s.back - 1);
+    else if (op == TI_HOME) arkshow_back(s.ntags);
+    else if (op == TI_BACK) {
+        if (at > 0 && !held) arkshow_untag(at - 1);  /* a held key erases text alone */
+    } else if (op == TI_DEL) {
+        if (!held) arkshow_untag(at);
+    } else {
+        arkshow_back(0);  /* the end of the text, and what is done to it */
+        return 0;
+    }
     return 1;
 }
 

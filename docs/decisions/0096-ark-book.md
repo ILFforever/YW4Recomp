@@ -60,7 +60,9 @@ the made pages stay as they are.
 
 **The index.** F (Y) turns to the last page past all in between, and back again; its field is chosen then but not typed in, so the keys move
 at once. Enter (cross) types in it, Escape leaves the field and, once more, the index (owner, 2027-01-03). Typing finds at once: names first, then the tribe, then
-prizes with the likeliest Ark first, its chance on a tag. Words are matched at their start, so "koma" doesn't find Nekomata; in Japanese
+prizes with the likeliest Ark first, its chance on a tag. The filters are tags in front of the text: the
+cursor goes in between them with the arrows, Backspace and Delete take out the one beside it, or the one the mouse is on (which shows
+nothing, owner, 2027-01-03); a letter typed there goes to the end of the text. Words are matched at their start, so "koma" doesn't find Nekomata; in Japanese
 anywhere. Tab (RB) lays a note with the filters on the page. What can be chosen there is one list of boxes (`arkbook_spots`) that the
 drawing, the mouse and the moving from one to the next all use. It replaced the first version's list of Arks (decision 0095); its
 button is at the top right, the side the pages turn towards to reach the index (owner, 2027-01-02, over a tab at the left, the left

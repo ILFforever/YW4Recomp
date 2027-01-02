@@ -424,13 +424,14 @@ static void option_box(const UiCanvas *c, const ArkSpot *s, const ArkFind *f) {
                     : what == ARKOPT_UNUSED ? "Hide used Arks" : what == ARKOPT_FAVS ? "Favourites only" : "All", ink);
 }
 
-static void draw_field(const UiCanvas *c, const ArkIndex *x, float at, float end) {
+static void draw_field(const UiCanvas *c, const ArkIndex *x, float at, float end, float before) {  /* before: the cursor is there, in front of a tag */
     const ArkFind *f = &x->find;
     ui_box(c, 22, 14, 578, 54, 10, 0xfffaf0, 2.5f, x->typing ? RED_BRIGHT : 0xb98f5a);
+    if (before > 0) ui_rect(c, before - 4.75f, 28, 2.5f, 26, RED_BRIGHT, 1);
     ui_icon(c, LENS, 35, 28.5f, 25, 2.6f, RED_DEEP);
     if (!f->text[0]) {
         if (at < 70) ui_text_in(c, UI_GOTHIC_500, 21, at + 5, 14, 400, 54, 0, "A Yo-kai, a tribe or a prize", 0x9c8a6b);
-        if (x->typing) ui_rect(c, at - 1, 28, 2.5f, 26, RED_BRIGHT, 1);
+        if (x->typing && before <= 0) ui_rect(c, at - 1, 28, 2.5f, 26, RED_BRIGHT, 1);
         return;
     }
     /* as much of the text as fits, the cursor in it */
@@ -450,7 +451,7 @@ static void draw_field(const UiCanvas *c, const ArkIndex *x, float at, float end
         t[n] = 0;
     }
     ui_text_in(c, UI_GOTHIC_700, 21, at, 14, 0, 54, 0, t, INK);
-    if (x->typing) ui_rect(c, at + ui_text_w(UI_GOTHIC_700, 21, head) + 1, 28, 2.5f, 26, RED_BRIGHT, 1);
+    if (x->typing && before <= 0) ui_rect(c, at + (head[0] ? ui_text_w(UI_GOTHIC_700, 21, head) + 1 : -2.5f), 28, 2.5f, 26, RED_BRIGHT, 1);
 }
 
 static void draw_index(const UiCanvas *c, const ArkBook *b) {
@@ -465,7 +466,10 @@ static void draw_index(const UiCanvas *c, const ArkBook *b) {
     int n = arkbook_spots(b, s), empty = arkfind_empty(f);
     float at = text_at(s, n);
     char t[96];
-    draw_field(c, x, at, empty ? 585 : 518);
+    float before = 0;
+    for (int i = n - 1, k = x->typing ? x->back : 0; i >= 0 && k; i--)
+        if (s[i].kind == ARKSPOT_TAG && !--k) before = s[i].x;
+    draw_field(c, x, at, empty ? 585 : 518, before);
     if (empty) {
         ui_text(c, UI_GOTHIC_700, 16, 22, 81, 22, "Popular prizes", LABEL);
         ui_text(c, UI_GOTHIC_700, 16, 22, 345, 22, "Tribes", LABEL);
