@@ -600,8 +600,8 @@ void arkshow_upload(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
         if (st.on && book.nspreads) ask_spread(st.to), ask(BOOK_TABS, 1);
     }
     /* What is seen first goes first; a few a frame, so none waits for the whole book */
-    int order[BOOK_TEX], n = 0, first[] = {BOOK_COVER, BOOK_BOARD, BOOK_LINING, BOOK_BLANK, BOOK_TABS, book.nspreads ? left_of(st.to) : 0,
-                                     book.nspreads ? right_of(st.to) : 1, book.nspreads ? left_of(st.from) : 0, book.nspreads ? right_of(st.from) : 1};
+    int order[BOOK_TEX], n = 0, first[] = {BOOK_COVER, BOOK_BOARD, BOOK_LINING, BOOK_BLANK, book.nspreads ? left_of(st.to) : 0,
+                                     book.nspreads ? right_of(st.to) : 1, book.nspreads ? left_of(st.from) : 0, book.nspreads ? right_of(st.from) : 1, BOOK_TABS};
     for (size_t i = 0; i < sizeof first / sizeof *first; i++) order[n++] = first[i];
     for (int i = 0; i < BOOK_TEX && n < BOOK_TEX; i++) {
         int in = 0;

@@ -89,7 +89,9 @@ int book3d_picture(VkCommandBuffer cmd, int n, const Bc7Picture *from) {
     memcpy(ptr, from->data, size);
     bk.staging[bk.nstaging].age = 0;
     VkBuffer buf = bk.staging[bk.nstaging++].buf;
-    if (bk.pic[n].image) picture_free(n), sets_free();  /* its new drawing: no frame uses the old one any more */
+    /* Its new drawing: no frame uses the old one any more. Its first: a set made before it was there has empty paper instead (pair) */
+    if (bk.pic[n].image) picture_free(n);
+    sets_free();
     Picture p = {0};
     VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
                              .format = VK_FORMAT_BC7_UNORM_BLOCK, .extent = {from->w, from->h, 1}, .mipLevels = from->levels,
