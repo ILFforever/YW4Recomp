@@ -18,6 +18,8 @@ DRIVER = r"""
 #include <stdlib.h>
 
 /* ---- What nfc.c needs of the rest */
+static int cheat;  /* 0 off, 1 the daily Arks, 2 all */
+int cheat_arks_unlimited(int daily) { return cheat >= (daily ? 1 : 2); }
 static uint8_t image[READER_PTR + 8];  /* never written but at the two pointers */
 uint64_t yw4_image_base;
 static int signals, clears, calls;
@@ -141,6 +143,23 @@ static void test_reader(void) {
     for (int i = 0; i < 9; i++) CHECK(attached[i] == 100 + (uint32_t)(i % 3));
 }
 
+static void test_used(void) {  /* the ID the game looks for in the save's list, and what it writes there */
+    for (cheat = 0; cheat < 3; cheat++)
+        for (int daily = 0; daily < 2; daily++) {
+            static uint64_t page_[0x400 / 8];
+            uint8_t row[0x48] = {0}, *page = (uint8_t *)page_, id[8] = {'Y', 'W', '4', 0, 0, 1, 2, 0}, none[8] = {0}, other[8];
+            memset(other, 0xff, 8), memcpy(page + 0x3d7, id, 8), row[0x44] = (uint8_t)daily;
+            CPUState c = {0};
+            c.x[8] = (uintptr_t)row, c.x[19] = (uintptr_t)page, c.x[20] = (uintptr_t)(page + 0x3d7);
+            int free = cheat >= (daily ? 1 : 2);
+            CHECK(!yw4_hook_ark_used(&c) && c.x[8] == (uintptr_t)row && c.x[19] == (uintptr_t)page);
+            CHECK(!memcmp(page + 0x3d7, free ? other : id, 8) && !memcmp((const void *)(uintptr_t)c.x[20], free ? none : id, 8));
+            c.x[8] = 0;
+            CHECK(!yw4_hook_ark_used(&c));  /* no such Ark */
+        }
+    cheat = 0;
+}
+
 static void put_list(uint8_t *at, const void *p, int n) {
     uint64_t v = P(p);
     memcpy(at, &v, 8), memcpy(at + 8, &n, 4);
@@ -197,6 +216,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "reader")) test_reader();
     else if (argc == 2 && !strcmp(argv[1], "list")) test_list();
     else if (argc == 2 && !strcmp(argv[1], "waits")) test_waits();
+    else if (argc == 2 && !strcmp(argv[1], "used")) test_used();
     else bad++;
     puts(bad ? "fail" : "ok");
     return bad != 0;
@@ -226,6 +246,9 @@ class NfcTest(unittest.TestCase):
 
     def test_waits(self):
         self.run_driver("waits")
+
+    def test_unlimited_arks_leave_the_save_alone(self):
+        self.run_driver("used")
 
     def test_list_is_read_from_the_games_tables(self):
         self.run_driver("list")

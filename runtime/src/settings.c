@@ -658,7 +658,7 @@ static const Setting cheats[] = {
      "ARKS YOU SCAN ARE NOT USED UP, SO YOU CAN USE THEM AGAIN. DAILY: ONLY THE ONCE-A-DAY ONES. ALL: ALSO THE ONES THAT "
      "WORK ONLY ONCE. IT TAKES EFFECT AT ONCE. OFF: THE GAME'S OWN LIMITS.",
      {"OFF", "DAILY", "ALL"},
-     {"THE GAME'S OWN LIMITS", "ONCE-A-DAY ARKS ANY TIME", "EVERY ARK ANY TIME"}, CHEAT_ARKS_N, cheat_arks_get, cheat_arks_next,
+     {"THE GAME'S OWN LIMITS", "ONCE-A-DAY ARKS ANY TIME", "EVERY ARK ANY TIME"}, 3, cheat_arks_get, cheat_arks_next,
      "YW4_CHEAT_ARKS", {"0", "daily", "all"}},
 };
 enum { NPLAYER = sizeof player / sizeof *player, NDEVELOPER = sizeof developer / sizeof *developer,
