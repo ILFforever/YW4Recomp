@@ -4464,7 +4464,7 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
     if (in->pad && !s.search && s.spread.parts > 1) hx += hint(c, hx, by, triggers[style], "Turn the page") + 28;
     if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : s.on_field ? "Type" : "Select") + 28;
     else if (s.any) hx += hint(c, hx, by, in->pad ? ok : "Enter / Space", "Use this Ark") + 28;
-    if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Not a favourite" : "Favourite") + 28;
+    if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Unfavourite" : "Favourite") + 28;
     if (!s.note && !(s.on_field && s.search && !in->pad)) {  /* (on the field Enter says it) */
         float at = hx;
         hx += hint(c, hx, by, in->pad ? alt_button(in) : "F", !s.search ? "Search" : in->pad ? "Close search" : "Type") + 28;
