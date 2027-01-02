@@ -146,8 +146,10 @@ shortcut locks it too.
 
 **The game says which cheats it has** (owner, 2027-01-03; game 2.7.0, launcher 1.9.0): the page used to be a fixed list in the
 launcher, so a new cheat (Unlimited Arks) needed a new launcher, and a new launcher could show a switch an older game lacks.
-Now it is built from `yw4 --cheats` (`cheats_print`): key, the title of its box, name, text, values. The launcher writes only the lines
-and values named there. Games before 2.7.0 can't answer: they get the three cheats they have. An online list would need the
+Now it is built from `yw4 --cheats` (`cheats_print`), JSON: boxes with titles, in them each cheat's key, name, text and values. Two
+values are a switch, up to four buttons, more a list; a number can be a slider. The launcher writes only the lines and values named there. Made to last:
+it passes over fields it doesn't know, shows a cheat of a kind it doesn't know with "update the launcher", and says so for the
+whole page at another `format`. Games before 2.7.0 can't answer: they get the three cheats they have. An online list would need the
 net and could still name a cheat the installed game doesn't have.
 
 ## Not done

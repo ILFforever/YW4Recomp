@@ -48,13 +48,26 @@ int cheats_allowed(void) {
     return allowed;
 }
 
-/* A line each, as the launcher's page shows them: "cheat", the line of settings.ini, the title of the box it is in, the name, what it does, then the values it takes with their names, the first one off; tabs between. The launcher (from 1.9.0,
- * ready.rs cheats_from) writes only these lines and values. A cheat added to settings.c needs its line here (a test checks). */
+/* JSON, as the launcher's page shows it (from launcher 1.9.0; ready.rs cheats_from): boxes with a title, in them the cheats:
+ * key, the line of settings.ini; name; text, what it does; values, what the line takes with its name, the first one off. The
+ * launcher makes a switch of two values, buttons of up to four, a list of more, and writes only what is named here. A number
+ * instead: "kind": "slider", "from", "to", "step", "off" (the one that changes nothing), "before" and "after" the number
+ * ("x", "%"); "values" may then name single ones ([["1", "Off"]]).
+ * To add to it without breaking a launcher that is out there: new fields are ignored by it ("text" of the whole and of a box,
+ * and "note" of a cheat, it knows already); a cheat with a "kind" it doesn't know is shown with "update the launcher";
+ * "format" 2 says so for the whole page, so only for a change nothing else can do. A cheat added to settings.c needs its entry
+ * here (tests/test_cheats_list.py). */
 void cheats_print(FILE *out) {
-    fputs("cheat\tYW4_CHEAT_CRANK\tToggleable in game\tUnlimited Crank-a-kai\tCranks never run out, so crank away!\t0=Off\t1=On\n"
-          "cheat\tYW4_CHEAT_COINS\tToggleable in game\tUnlimited coins\tCranking never uses up a coin.\t0=Off\t1=On\n"
-          "cheat\tYW4_CHEAT_ARKS\tToggleable in game\tUnlimited Arks\tUse Arks again: only the daily ones, or all of them.\t0=Off\tdaily=Daily\tall=All\n"
-          "cheat\tYW4_CHEAT_PRIZES\tLauncher only (needs game restart)\tPost-game prizes\tThe Crank-a-kai's after-story Yo-kai, souls and items, from the start.\t0=Off\t1=On\n",
+    fputs("{\"format\": 1, \"boxes\": [\n"
+          " {\"title\": \"Toggleable in game\", \"cheats\": [\n"
+          "  {\"key\": \"YW4_CHEAT_CRANK\", \"name\": \"Unlimited Crank-a-kai\", \"text\": \"Cranks never run out, so crank away!\", \"values\": [[\"0\", \"Off\"], [\"1\", \"On\"]]},\n"
+          "  {\"key\": \"YW4_CHEAT_COINS\", \"name\": \"Unlimited coins\", \"text\": \"Cranking never uses up a coin.\", \"values\": [[\"0\", \"Off\"], [\"1\", \"On\"]]},\n"
+          "  {\"key\": \"YW4_CHEAT_ARKS\", \"name\": \"Unlimited Arks\", \"text\": \"Use Arks again: only the daily ones, or all of them.\", \"values\": [[\"0\", \"Off\"], [\"daily\", \"Daily\"], [\"all\", \"All\"]]}\n"
+          " ]},\n"
+          " {\"title\": \"Launcher only (needs game restart)\", \"cheats\": [\n"
+          "  {\"key\": \"YW4_CHEAT_PRIZES\", \"name\": \"Post-game prizes\", \"text\": \"The Crank-a-kai's after-story Yo-kai, souls and items, from the start.\", \"values\": [[\"0\", \"Off\"], [\"1\", \"On\"]]}\n"
+          " ]}\n"
+          "]}\n",
           out);
 }
 

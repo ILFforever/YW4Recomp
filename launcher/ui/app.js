@@ -1573,28 +1573,39 @@ $('settings-back').addEventListener('click', () => { if (inst) showReady(); else
 let cheatsLocked = false;
 async function showCheats() {
   show('cheats');
-  let st = { running: false, cheats: [] };
+  let st = { running: false, list: { text: '', boxes: [], newer: false } };
   try { st = await invoke('game_cheats', { install: inst.install, saves: inst.saves }); } catch (e) { /* none to show */ }
   cheatsLocked = st.running;
-  // a box for each title the game names, in its order, one left, one right
+  // the boxes in the game's order, one left, one right
   const cols = [...document.querySelectorAll('#cheats-boxes .settings-col')];
   cols.forEach((c) => c.replaceChildren());
-  [...new Set(st.cheats.map((c) => c.section))].forEach((title, i) => {
+  st.list.boxes.forEach((b, i) => {
     const box = document.createElement('section'), h = document.createElement('h2');
-    box.className = 'card', h.textContent = title;
-    box.append(h, ...st.cheats.filter((c) => c.section === title).map((c) => cheatRow(c, st.running)));
+    box.className = 'card', h.textContent = b.title;
+    box.append(h);
+    if (b.text) box.append(Object.assign(document.createElement('p'), { className: 'cheats-text', textContent: b.text }));
+    box.append(...b.cheats.map((c) => cheatRow(c, st.running)));
     cols[i % 2].append(box);
   });
+  $('cheats-text').textContent = st.list.newer ? 'This game has cheats that only a newer launcher can show. Update the launcher.' : st.list.text;
+  $('cheats-text').hidden = !$('cheats-text').textContent;
   $('cheats-note').textContent = st.running ? 'The game is running: close it to change these'
     : inst.cheats === false ? 'The Cheats page is off in Settings: no cheat works until it is on' : '';
 }
-// Off and one way on: a switch; more ways: a button for each
+// A number: a slider. Else off and one way on: a switch; up to four choices: a button for each; more: a list
 function cheatRow(c, locked) {
   const row = document.createElement('div'), words = document.createElement('span');
   const name = document.createElement('b'), text = document.createElement('small');
   row.className = 'switch-row';
   name.textContent = c.name, text.textContent = c.text;
   words.append(name, text);
+  if (c.note) words.append(Object.assign(document.createElement('small'), { textContent: c.note }));
+  if (!c.known) {  // something a later game brought
+    row.classList.add('off-limits');
+    words.append(Object.assign(document.createElement('small'), { textContent: 'Update the launcher to change this here.' }));
+    row.append(words);
+    return row;
+  }
   const set = async (value) => {
     try { await invoke('set_game_cheat', { install: inst.install, saves: inst.saves, key: c.key, value }); c.value = value; draw(); }
     catch (e) { popup('Cheats', String(e)); showCheats(); }
@@ -1606,10 +1617,27 @@ function cheatRow(c, locked) {
     return b;
   };
   let draw, control;
-  if (c.values.length === 2) {
+  if (c.kind === 'slider') {
+    const said = document.createElement('output'), range = document.createElement('input');
+    const names = new Map(c.values.map(([v, label]) => [Number(v), label]));
+    const show = (v) => { said.textContent = names.get(v) ?? c.before + v + c.after; range.setAttribute('aria-valuetext', said.textContent); };
+    control = document.createElement('span'), control.className = 'cheat-slider';
+    range.type = 'range', range.min = c.from, range.max = c.to, range.step = c.step, range.disabled = locked;
+    range.setAttribute('aria-label', c.name);
+    draw = () => { range.value = c.value; show(Number(c.value)); };
+    range.addEventListener('input', () => show(Number(range.value)));
+    range.addEventListener('change', () => set(range.value));  // once let go, not at every step
+    control.append(range, said);
+  } else if (c.values.length === 2) {
     control = button('switch', c.name, 'toggle');
     draw = () => setToggle(control, c.value !== c.values[0][0]);
     control.addEventListener('click', () => set(c.values[c.value === c.values[0][0] ? 1 : 0][0]));
+  } else if (c.values.length > 4) {
+    control = document.createElement('select');
+    control.className = 'cheat-list', control.disabled = locked, control.setAttribute('aria-label', c.name);
+    control.append(...c.values.map(([value, label]) => new Option(label, value)));
+    draw = () => { control.value = c.value; };
+    control.addEventListener('change', () => set(control.value));
   } else {
     control = document.createElement('div');
     control.className = 'seg', control.setAttribute('role', 'radiogroup'), control.setAttribute('aria-label', c.name);

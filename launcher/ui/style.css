@@ -652,6 +652,15 @@ dialog p { margin: 0 0 10px; font-size: 14px; overflow-wrap: anywhere; }
 .seg button:hover { color: var(--violet); }
 .seg button[aria-checked="true"] { background: var(--select); color: var(--select-ink); }
 .seg button:disabled { cursor: not-allowed; opacity: .55; }
+.cheats-text { margin: 0; font-size: 13px; color: var(--ink-2); }
+.card > .cheats-text { padding: 10px 16px 0; }
+.cheat-list { flex-shrink: 0; height: 34px; max-width: 45%; padding: 0 10px; border-radius: 10px; border: 1px solid var(--lilac-3);
+  background: var(--lilac-1); color: var(--violet); font: 700 13px/1 var(--display); cursor: pointer; }
+.cheat-list:disabled { cursor: not-allowed; opacity: .55; }
+.switch-row > .cheat-slider { flex: 0 0 45%; display: flex; align-items: center; gap: 10px; }
+.cheat-slider input { flex: 1; min-width: 0; height: 28px; margin: 0; accent-color: var(--select); cursor: pointer; }
+.cheat-slider input:disabled { cursor: not-allowed; opacity: .55; }
+.cheat-slider output { min-width: 42px; text-align: right; font: 700 13px/1 var(--display); color: var(--violet); }
 .set-none { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 26px; }
 .set-none[hidden] { display: none; }
 .set-none b { font: 800 17px/1.2 var(--display); color: var(--violet); }

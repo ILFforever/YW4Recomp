@@ -1160,56 +1160,114 @@ pub fn set_game_full_screen(install: String, saves: String, full: bool) -> Resul
 /// (the lines its Cheats page saves, decision 0074), so the launcher and the game never disagree: the last change
 /// wins. The game says which it has (`yw4 --cheats`, from 2.7.0), so a game update can bring one without a new launcher,
 /// and none shows that the game can't do. Only the lines and values it names may be written here.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Cheat { key: String, section: String,  // the title of its box
-                   name: String, text: String,
-                   values: Vec<(String, String)>,  // what settings.ini takes and its name; the first is off
-                   value: String }
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Cheat {
+    key: String,
+    name: String,
+    #[serde(default)] text: String,
+    #[serde(default)] note: String,              // a second, smaller line
+    #[serde(default)] kind: String,              // "": one of `values`; "slider": a number; others this launcher doesn't know
+    #[serde(default)] values: Vec<(String, String)>,  // what settings.ini takes and its name; the first is off
+    // a slider: its ends and step, the value it starts at (off), and what stands before and after the number ("x", "%");
+    // `values` may give single numbers a name ("Off")
+    #[serde(default)] from: f64,
+    #[serde(default)] to: f64,
+    #[serde(default)] step: f64,
+    #[serde(default)] off: f64,
+    #[serde(default)] before: String,
+    #[serde(default)] after: String,
+    #[serde(default, skip_deserializing)] value: String,
+    #[serde(default, skip_deserializing)] known: bool,  // false: the page says that it needs a newer launcher
+}
+
+impl Cheat {
+    /// May settings.ini take this for it?
+    fn takes(&self, v: &str) -> bool {
+        if self.kind.is_empty() { return self.values.iter().any(|(x, _)| x == v); }
+        let plain = !v.is_empty() && v.len() < 16 && v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-');
+        plain && v.parse::<f64>().map_or(false, |n| n >= self.from && n <= self.to && {
+            let steps = (n - self.from) / self.step;
+            (steps - steps.round()).abs() < 1e-6
+        })
+    }
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct CheatBox { title: String, text: String, cheats: Vec<Cheat> }
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct CheatList { text: String, boxes: Vec<CheatBox>, newer: bool }  // newer: the whole list needs a newer launcher
 
 #[derive(Serialize)]
-pub struct GameCheats { running: bool, cheats: Vec<Cheat> }
+pub struct GameCheats { running: bool, list: CheatList }
 
 /// What games before 2.7.0 have, as they would say it.
-const OLD_CHEATS: &str = "cheat\tYW4_CHEAT_CRANK\tToggleable in game\tUnlimited Crank-a-kai\tCranks never run out, so crank away!\t0=Off\t1=On\n\
-    cheat\tYW4_CHEAT_COINS\tToggleable in game\tUnlimited coins\tCranking never uses up a coin.\t0=Off\t1=On\n\
-    cheat\tYW4_CHEAT_PRIZES\tLauncher only (needs game restart)\tPost-game prizes\tThe Crank-a-kai's after-story Yo-kai, souls and items, from the start.\t0=Off\t1=On\n";
+const OLD_CHEATS: &str = r#"{"format": 1, "boxes": [
+ {"title": "Toggleable in game", "cheats": [
+  {"key": "YW4_CHEAT_CRANK", "name": "Unlimited Crank-a-kai", "text": "Cranks never run out, so crank away!", "values": [["0", "Off"], ["1", "On"]]},
+  {"key": "YW4_CHEAT_COINS", "name": "Unlimited coins", "text": "Cranking never uses up a coin.", "values": [["0", "Off"], ["1", "On"]]}
+ ]},
+ {"title": "Launcher only (needs game restart)", "cheats": [
+  {"key": "YW4_CHEAT_PRIZES", "name": "Post-game prizes", "text": "The Crank-a-kai's after-story Yo-kai, souls and items, from the start.", "values": [["0", "Off"], ["1", "On"]]}
+ ]}
+]}"#;
 
-/// `yw4 --cheats`' lines: "cheat", the key, its box's title, the name, the text, then value=name for each choice.
-fn cheats_from(out: &str) -> Vec<Cheat> {
+/// `yw4 --cheats`' JSON (runtime/src/cheats.c cheats_print says what is in it). A newer game may say more than this
+/// launcher knows: fields it doesn't know are passed over, and an entry that can't be read takes no other with it.
+fn cheats_from(out: &str) -> Option<CheatList> {
     let word = |s: &str, ok: fn(char) -> bool| !s.is_empty() && s.chars().all(ok);
-    out.lines().filter_map(|line| {
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 7 || f[0] != "cheat" { return None; }
-        let key = f[1].strip_prefix("YW4_CHEAT_")?;
-        if !word(key, |c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') { return None; }
-        let values: Vec<(String, String)> = f[5..].iter().filter_map(|v| v.split_once('='))
-            .filter(|(v, _)| word(v, |c| c.is_ascii_lowercase() || c.is_ascii_digit())).map(|(v, n)| (v.into(), n.into())).collect();
-        if values.len() < 2 { return None; }
-        Some(Cheat { key: f[1].into(), section: f[2].into(), name: f[3].into(), text: f[4].into(), value: values[0].0.clone(), values })
-    }).collect()
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    let j: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    if j["format"].as_u64()? != 1 { return Some(CheatList { newer: true, ..Default::default() }); }
+    let boxes = j["boxes"].as_array()?.iter().map(|b| CheatBox {
+        title: text(&b["title"]), text: text(&b["text"]),
+        cheats: b["cheats"].as_array().into_iter().flatten().filter_map(|c| {
+            let mut c: Cheat = match c["kind"].as_str() {
+                None | Some("") | Some("slider") => serde_json::from_value(c.clone()).ok()?,
+                // not ours to read: its name and what it does are enough
+                Some(k) => serde_json::from_value(serde_json::json!({ "key": text(&c["key"]), "name": text(&c["name"]), "text": text(&c["text"]), "kind": k })).ok()?,
+            };
+            if c.name.is_empty() { return None; }
+            if c.kind.is_empty() || c.kind == "slider" {
+                // a line of settings.ini: nothing that could end it or be another setting
+                let key = c.key.strip_prefix("YW4_CHEAT_")?;
+                if !word(key, |c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') { return None; }
+                if c.kind.is_empty() {
+                    if c.values.len() < 2 || !c.values.iter().all(|(v, _)| word(v, |c| c.is_ascii_alphanumeric() || "._-".contains(c))) { return None; }
+                    c.value = c.values[0].0.clone();
+                } else {
+                    c.value = c.off.to_string();
+                    if !(c.step > 0.0 && c.from < c.to && (c.to - c.from) / c.step <= 1000.0 && c.takes(&c.value)) { return None; }
+                }
+                c.known = true;
+            }
+            Some(c)
+        }).collect(),
+    }).filter(|b: &CheatBox| !b.cheats.is_empty()).collect();
+    Some(CheatList { text: text(&j["text"]), boxes, newer: false })
 }
 
 /// The installed game's cheats; asked once for each yw4 (the page looks every 2 s).
-fn cheats_of(exe: &Path) -> Vec<Cheat> {
-    static KNOWN: std::sync::Mutex<Option<(PathBuf, Option<std::time::SystemTime>, Vec<Cheat>)>> = std::sync::Mutex::new(None);
+fn cheats_of(exe: &Path) -> CheatList {
+    static KNOWN: std::sync::Mutex<Option<(PathBuf, Option<std::time::SystemTime>, CheatList)>> = std::sync::Mutex::new(None);
     let made = exe.metadata().and_then(|m| m.modified()).ok();
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((e, m, c)) = &*known { if e == exe && *m == made { return c.clone(); } }
     // an older yw4 takes an unknown flag for a start: its version first
     let new = ask_game(exe, "--version").and_then(|v| crate::update::built_version(&v)).map_or(false, |v| v >= (2, 7, 0));
-    let list = Some(new).filter(|n| *n).and_then(|_| ask_game(exe, "--cheats")).map(|o| cheats_from(&o))
-        .filter(|l| !l.is_empty()).unwrap_or_else(|| cheats_from(OLD_CHEATS));
+    let list = Some(new).filter(|n| *n).and_then(|_| ask_game(exe, "--cheats")).and_then(|o| cheats_from(&o))
+        .or_else(|| cheats_from(OLD_CHEATS)).unwrap_or_default();
     *known = Some((exe.to_path_buf(), made, list.clone()));
     list
 }
 
-fn with_values(mut cheats: Vec<Cheat>, ini: &str) -> Vec<Cheat> {
-    for c in &mut cheats {
+fn with_values(mut list: CheatList, ini: &str) -> CheatList {
+    for c in list.boxes.iter_mut().flat_map(|b| &mut b.cheats) {
         let prefix = format!("{}=", c.key);
         let set = ini.lines().rev().find_map(|l| l.trim().strip_prefix(&prefix));
-        if let Some((v, _)) = c.values.iter().find(|(v, _)| Some(v.as_str()) == set) { c.value = v.clone(); }
+        if let Some(v) = set.filter(|v| c.known && c.takes(v)) { c.value = v.to_string(); }
     }
-    cheats
+    list
 }
 
 /// Whether the game is running (the page locks its switches then: the game rewrites the file as it plays), and its
@@ -1219,18 +1277,21 @@ pub async fn game_cheats(install: String, saves: String) -> Result<GameCheats, S
     tauri::async_runtime::spawn_blocking(move || {
         let (_, ini) = saves_place(Path::new(&install), &saves);
         let text = std::fs::read_to_string(ini).unwrap_or_default();
-        GameCheats { running: game_running(), cheats: with_values(cheats_of(&exe(&install)), &text) }
+        GameCheats { running: game_running(), list: with_values(cheats_of(&exe(&install)), &text) }
     }).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn set_game_cheat(install: String, saves: String, key: String, value: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !cheats_of(&exe(&install)).iter().any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value)) {
+        if !cheats_of(&exe(&install)).boxes.iter().flat_map(|b| &b.cheats).any(|c| c.known && c.key == key && c.takes(&value)) {
             return Err(format!("{key}={value} is not a cheat of this game"));
         }
         if game_running() { return Err("Close the game first.".into()); }
         let (_, ini) = saves_place(Path::new(&install), &saves);
+        // one at a time: two quick changes would each write the file without the other's
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let old = std::fs::read_to_string(&ini).unwrap_or_default();
         let prefix = format!("{key}=");
         let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with(&prefix)).map(String::from).collect();
@@ -1596,15 +1657,26 @@ mod tests {
 
     #[test]
     fn test_cheats_from() {
-        let out = "cheat\tYW4_CHEAT_ARKS\tlive\tUnlimited Arks\tText.\t0=Off\tdaily=Daily\tall=All\nnoise\n\
-            cheat\tPATH\tlive\tBad\tx\t0=Off\t1=On\ncheat\tYW4_CHEAT_X\tlive\tBad\tx\t0=Off\tA\u{a}B=On\n\
-            cheat\tYW4_CHEAT_PRIZES\trestart\tPrizes\tx\t0=Off\t1=On\tnew=a field\n";
-        let c = cheats_from(out);
-        assert_eq!(c.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["YW4_CHEAT_ARKS", "YW4_CHEAT_PRIZES"]);
-        assert!(c[0].section == "live" && c[1].section == "restart" && c[0].value == "0" && c[0].values.len() == 3);
-        let c = with_values(c, "YW4_CHEAT_ARKS=daily\nYW4_CHEAT_PRIZES=9\n");
-        assert_eq!((c[0].value.as_str(), c[1].value.as_str()), ("daily", "0"));
-        assert_eq!(cheats_from(OLD_CHEATS).len(), 3);
+        // what a later game might say: fields, a kind and an entry this launcher doesn't know
+        let l = cheats_from(r#"{"format": 1, "later": [1], "text": "All of it", "boxes": [{"title": "A", "picture": "x", "cheats": [
+            {"key": "YW4_CHEAT_ARKS", "name": "Arks", "values": [["0", "Off"], ["daily", "Daily"], ["1.5", "All"]], "colour": "red"},
+            {"key": "PATH", "name": "Bad", "values": [["0", "Off"], ["1", "On"]]},
+            {"key": "YW4_CHEAT_X", "name": "Bad", "values": [["0", "Off"], ["1\\nYW4_MODS=x", "On"]]},
+            {"key": "YW4_CHEAT_Y", "name": "Bad", "values": 7},
+            {"key": "YW4_CHEAT_EXP", "name": "EXP", "kind": "wheel", "values": {"from": 1}},
+            {"key": "YW4_CHEAT_SPEED", "name": "Speed", "kind": "slider", "from": 0.5, "to": 4, "step": 0.1, "off": 1, "before": "x", "values": [["1", "Off"]]},
+            {"key": "YW4_CHEAT_Z", "name": "Bad", "kind": "slider", "from": 1, "to": 0, "step": 1}]},
+            {"title": "Empty", "cheats": []}]}"#).unwrap();
+        assert!(!l.newer && l.text == "All of it" && l.boxes.len() == 1);
+        let c = &l.boxes[0].cheats;
+        assert_eq!(c.iter().map(|c| (c.name.as_str(), c.known, c.value.as_str())).collect::<Vec<_>>(), [("Arks", true, "0"), ("EXP", false, ""), ("Speed", true, "1")]);
+        assert!(c[2].takes("2.3") && c[2].takes("4") && !c[2].takes("4.1") && !c[2].takes("2.35") && !c[2].takes("1\nX=1") && !c[2].takes("NaN"));
+        let value = |ini: &str| with_values(l.clone(), ini).boxes[0].cheats[0].value.clone();
+        assert_eq!((value("YW4_CHEAT_ARKS=daily\n").as_str(), value("YW4_CHEAT_ARKS=other\n").as_str()), ("daily", "0"));
+        assert!(cheats_from(r#"{"format": 2, "pages": []}"#).unwrap().newer);
+        assert!(cheats_from("not json").is_none() && cheats_from("{}").is_none());
+        let old = cheats_from(OLD_CHEATS).unwrap();
+        assert_eq!(old.boxes.iter().map(|b| b.cheats.iter().filter(|c| c.known).count()).collect::<Vec<_>>(), [2, 1]);
     }
 
     #[test]
