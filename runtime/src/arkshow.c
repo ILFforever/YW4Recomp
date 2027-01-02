@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_timer.h>
 
 #include "arkfiles.h"
@@ -31,17 +32,14 @@ static ArkBook book;
 static uint32_t changes;
 
 /* A page waiting to go to the card */
-typedef struct {
-    uint8_t *px;
-    int w, h;
-} Waiting;
-static Waiting waiting[BOOK_TEX];
-static uint8_t want[BOOK_TEX];       /* pages the painter should draw: 1 when it has time, 2 now */
+static Bc7Picture waiting[BOOK_TEX];
+static uint8_t want[BOOK_TEX];       /* pages the painter should draw */
 static uint32_t asked[BOOK_TEX];     /* goes up with each change, so an outdated drawing isn't shown */
-static float scale = 1.6f;           /* pixels a unit in this window */
+static float scale;                  /* pixels a unit in this window; 0: not known yet, nothing is drawn until then */
 static struct { uint8_t *px; int w, h; } tab_px[TABS];
 static int painter;                  /* 1: the thread runs */
 static int uploaded[BOOK_TEX];       /* pictures the card has */
+static int loaded, rest;             /* the made pages were taken; the painter should give back the pictures' files */
 
 uint32_t arkshow_changes(void) { return __atomic_load_n(&changes, __ATOMIC_ACQUIRE); }
 static void changed(void) { __atomic_add_fetch(&changes, 1, __ATOMIC_RELEASE); }
@@ -71,25 +69,34 @@ uint32_t arkbook_print(const ArkBook *b) {
     return h;
 }
 
-static int take_made_pages(const ArkBook *b) {
+static const char *made_path(void) {
     const char *path = getenv("YW4_ARK_BOOK");
-    FILE *f = fopen(path && *path ? path : "work/arkbook/pages.bin", "rb");
+    return path && *path ? path : "work/arkbook/pages.bin";
+}
+static int take_made_pages(const ArkBook *b) {
+    FILE *f = fopen(made_path(), "rb");
     uint32_t head[5];
     if (!f) return 0;
-    int got = 0;
+    int got = 0, half = scale <= 0.92f;  /* a small window: their half size is all it can show, a quarter of the memory */
     if (fread(head, sizeof head, 1, f) == 1 && head[0] == ARKBOOK_MAGIC && head[1] == ARKBOOK_FORMAT && head[4] == arkbook_print(b))
         for (uint32_t i = 0; i < head[2]; i++) {
-            uint32_t at[3];
-            if (fread(at, sizeof at, 1, f) != 1 || at[0] >= BOOK_TEX || !at[1] || !at[2] || at[1] > 4096 || at[2] > 4096) break;
-            size_t n = (size_t)at[1] * at[2] * 4;
-            uint8_t *px = malloc(n);
-            if (!px || fread(px, 1, n, f) != n) {
-                free(px);
+            uint32_t at[4];
+            if (fread(at, sizeof at, 1, f) != 1 || at[0] >= BOOK_TEX || at[1] > 4096 || at[2] > 4096 || !at[3] || at[3] > 5 ||
+                !(at[1] >> (at[3] - 1)) || !(at[2] >> (at[3] - 1))) break;
+            Bc7Picture p = {.w = at[1], .h = at[2], .levels = at[3]};
+            if (half && p.levels > 1) {
+                if (fseek(f, (long)bc7_size(p.w, p.h), SEEK_CUR)) break;
+                p.w >>= 1, p.h >>= 1, p.levels--;
+            }
+            size_t n = bc7_picture_size(p.w, p.h, p.levels);
+            p.data = malloc(n);
+            if (!p.data || fread(p.data, 1, n, f) != n) {
+                free(p.data);
                 break;
             }
             host_lock(&lock);
-            free(waiting[at[0]].px);
-            waiting[at[0]] = (Waiting){px, (int)at[1], (int)at[2]};
+            if (waiting[at[0]].data || uploaded[at[0]]) free(p.data);  /* drawn meanwhile, for this window */
+            else waiting[at[0]] = p;
             host_unlock(&lock);
             got++;
         }
@@ -102,70 +109,99 @@ static uint8_t *canvas(UiCanvas *c, int w, int h, float s) {
     return c->px = calloc((size_t)c->w * (size_t)c->h, 4);
 }
 
+/* Draws one of the pages asked for; 0: there is none */
+static int paint_one(void) {
+    static ArkBook b;  /* this thread's copy */
+    int n = -1, entry = -1;
+    host_lock(&lock);
+    for (int i = 0; i < BOOK_TEX && n < 0; i++)
+        if (want[i]) n = i;
+    if (n < 0) return host_unlock(&lock), 0;
+    want[n] = 0, b = book;
+    uint32_t ask = asked[n];
+    float s = scale;
+    if (n < 2 * b.nspreads && n & 1) entry = b.spread[n / 2].first + st.place[n / 2];
+    host_unlock(&lock);
+    UiCanvas c;
+    int cover = n >= BOOK_COVER && n != BOOK_BLANK;
+    if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) return 1;
+    if (n == BOOK_COVER) arkbook_draw_cover(&c);
+    else if (n == BOOK_LINING) arkbook_draw_lining(&c);
+    else if (n == BOOK_BOARD) arkbook_draw_board(&c);
+    else if (n == BOOK_BLANK || n & 1) arkbook_draw_right(&c, &b, n == BOOK_BLANK ? -1 : entry);
+    else arkbook_draw_left(&c, &b, n / 2, -1);
+    Bc7Picture p = bc7_picture(c.px, (uint32_t)c.w, (uint32_t)c.h);
+    free(c.px);
+    host_lock(&lock);
+    if (p.data && (ask == asked[n] || !waiting[n].data)) {
+        free(waiting[n].data);
+        waiting[n] = p, p.data = NULL;
+    }
+    host_unlock(&lock);
+    free(p.data);
+    return 1;
+}
+static void paint_asked(void) {
+    while (paint_one()) {}
+}
+
 static void paint(void *arg) {
     (void)arg;
-    static ArkBook b;  /* this thread's copy */
-    host_lock(&lock);
-    b = book;
-    host_unlock(&lock);
-    uint64_t t0 = now_ms();
-    int made = take_made_pages(&b);
-    if (!made) {
-        host_lock(&lock);
-        for (int i = 0; i < 2 * b.nspreads; i++)
-            if (!want[i]) want[i] = 1;
-        want[BOOK_COVER] = want[BOOK_LINING] = want[BOOK_BOARD] = want[BOOK_BLANK] = 2;
-        host_unlock(&lock);
-    }
-    uint64_t t1 = now_ms();
-    arkfiles_open();
-    for (int t = ARKTAB_TRIBE; t < TABS; t++) {
-        UiCanvas c;
-        if (!canvas(&c, TAB_PX, TAB_PX, 1)) continue;
-        arkbook_draw_tab(&c, t, 0, 0, TAB_PX);
-        host_lock(&lock);
-        tab_px[t].w = c.w, tab_px[t].h = c.h;
-        __atomic_store_n(&tab_px[t].px, c.px, __ATOMIC_RELEASE);
-        host_unlock(&lock);
-    }
-    changed();
-    fprintf(stderr, "yw4: ark book: %d made pages in %llu ms, the pictures' files in %llu ms\n", made, (unsigned long long)(t1 - t0),
-            (unsigned long long)(now_ms() - t1));
+    static ArkBook b;
+    int files = 0, make = 0;
     for (;;) {
-        int n = -1, entry = -1, sharp;
-        float s = scale;
-        uint32_t ask = 0;
         host_lock(&lock);
-        while (n < 0) {
-            for (int p = 2; p >= 1 && n < 0; p--)
-                for (int i = 0; i < BOOK_TEX && n < 0; i++)
-                    if (want[i] == p) n = i;
-            if (n < 0) host_cond_wait(&wake, &lock, -1);
+        int any = 0, take, back;
+        for (;;) {
+            for (int i = 0; i < BOOK_TEX; i++) any |= want[i];
+            take = st.on && !loaded, back = rest;
+            if (scale > 0 && (any || take || back || make)) break;
+            host_cond_wait(&wake, &lock, -1);
         }
-        sharp = want[n] == 2, want[n] = 0, ask = asked[n], b = book;
-        if (n < 2 * b.nspreads && n & 1) entry = b.spread[n / 2].first + st.place[n / 2];
-        s = sharp ? scale : fminf(scale, 1.6f);
+        rest = 0;
+        if (take) loaded = 1, b = book;
         host_unlock(&lock);
-        UiCanvas c;
-        int cover = n >= BOOK_COVER && n != BOOK_BLANK;
-        if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) continue;
-        if (n == BOOK_COVER) arkbook_draw_cover(&c);
-        else if (n == BOOK_LINING) arkbook_draw_lining(&c);
-        else if (n == BOOK_BOARD) arkbook_draw_board(&c);
-        else if (n == BOOK_BLANK || n & 1) arkbook_draw_right(&c, &b, n == BOOK_BLANK ? -1 : entry);
-        else arkbook_draw_left(&c, &b, n / 2, -1);
-        host_lock(&lock);
-        if (ask == asked[n] || !waiting[n].px) {
-            free(waiting[n].px);
-            waiting[n] = (Waiting){c.px, c.w, c.h}, c.px = NULL;
+        if (back && !take) {
+            arkfiles_done(), files = make = 0;
+            continue;
         }
-        host_unlock(&lock);
-        free(c.px);
+        if (take) {
+            uint64_t t0 = now_ms();
+            int made = take_made_pages(&b);
+            if (!made) {  /* none, or of other mods: the cover first, then what is open, then all of them into the file */
+                host_lock(&lock);
+                want[BOOK_COVER] = want[BOOK_LINING] = want[BOOK_BOARD] = want[BOOK_BLANK] = 1;
+                host_unlock(&lock);
+                make = 1;
+            }
+            fprintf(stderr, "yw4: ark book: %d made pages in %llu ms\n", made, (unsigned long long)(now_ms() - t0));
+        }
+        if (!files) {
+            uint64_t t0 = now_ms();
+            arkfiles_open(), files = 1;
+            for (int t = ARKTAB_TRIBE; t < TABS; t++) {  /* once, kept */
+                UiCanvas c;
+                if (tab_px[t].px || !canvas(&c, TAB_PX, TAB_PX, 1)) continue;
+                arkbook_draw_tab(&c, t, 0, 0, TAB_PX);
+                tab_px[t].w = c.w, tab_px[t].h = c.h;
+                __atomic_store_n(&tab_px[t].px, c.px, __ATOMIC_RELEASE);
+            }
+            changed();
+            fprintf(stderr, "yw4: ark book: the pictures' files in %llu ms\n", (unsigned long long)(now_ms() - t0));
+        }
+        paint_asked();
+        if (make) {
+            uint64_t t0 = now_ms();
+            make = 0;
+            SDL_CreateDirectory("work/arkbook");
+            if (!arkbook_save(&b, made_path(), paint_asked))
+                fprintf(stderr, "yw4: ark book: the pages made for these mods in %llu ms: %d\n", (unsigned long long)(now_ms() - t0), take_made_pages(&b));
+        }
     }
 }
 
 static void ask_for(int n) {  /* under lock */
-    want[n] = 2, asked[n]++;
+    want[n] = 1, asked[n]++;
     host_cond_signal(&wake);
 }
 static void ask_spread(int i) { ask_for(2 * i + 1), ask_for(2 * i); }
@@ -188,7 +224,8 @@ static void fill(void) {  /* the list again: what was used since */
     arkbook_fill(&book), st.list = c;
     if (arkbook_print(&book) == was) return;
     memset(st.place, 0, sizeof st.place), st.from = st.to = 0;
-    for (int i = 0; painter && i < 2 * book.nspreads; i++) want[i] = 1, asked[i]++, uploaded[i] = 0;  /* other Arks than the pages drawn so far */
+    for (int i = 0; painter && i < BOOK_TEX; i++) asked[i]++, uploaded[i] = 0, free(waiting[i].data), waiting[i].data = NULL;
+    loaded = 0;  /* other Arks than the pages are of */
 }
 
 void arkshow_open(void) {
@@ -197,7 +234,7 @@ void arkshow_open(void) {
     if (book.nspreads) {
         st.on = 1, st.closing = st.shut = 0, st.send = 0, st.since = now_ms(), st.from = st.to;
         if (!painter) painter = !host_thread_start(paint, NULL, 1u << 20);
-        ask_spread(st.to);
+        ask_spread(st.to), rest = 0;
     }
     host_unlock(&lock);
     changed();
@@ -314,7 +351,25 @@ int arkshow_tab_picture(const UiCanvas *c, int tab, float x, float y, float size
 
 /* ---- the present's side */
 
+static uint64_t last_shown;  /* present thread; 0: nothing to give back */
+
+void arkshow_rest(void) {
+    if (!last_shown || now_ms() - last_shown < 20000) return;
+    host_lock(&lock);
+    if (!st.on) {
+        size_t bytes = book3d_release();
+        last_shown = 0;
+        for (int i = 0; i < BOOK_TEX; i++) want[i] = 0, asked[i]++, uploaded[i] = 0, free(waiting[i].data), waiting[i].data = NULL;
+        for (int i = 0; i < ARKBOOK_SPREADS; i++) st.place[i] = i == st.to ? st.place[i] : 0;  /* as the made pages show them */
+        loaded = 0, rest = 1;
+        host_cond_signal(&wake);
+        fprintf(stderr, "yw4: ark book: put away, %.1f MB of pictures\n", (double)bytes / 1e6);
+    }
+    host_unlock(&lock);
+}
+
 void arkshow_upload(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
+    last_shown = now_ms();
     float s, x, y;
     arkshow_fit((float)w, (float)h, &s, &x, &y);
     if (s > 4) s = 4;
@@ -333,14 +388,14 @@ void arkshow_upload(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
     }
     uint64_t now = now_ms();
     int moving = st.on && !still(now) && openness(now) > 0.02f;
-    size_t budget = 6u << 20;  /* bytes a frame: a page, or two small ones, about 2 ms */
+    size_t budget = 3u << 20;  /* bytes a frame: two pages, or eight small ones */
     for (int i = 0; i < n && budget; i++) {
-        Waiting *p = &waiting[order[i]];
-        if (!p->px || (moving && uploaded[order[i]])) continue;  /* a better drawing of a page waits until nothing moves */
-        if (!book3d_picture(cmd, order[i], p->px, (uint32_t)p->w, (uint32_t)p->h)) uploaded[order[i]] = 1;
-        size_t bytes = (size_t)p->w * (size_t)p->h * 4;
+        Bc7Picture *p = &waiting[order[i]];
+        if (!p->data || (moving && uploaded[order[i]])) continue;  /* a better drawing of a page waits until nothing moves */
+        if (!book3d_picture(cmd, order[i], p)) uploaded[order[i]] = 1;
+        size_t bytes = bc7_picture_size(p->w, p->h, p->levels);
         budget = bytes < budget ? budget - bytes : 0;
-        free(p->px), p->px = NULL;
+        free(p->data), p->data = NULL;
     }
     host_unlock(&lock);
 }

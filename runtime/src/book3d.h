@@ -7,6 +7,7 @@
  * Measures are the design's: a 1600 x 675 page (Ark Book mock-up), its spine at x 834. book3d_draw fits it to any size. */
 #ifndef YW4_BOOK3D_H
 #define YW4_BOOK3D_H
+#include "bc7.h"
 #include "vk.h"
 
 enum { BOOK_SPREADS = 16 };                     /* at most this many pairs of pages */
@@ -21,9 +22,11 @@ typedef struct {
     float ring[4];    /* a ring on the left page: x, y, w, h from its corner; w 0: none */
 } BookPose;
 
-/* Puts an RGBA picture (premultiplied) on the card as picture `n`, with smaller copies of itself for when it is seen at an
- * angle; the one that was there goes. Records into cmd, outside a rendering, when no earlier frame is still being drawn. */
-int book3d_picture(VkCommandBuffer cmd, int n, const uint8_t *rgba, uint32_t w, uint32_t h);
+/* Puts a picture (premultiplied) on the card as picture `n`, its smaller copies for when it is seen at an angle; the one that
+ * was there goes. Records into cmd, outside a rendering, when no earlier frame is still being drawn. */
+int book3d_picture(VkCommandBuffer cmd, int n, const Bc7Picture *p);
+/* All of them off the card again; also when no earlier frame is still being drawn. Returns how many bytes they took there. */
+size_t book3d_release(void);
 float book3d_turn_ms(int from, int to);
 /* Draws into an open rendering of `format`, into its part at (x, y) of w x h pixels, blended over what is there. frame: counts up,
  * a frame still in flight keeps its points. Returns the number of points used, -1 on an error. */

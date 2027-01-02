@@ -1,9 +1,9 @@
 /* Measures the Ark Book's drawing (runtime/src/book3d.c) without the game: every graphics card, an offscreen picture of the
  * given size, the card's own clock. Usage: book_bench <folder> <w> <h> <card number> [<scene>:<frame to save>...]
- * The folder holds the pages as <n>.rgba (u32 w, u32 h, then the pixels, premultiplied; numbers as in book3d.h) and the two
+ * The folder holds the made pages (pages.bin, arkbook.h; half their size for a small w, as in the game) and the two
  * shaders (book.vert.spv, book.frag.spv), and gets the saved frames (.raw). Windows; build with the runtime's compiler:
  *   clang -std=gnu11 -O2 -Iruntime/src -Iruntime/include -Iwork/recomp -Ithird_party/vulkan/include \
- *         tools/dev/book_bench.c runtime/src/book3d.c -o book_bench.exe
+ *         tools/dev/book_bench.c runtime/src/book3d.c runtime/src/bc7.c -o book_bench.exe
  * BOOK_VALIDATE=1 asks for Vulkan's own checks (they need its SDK). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                                             .dynamicRendering = VK_TRUE};
     VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f13,
-                                    .features.samplerAnisotropy = VK_TRUE};
+                                    .features = {.samplerAnisotropy = VK_TRUE, .textureCompressionBC = VK_TRUE}};
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1,
                               .pQueueCreateInfos = &qci};
     CHECK(vkCreateDevice(vk.gpu, &dci, NULL, &vk.device));
@@ -140,16 +140,21 @@ int main(int argc, char **argv) {
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
     CHECK(vkBeginCommandBuffer(cmd, &bi));
     double t0 = ms(), bytes = 0;
-    for (int i = 0; i < BOOK_TEX; i++) {
-        char path[512];
-        size_t len;
-        snprintf(path, sizeof path, "%s/%d.rgba", dir, i);
-        uint32_t *p = file(path, &len);
-        if (!p) continue;
-        if (book3d_picture(cmd, i, (uint8_t *)(p + 2), p[0], p[1])) return printf("picture %d\n", i), 1;
-        bytes += p[0] * (double)p[1] * 4 * 4 / 3;
-        free(p);
+    char path[512];
+    size_t len;
+    snprintf(path, sizeof path, "%s/pages.bin", dir);
+    uint8_t *pages = file(path, &len), *at = pages + 20;
+    if (!pages) return printf("no %s\n", path), 1;
+    for (uint32_t i = 0; i < ((uint32_t *)(void *)pages)[2]; i++) {
+        uint32_t head[4];
+        memcpy(head, at, sizeof head);
+        Bc7Picture p = {at + sizeof head, head[1], head[2], head[3]};
+        at = p.data + bc7_picture_size(p.w, p.h, p.levels);
+        if ((float)W / 1600 <= 0.92f && p.levels > 1) p.data += bc7_size(p.w, p.h), p.w >>= 1, p.h >>= 1, p.levels--;
+        if (book3d_picture(cmd, (int)head[0], &p)) return printf("picture %u\n", head[0]), 1;
+        bytes += (double)bc7_picture_size(p.w, p.h, p.levels);
     }
+    free(pages);
     CHECK(vkEndCommandBuffer(cmd));
     CHECK(vkQueueSubmit(vk.queue, 1, &si, fence));
     vkWaitForFences(vk.device, 1, &fence, VK_TRUE, UINT64_MAX), vkResetFences(vk.device, 1, &fence);
@@ -157,7 +162,7 @@ int main(int argc, char **argv) {
 
     struct { const char *name; BookPose a; float len; } scene[] = {
         {"open and still", {3, 3, 0, 1, {22, 69, 139, 113}}, 0}, {"one page", {3, 4, 0, 1, {0}}, 0}, {"opening", {3, 3, 0, 0, {0}}, 2300},
-        {"every page", {0, 10, 0, 1, {0}}, 0}, {"every page back", {10, 0, 0, 1, {0}}, 0}};
+        {"every page", {0, 8, 0, 1, {0}}, 0}, {"every page back", {8, 0, 0, 1, {0}}, 0}};
     for (int s = 0; s < 5; s++) {
         float len = scene[s].len ? scene[s].len : book3d_turn_ms(scene[s].a.from, scene[s].a.to);
         int frames = len ? (int)(len * 0.06f) + 1 : 120, points = 0;

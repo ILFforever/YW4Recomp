@@ -14,7 +14,7 @@ static const float EYE_PAGE = 13000, EYE_BOARD = 4800;  /* how far we look from:
 
 typedef struct { float pos[4], uv[4], tint[4]; } Vertex;
 typedef struct { int first, count, a, b, plain, feather; } Draw;
-typedef struct { VkImage image; VkDeviceMemory mem; VkImageView view; } Picture;
+typedef struct { VkImage image; VkDeviceMemory mem; VkImageView view; size_t bytes; } Picture;
 
 static struct {
     Picture pic[BOOK_TEX];
@@ -60,68 +60,77 @@ static int buffer_make(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer *bu
     return vkMapMemory(vk.device, *mem, 0, VK_WHOLE_SIZE, 0, ptr) == VK_SUCCESS ? 0 : -1;
 }
 
-static void level_barrier(VkCommandBuffer cmd, VkImage image, uint32_t level, uint32_t n, VkImageLayout from, VkImageLayout to,
-                          VkAccessFlags src, VkAccessFlags dst) {
+static void level_barrier(VkCommandBuffer cmd, VkImage image, uint32_t n, VkImageLayout from, VkImageLayout to, VkAccessFlags src,
+                          VkAccessFlags dst) {
     VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = src, .dstAccessMask = dst,
                               .oldLayout = from, .newLayout = to, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                               .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = image,
-                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, n, 0, 1}};
+                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, n, 0, 1}};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1,
                          &b);
 }
 
-int book3d_picture(VkCommandBuffer cmd, int n, const uint8_t *rgba, uint32_t w, uint32_t h) {
+static void picture_free(int n) {
+    Picture *p = &bk.pic[n];
+    vkDestroyImageView(vk.device, p->view, NULL), vkDestroyImage(vk.device, p->image, NULL), vkFreeMemory(vk.device, p->mem, NULL);
+    *p = (Picture){0};
+}
+static void sets_free(void) {  /* they name pictures: made again as they are needed */
+    if (bk.pool) vkResetDescriptorPool(vk.device, bk.pool, 0);
+    bk.nsets = 0;
+}
+
+int book3d_picture(VkCommandBuffer cmd, int n, const Bc7Picture *from) {
     if (n < 0 || n >= BOOK_TEX || bk.nstaging == 2 * BOOK_TEX) return -1;
     void *ptr;
-    VkDeviceSize size = (VkDeviceSize)w * h * 4;
+    VkDeviceSize size = bc7_picture_size(from->w, from->h, from->levels);
     if (buffer_make(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &bk.staging[bk.nstaging].buf, &bk.staging[bk.nstaging].mem, &ptr))
         return -1;
-    memcpy(ptr, rgba, size);
+    memcpy(ptr, from->data, size);
     bk.staging[bk.nstaging].age = 0;
-    VkBuffer from = bk.staging[bk.nstaging++].buf;
-    if (bk.pic[n].image) {  /* its new drawing: no frame uses the old one any more, the sets that name it are made again */
-        vkDestroyImageView(vk.device, bk.pic[n].view, NULL), vkDestroyImage(vk.device, bk.pic[n].image, NULL);
-        vkFreeMemory(vk.device, bk.pic[n].mem, NULL);
-        bk.pic[n] = (Picture){0};
-        if (bk.pool) vkResetDescriptorPool(vk.device, bk.pool, 0);
-        bk.nsets = 0;
-    }
-    uint32_t levels = 1;
-    while (levels < 5 && (w >> levels) && (h >> levels)) levels++;
-    Picture *p = &bk.pic[n];
+    VkBuffer buf = bk.staging[bk.nstaging++].buf;
+    if (bk.pic[n].image) picture_free(n), sets_free();  /* its new drawing: no frame uses the old one any more */
+    Picture p = {0};
     VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-                             .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {w, h, 1}, .mipLevels = levels, .arrayLayers = 1,
-                             .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-                             .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                      VK_IMAGE_USAGE_SAMPLED_BIT};
-    if (vkCreateImage(vk.device, &ici, NULL, &p->image) != VK_SUCCESS) return -1;
+                             .format = VK_FORMAT_BC7_UNORM_BLOCK, .extent = {from->w, from->h, 1}, .mipLevels = from->levels,
+                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                             .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+    if (vkCreateImage(vk.device, &ici, NULL, &p.image) != VK_SUCCESS) return -1;
     VkMemoryRequirements mr;
-    vkGetImageMemoryRequirements(vk.device, p->image, &mr);
+    vkGetImageMemoryRequirements(vk.device, p.image, &mr);
+    p.bytes = mr.size;
     VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
                                 .memoryTypeIndex = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
-    if (vkAllocateMemory(vk.device, &mai, NULL, &p->mem) != VK_SUCCESS) return -1;
-    vkBindImageMemory(vk.device, p->image, p->mem, 0);
-    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = p->image,
-                                .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
-                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1}};
-    if (vkCreateImageView(vk.device, &vi, NULL, &p->view) != VK_SUCCESS) return -1;
-    level_barrier(cmd, p->image, 0, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
-                  VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
-    vkCmdCopyBufferToImage(cmd, from, p->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    for (uint32_t i = 1; i < levels; i++) {
-        level_barrier(cmd, p->image, i - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                      VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, i - 1, 0, 1}, {{0, 0, 0}, {(int)(w >> (i - 1)), (int)(h >> (i - 1)), 1}},
-                         {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1}, {{0, 0, 0}, {(int)(w >> i), (int)(h >> i), 1}}};
-        vkCmdBlitImage(cmd, p->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, p->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                       &b, VK_FILTER_LINEAR);
-        level_barrier(cmd, p->image, i - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = p.image,
+                                .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ici.format,
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, from->levels, 0, 1}};
+    int bad = vkAllocateMemory(vk.device, &mai, NULL, &p.mem) != VK_SUCCESS || vkBindImageMemory(vk.device, p.image, p.mem, 0) != VK_SUCCESS ||
+              vkCreateImageView(vk.device, &vi, NULL, &p.view) != VK_SUCCESS;
+    bk.pic[n] = p;
+    if (bad) return picture_free(n), -1;
+    VkBufferImageCopy copy[16];
+    VkDeviceSize at = 0;
+    uint32_t levels = from->levels < 16 ? from->levels : 16;
+    for (uint32_t i = 0; i < levels; i++) {
+        uint32_t w = from->w >> i, h = from->h >> i;
+        copy[i] = (VkBufferImageCopy){.bufferOffset = at, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1}, .imageExtent = {w, h, 1}};
+        at += bc7_size(w, h);
     }
-    level_barrier(cmd, p->image, levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    level_barrier(cmd, p.image, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                  VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdCopyBufferToImage(cmd, buf, p.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, copy);
+    level_barrier(cmd, p.image, levels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
     return 0;
+}
+
+size_t book3d_release(void) {
+    size_t bytes = 0;
+    for (int i = 0; i < BOOK_TEX; i++) bytes += bk.pic[i].bytes, picture_free(i);
+    for (int i = 0; i < bk.nstaging; i++) vkDestroyBuffer(vk.device, bk.staging[i].buf, NULL), vkFreeMemory(vk.device, bk.staging[i].mem, NULL);
+    bk.nstaging = 0;
+    sets_free();
+    return bytes;
 }
 
 /* The buffers pictures were copied from go a few frames later */
@@ -210,13 +219,14 @@ static int resources(VkFormat format) {
 static VkDescriptorSet pair(int a, int b) {
     for (int i = 0; i < bk.nsets; i++)
         if (bk.sets[i].a == a && bk.sets[i].b == b) return bk.sets[i].set;
-    if (bk.nsets == (int)(sizeof bk.sets / sizeof *bk.sets) || !bk.pic[a].view || !bk.pic[b].view) return VK_NULL_HANDLE;
+    int pa = bk.pic[a].view ? a : BOOK_BLANK, pb = bk.pic[b].view ? b : BOOK_BLANK;  /* not there yet: empty paper */
+    if (bk.nsets == (int)(sizeof bk.sets / sizeof *bk.sets) || !bk.pic[BOOK_BLANK].view) return VK_NULL_HANDLE;
     VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = bk.pool,
                                        .descriptorSetCount = 1, .pSetLayouts = &bk.dsl};
     VkDescriptorSet set;
     if (vkAllocateDescriptorSets(vk.device, &dai, &set) != VK_SUCCESS) return VK_NULL_HANDLE;
-    VkDescriptorImageInfo ii[2] = {{bk.sampler, bk.pic[a].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                   {bk.sampler, bk.pic[b].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkDescriptorImageInfo ii[2] = {{bk.sampler, bk.pic[pa].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                   {bk.sampler, bk.pic[pb].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
     VkWriteDescriptorSet wr = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .descriptorCount = 2,
                                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ii};
     vkUpdateDescriptorSets(vk.device, 1, &wr, 0, NULL);
@@ -243,7 +253,7 @@ static void point(float x, float y, float z, float eye, float eye_x, float u, fl
 }
 
 static void flat(int pic, float x, float y, float w, float h, int feather) {
-    begin(pic, pic, 0, feather);
+    begin(pic, pic, 3, feather);
     for (int i = 0; i < 4; i++) point(x + (i >> 1) * w, y + (i & 1) * h, 0, EYE_PAGE, SPINE, (float)(i >> 1), (float)(i & 1), 1, 1, NULL);
     end();
 }

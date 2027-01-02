@@ -1959,6 +1959,8 @@ static int overlay_background(uint32_t bw, uint32_t bh) {
             for (uint32_t x = 0; x < bw; x++) to[x] = from[(uint64_t)x * w / bw] | 0xff000000u;
     }
     ov.bg_w = bw, ov.bg_h = bh;
+    vkDestroyImage(vk.device, ov.fit, NULL), vkFreeMemory(vk.device, ov.fit_mem, NULL);  /* done with: its size again in memory */
+    ov.fit = VK_NULL_HANDLE;
     if (w != bw || h != bh) kept_read_back(bw, bh);  /* the window changed size: coarse now, right in the next frame */
     return 1;
 }
@@ -2718,6 +2720,7 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
     hud_draw(ldst, lindex, x0, y0, bw, bh);
     note_draw(ldst, lindex, x0, y0, bw, bh);
     menu_draw(ldst, lindex, x0, y0, bw, bh);
+    if (!gamemenu_book()) arkshow_rest();
     legacy_panel_draw(ldst, x0, y0, bw, bh);
     if (ui_layer) {  /* laid over the window image (premultiplied: src + dst x (1 - src.a)), then tagged */
         hb_barrier(uil.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,

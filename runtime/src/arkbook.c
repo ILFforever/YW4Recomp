@@ -9,6 +9,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include "arkfiles.h"
+#include "book3d.h"
 #include "romfs.h"
 
 /* ---- what is on which page */
@@ -516,8 +517,42 @@ static uint8_t *canvas(UiCanvas *c, int w, int h, float s) {
     return c->px = calloc((size_t)c->w * (size_t)c->h, 4);
 }
 static int put(FILE *f, int number, const UiCanvas *c) {
-    uint32_t head[3] = {(uint32_t)number, (uint32_t)c->w, (uint32_t)c->h};
-    return fwrite(head, sizeof head, 1, f) == 1 && fwrite(c->px, 4, (size_t)c->w * (size_t)c->h, f) == (size_t)c->w * (size_t)c->h ? 0 : -1;
+    Bc7Picture p = bc7_picture(c->px, (uint32_t)c->w, (uint32_t)c->h);
+    uint32_t head[4] = {(uint32_t)number, p.w, p.h, p.levels};
+    size_t n = bc7_picture_size(p.w, p.h, p.levels);
+    int bad = !p.data || fwrite(head, sizeof head, 1, f) != 1 || fwrite(p.data, 1, n, f) != n;
+    free(p.data);
+    return bad;
+}
+
+int arkbook_save(const ArkBook *now, const char *out, void (*between)(void)) {
+    static ArkBook b;
+    b = *now;
+    for (int i = 0; i < b.nentries; i++) b.entry[i].line.left = b.entry[i].line.count, b.entry[i].line.ark.used = 0;
+    const float s = 1.6f;  /* the book at 2560 x 1080; drawn again sharper when it lies open on a larger screen */
+    char part[1024];
+    snprintf(part, sizeof part, "%s.part", out);
+    FILE *f = fopen(part, "wb");
+    if (!f) return fprintf(stderr, "yw4: ark book: cannot write %s\n", part), 1;
+    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nspreads + 4), (uint32_t)b.nspreads, arkbook_print(&b)};
+    int bad = fwrite(head, sizeof head, 1, f) != 1;
+    for (int i = 0; i < 2 * b.nspreads + 4 && !bad; i++) {
+        UiCanvas c;
+        int number = i < 2 * b.nspreads ? i : BOOK_COVER + i - 2 * b.nspreads, cover = number >= BOOK_COVER && number != BOOK_BLANK;
+        if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) { bad = 1; break; }
+        if (number == BOOK_COVER) arkbook_draw_cover(&c);
+        else if (number == BOOK_LINING) arkbook_draw_lining(&c);
+        else if (number == BOOK_BOARD) arkbook_draw_board(&c);
+        else if (number == BOOK_BLANK) arkbook_draw_right(&c, &b, -1);
+        else if (i & 1) arkbook_draw_right(&c, &b, b.spread[i / 2].first);
+        else arkbook_draw_left(&c, &b, i / 2, -1);
+        bad = put(f, number, &c);
+        free(c.px);
+        if (between) between();
+    }
+    bad |= fclose(f) != 0;
+    if (!bad && !(remove(out), rename(part, out))) return 0;
+    return remove(part), fprintf(stderr, "yw4: ark book: cannot write %s\n", out), 1;
 }
 
 int arkbook_make(const char *romfs, const char *out) {
@@ -528,35 +563,10 @@ int arkbook_make(const char *romfs, const char *out) {
     if (!n) return fprintf(stderr, "yw4: ark book: no Arks in the game's files\n"), 1;
     static ArkBook b;
     arkbook_fill(&b);
-    const float s = 1.6f;  /* the book at 2560 x 1080; drawn again sharper when it lies open on a larger screen */
-    char part[1024];
-    snprintf(part, sizeof part, "%s.part", out);
-    FILE *f = fopen(part, "wb");
-    if (!f) return fprintf(stderr, "yw4: ark book: cannot write %s\n", part), 1;
-    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nspreads + 4), (uint32_t)b.nspreads, arkbook_print(&b)};
-    int bad = fwrite(head, sizeof head, 1, f) != 1;
     uint64_t t2 = SDL_GetTicks();
-    for (int i = 0; i < 2 * b.nspreads + 4 && !bad; i++) {  /* numbered as book3d.h's pictures */
-        UiCanvas c;
-        int cover = i >= 2 * b.nspreads && i < 2 * b.nspreads + 3;
-        if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) { bad = 1; break; }
-        int number = i;
-        if (i < 2 * b.nspreads) {
-            if (i & 1) arkbook_draw_right(&c, &b, b.spread[i / 2].first);
-            else arkbook_draw_left(&c, &b, i / 2, -1);
-        } else {
-            number = 32 + i - 2 * b.nspreads;  /* BOOK_COVER and on */
-            if (number == 32) arkbook_draw_cover(&c);
-            else if (number == 33) arkbook_draw_lining(&c);
-            else if (number == 34) arkbook_draw_board(&c);
-            else arkbook_draw_right(&c, &b, -1);
-        }
-        bad = put(f, number, &c);
-        free(c.px);
-    }
-    bad |= fclose(f) != 0;
+    int bad = arkbook_save(&b, out, NULL);
     arkfiles_done();
-    if (bad || (remove(out), rename(part, out))) return remove(part), fprintf(stderr, "yw4: ark book: cannot write %s\n", out), 1;
+    if (bad) return 1;
     fprintf(stderr, "yw4: ark book: %d Arks in %d places on %d spreads (files %llu ms, lists %llu ms, pages %llu ms)\n", n, b.nentries, b.nspreads,
             (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1), (unsigned long long)(SDL_GetTicks() - t2));
     return 0;

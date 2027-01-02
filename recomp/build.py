@@ -247,7 +247,7 @@ def ark_book(cfg: config.Config, exe: Path) -> None:
     files, so opening the book only loads them. Game pictures and text: never in the repo (rule 1). Only a warning
     without them: the book is then drawn when it opens. Made again when the code that draws it or the mods changed."""
     out = cfg.work_dir / "arkbook" / "pages.bin"
-    srcs = [RUNTIME / "src" / n for n in ("arkbook.c", "arkfiles.c", "arks.c", "ui.c")]
+    srcs = [RUNTIME / "src" / n for n in ("arkbook.c", "arkfiles.c", "arks.c", "bc7.c", "ui.c")]
     ini = cfg.work_dir / "build" / "game.ini"
     newest = max(p.stat().st_mtime for p in [*srcs, *([ini] if ini.is_file() else [])])
     if out.is_file() and out.stat().st_mtime >= newest:

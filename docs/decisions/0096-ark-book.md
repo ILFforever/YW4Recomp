@@ -4,7 +4,7 @@
 state: accepted
 date: 2027-01-02
 replaces: none
-code: runtime/src/book3d.c, runtime/src/arkshow.c, runtime/src/arkbook.c, runtime/src/arkfiles.c, runtime/src/arks.c, runtime/shaders/book.vert, runtime/shaders/book.frag, recomp/build.py, tools/dev/book_bench.c
+code: runtime/src/book3d.c, runtime/src/arkshow.c, runtime/src/arkbook.c, runtime/src/arkfiles.c, runtime/src/arks.c, runtime/src/bc7.c, runtime/shaders/book.vert, runtime/shaders/book.frag, recomp/build.py, tools/dev/book_bench.c
 -->
 
 Status: begun 2027-01-02. F4 in Ark Scan opens it: turning, the tabs, picking and using an Ark; its search is still the list of
@@ -36,11 +36,17 @@ frames/s (`framerate.c`) is lifted (`book3d_moving`).
 the same list the game's memory fills (`arks.c`), and writes the spreads, the cover and the empty page to
 `<work_dir>/arkbook/pages.bin`. They are game pictures and text: never in the repo.
 
-**In the game** (`arkshow.c`) the made pages are loaded as the book opens, 30 ms on a thread of its own. That thread then draws the
+**In the game** (`arkshow.c`) the made pages are loaded as the book opens, 10 ms on a thread of its own. That thread then draws the
 open spread again at the window's own size and with what was used, about 80 ms a page at 5120x2160; the sharper page is taken
 when nothing moves. Made pages that don't fit the Arks the game has (other mods since the build: `arkbook_print`) are left
-aside and all are drawn, which takes about a third of a second before the cover opens. The overlay draws only the tabs and the key
+aside: the cover and the open spread are drawn first, then all of them into the file, 1.4 s while the book is already open, so
+the next time they fit. The overlay draws only the tabs and the key
 hints; the book lies over it in 3D. A screenshot (F12) is then read from the window.
+
+**Memory** (owner, 2027-01-02: for the weakest hardware, say a graphics chip with 256 MB). The pages are packed to BC7 (`bc7.c`, mode
+6 only, about 18 ms a page), a quarter of the size, and the graphics card reads them as they are. A window where the book is
+at most 0.92 pixels a unit (1472 wide) loads them at half size. 20 s after the book closed the pages and the pictures' files are
+given back (`arkshow_rest`).
 
 **Every prize is listed** (a run in the game gave a Fruit Milk the page didn't name: only about 8 of an Ark's prizes had room).
 An Ark has 8 to 16 besides the one on gold. Up to 12 are a list, its rows as tall as the page allows; with more, prizes of the
@@ -53,17 +59,18 @@ yet checked in f_724e30, nor measured.
 
 ## Measured
 
-Drawing, outside the game (`tools/dev/book_bench.c`, the design's own pages; the card's clock, mean and worst per frame). Ten sheets
-in the air is the most there can be. Pages not open at half size: 173 MB of pictures at 5120x2160, 513 MB with all at full size.
+Drawing, outside the game (`tools/dev/book_bench.c`, the made pages; the card's clock, mean and worst per frame). Eight sheets in
+the air is the most there can be with nine spreads.
 
-| Card | Size | Open, still | Opening | Ten pages |
+| Card | Size | Open, still | Opening | Every page |
 |---|---|---|---|---|
-| RTX 4070 Laptop | 5120x2160 | 0.27 ms | 0.29 ms | 0.76 (0.86) ms |
-| Radeon 780M | 5120x2160 | | | 5.8 (6.5) ms |
-| Radeon 780M | 1280x800 | | | 0.63 (0.72) ms |
+| RTX 4070 Laptop | 1920x1080 | 0.03 ms | 0.03 ms | 0.11 (0.12) ms |
+| Radeon 780M | 1920x1080 | 0.27 ms | 0.35 ms | 0.88 (1.00) ms |
+| Radeon 780M | 1280x720 | 0.10 ms | 0.13 ms | 0.36 (0.42) ms |
 
-The CPU's part is 0.04 ms. Making the pages takes 1.3 to 2.4 s: 506 Arks in 128 places on 9 spreads, an 82 MB file at 1.6 pixels a
-unit (the book at 2560 x 1080).
+The CPU's part is 0.03 ms. Pictures on the card, in the game: 26 MB at 1920x1080, 7.7 MB at 1280x720, none once the book was put away.
+Before they were packed: over 100 MB at any window size, kept until the game closed. Making the pages takes 1.9 s: 506 Arks in
+128 places on 9 spreads, a 27 MB file at 1.6 pixels a unit (the book at 2560 x 1080).
 
 ## Instead of
 

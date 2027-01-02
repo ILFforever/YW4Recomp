@@ -40,5 +40,7 @@ void arkshow_fit(float w, float h, float *s, float *x, float *y);
 
 /* In the present: new pictures into cmd, outside a rendering (arkshow_upload), then the book into one (arkshow_draw). */
 void arkshow_upload(VkCommandBuffer cmd, uint32_t w, uint32_t h);
+/* Each present without the book, when no earlier frame is still being drawn: 20 s after it closed its memory is given back. */
+void arkshow_rest(void);
 void arkshow_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint32_t w, uint32_t h);
 #endif
