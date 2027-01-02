@@ -84,6 +84,12 @@ The CPU's part is 0.03 ms. Pictures on the card, in the game: 26 MB at 1920x1080
 Before they were packed: over 100 MB at any window size, kept until the game closed. Making the pages takes 1.9 s: 506 Arks in
 128 places on 9 spreads, a 27 MB file at 1.6 pixels a unit (the book at 2560 x 1080).
 
+**Mods with larger Ark pictures** (the game's `icon_ark_*.g4tx` are 256x256, stretched almost 5 times at 5120x2160): each Ark is read at
+the size it is drawn at, from the file's smaller levels if it has them, so the places on the left never load the large one; of those
+over 512 only the last is kept (`ARKPIC_KEPT`). The made pages also carry a number for the mods' picture files
+(`arkfiles_pictures_print`: paths, sizes, dates), so changed pictures alone make them again. Tried with 1024x1024 ones made
+by Real-ESRGAN (`realesr-animevideov3`, as decision 0093) as a mod of their own; nothing of it is in the repo.
+
 ## Instead of
 
 - **The overlay's CPU drawing, redrawn every frame:** a whole window drawn and copied 60 times a second.

@@ -394,8 +394,9 @@ static const char *sheet_name(const Sheet *s, int i) {
     at += le16(s->b + at + 2 * (size_t)i);
     return at < s->n && memchr(s->b + at, 0, s->n - at) ? (const char *)s->b + at : NULL;
 }
-/* The part (x, y, w, h) of the sheet's k-th texture (w 0: all of it), cut to what isn't empty. */
-static ArkPicture cut(const Sheet *s, int k, int x, int y, int w, int h) {
+/* The part (x, y, w, h) of the sheet's k-th texture (w 0: all of it). across: how many pixels it is drawn across, for its
+ * smallest level that has them (0: the largest). */
+static ArkPicture cut(const Sheet *s, int k, int x, int y, int w, int h, int across) {
     ArkPicture none = {0};
     if (!s || !s->b) return none;
     const uint8_t *t = s->b, *end = s->b + s->n;
@@ -404,8 +405,10 @@ static ArkPicture cut(const Sheet *s, int k, int x, int y, int w, int h) {
         if (t + 0x100 >= end) return none;
         if (!k--) break;
     }
-    int tw = (int)le32(t + 0x14), th = (int)le32(t + 0x18), wb = (tw + 3) / 4, hb = (th + 3) / 4, gobs = (hb + 7) / 8, bh = 0;
+    int tw = (int)le32(t + 0x14), th = (int)le32(t + 0x18), level = 0, levels = (int)le32(t + 0x28);
     if (tw <= 0 || th <= 0 || tw > 8192 || th > 8192) return none;
+    while (across > 0 && level + 1 < levels && level < 15 && tw / 2 >= across && th > 1) tw /= 2, th /= 2, level++;
+    int wb = (tw + 3) / 4, hb = (th + 3) / 4, gobs = (hb + 7) / 8, bh = 0;
     while ((1 << bh) < gobs && bh < 4) bh++;
     while (bh > 0 && (8 << (bh - 1)) >= hb) bh--;
     size_t gob_row = (size_t)((wb * 16 + 63) / 64) * (512u << bh);
@@ -413,7 +416,9 @@ static ArkPicture cut(const Sheet *s, int k, int x, int y, int w, int h) {
     if (x < 0 || y < 0 || x + w > tw || y + h > th) return none;
     uint8_t *px = malloc((size_t)w * (size_t)h * 4);
     if (!px) return none;
-    const uint8_t *data = t + 0x100;
+    size_t start = 0x100 + (size_t)(level ? le32(t + 0x30 + 4 * level) : 0);
+    if (start >= (size_t)(end - t)) return free(px), none;
+    const uint8_t *data = t + start;
     for (int by = y / 4; by <= (y + h - 1) / 4; by++)
         for (int bx = x / 4; bx <= (x + w - 1) / 4; bx++) {
             int yi = by & 7, xb = bx * 16, xi = xb & 63;
@@ -426,6 +431,23 @@ static ArkPicture cut(const Sheet *s, int k, int x, int y, int w, int h) {
                     int px_ = bx * 4 + i - x, py = by * 4 + j - y;
                     if (px_ >= 0 && py >= 0 && px_ < w && py < h) memcpy(px + ((size_t)py * (size_t)w + (size_t)px_) * 4, c[j * 4 + i], 4);
                 }
+        }
+    return (ArkPicture){px, w, h};
+}
+static ArkPicture halve(ArkPicture p) {  /* in place: each 2x2 to its mean */
+    int w = p.w / 2, h = p.h / 2;
+    uint8_t *px = (uint8_t *)p.px;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint8_t *a = px + ((size_t)(2 * y) * (size_t)p.w + (size_t)(2 * x)) * 4, *b = a + (size_t)p.w * 4, *q[4] = {a, a + 4, b, b + 4};
+            uint32_t c[4] = {0};
+            for (int i = 0; i < 4; i++) {
+                c[3] += q[i][3];
+                for (int k = 0; k < 3; k++) c[k] += (uint32_t)q[i][k] * q[i][3];
+            }
+            uint8_t *o = px + ((size_t)y * (size_t)w + (size_t)x) * 4;
+            for (int k = 0; k < 3; k++) o[k] = (uint8_t)(c[3] ? (c[k] + c[3] / 2) / c[3] : 0);
+            o[3] = (uint8_t)((c[3] + 2) / 4);
         }
     return (ArkPicture){px, w, h};
 }
@@ -455,7 +477,7 @@ static ArkPicture item_picture(const char *icon) {
         const Sheet *s = sheet(path);
         const char *name;
         for (int i = 0; (name = sheet_name(s, i)); i++)
-            if (!strcmp(name, icon)) return trim(cut(s, i, 0, 0, 0, 0));
+            if (!strcmp(name, icon)) return trim(cut(s, i, 0, 0, 0, 0, 0));
     }
     return (ArkPicture){0};
 }
@@ -465,7 +487,7 @@ static ArkPicture badge_picture(const char *record) {  /* a part of the game's s
     for (int i = 1; (name = sheet_name(s, i)); i++) {
         size_t at = 4u * (size_t)(le16(s->b + 0x0a) + le16(s->b + 0x42)) + (size_t)(i - 1) * 24 + 4;
         if (strcmp(name, record) || at + 8 > s->n) continue;
-        return trim(cut(s, 0, le16(s->b + at), le16(s->b + at + 2), le16(s->b + at + 4), le16(s->b + at + 6)));
+        return trim(cut(s, 0, le16(s->b + at), le16(s->b + at + 2), le16(s->b + at + 4), le16(s->b + at + 6), 0));
     }
     return (ArkPicture){0};
 }
@@ -479,9 +501,9 @@ static ArkPicture key_picture(int color, uint32_t in) {
     static const uint8_t ray[5][2][3] = {{{255, 226, 120}, {176, 104, 10}}, {{214, 140, 255}, {74, 20, 120}}, {{255, 150, 110}, {130, 16, 24}},
                                          {{150, 200, 235}, {34, 70, 110}}, {{120, 190, 255}, {22, 60, 140}}};
     if (color < 0 || color > 4) return (ArkPicture){0};
-    ArkPicture p = color == ARKKEY_GOLD ? cut(sheet(MENU "113_nfc/113_nfc00/nfc00_05/nfc00_05.g4tx"), 0, 0, 0, 0, 0)
+    ArkPicture p = color == ARKKEY_GOLD ? cut(sheet(MENU "113_nfc/113_nfc00/nfc00_05/nfc00_05.g4tx"), 0, 0, 0, 0, 0, 0)
                                         : cut(sheet(MENU "113_nfc/113_nfc00/nfc00_04/nfc00_04_icon_ark01.g4tx"), 0, cell[color][0] * 260,
-                                              cell[color][1] * 260, 256, 256);
+                                              cell[color][1] * 260, 256, 256, 0);
     if (!p.px || p.w != 256 || p.h != 256) return free((void *)p.px), (ArkPicture){0};
     uint8_t *px = (uint8_t *)p.px;
     enum { CX = 128, CY = 90, R = 56 };
@@ -542,9 +564,20 @@ static struct {
     ArkPicture p;
 } pics[512];
 static int npics;
+static struct {
+    uint32_t id, in;
+    ArkPicture p;
+} big;  /* the last large picture of an Ark: 2 MB each, so never all of them */
+
+uint32_t arkfiles_pictures_print(void) { return romfs_mods_print(MENU "200_icon") * 31 + romfs_mods_print(MENU "113_nfc"); }
 
 ArkPicture arkfiles_picture(int kind, uint32_t id, uint32_t in) {
     static const char *const tribes[7] = {"", "Goriki", "Onnen", "Mononoke", "Tsukumono", "Uwanosora", "Omamori"};
+    if (kind == ARKPIC_YOKAI) {  /* to a power of two, so that the same picture serves every place of about that size */
+        uint32_t across = in;
+        for (in = 64; in < across && in < 4096;) in *= 2;
+        if (big.p.px && big.id == id && big.in == in) return big.p;
+    }
     for (int i = 0; i < npics; i++)
         if (pics[i].kind == kind && pics[i].id == id && pics[i].in == in) return pics[i].p;
     char name[96];
@@ -554,8 +587,16 @@ ArkPicture arkfiles_picture(int kind, uint32_t id, uint32_t in) {
         snprintf(name, sizeof name, MENU "200_icon/20_icon_ark/icon_ark_%s.g4tx", s);
         Sheet one = {.b = NULL};
         one.b = game_file(name, "data/common/menu/menu.cpk", &one.n);
-        if (one.b && one.n > 0x80) p = trim(cut(&one, 0, 0, 0, 0, 0));
+        if (one.b && one.n > 0x80) p = cut(&one, 0, 0, 0, 0, 0, (int)in);
+        while (p.px && p.w / 2 >= (int)in && p.h > 1) p = halve(p);  /* a file without smaller levels */
+        int large = p.w > ARKPIC_KEPT;
+        if (p.px) p = trim(p);
         free(one.b);
+        if (large) {
+            free((void *)big.p.px);
+            big.id = id, big.in = in, big.p = p;
+            return p;
+        }
     } else if (kind == ARKPIC_ITEM && (s = map_get(&af.item_icon, id))) p = item_picture(s);
     else if (kind == ARKPIC_TRIBE && id >= 1 && id <= 6) snprintf(name, sizeof name, "icon_Race_%s_01", tribes[id]), p = badge_picture(name);
     else if (kind == ARKPIC_RANK && id >= 1 && id <= 6) snprintf(name, sizeof name, "icon_Rank_%c_01", "EDCBAS"[id - 1]), p = badge_picture(name);
@@ -572,6 +613,8 @@ void arkfiles_done(void) {
     for (int i = 0; i < FILES; i++) free(af.file[i]);
     for (int i = 0; i < af.nmade; i++) free(af.made[i]);
     free(af.yokai_model.e), free(af.yokai_name.e), free(af.item_icon.e), free(af.item_name.e);
+    free((void *)big.p.px);
+    memset(&big, 0, sizeof big);
     npics = nsheets = 0, config_made = yokai_made = NULL;
     memset(&af, 0, sizeof af), memset(sheets, 0, sizeof sheets);
 }

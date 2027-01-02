@@ -1043,6 +1043,30 @@ const char *romfs_host_path(const char *path) {
     return f && !f->mem ? f->path : NULL;  /* a merged file has no host copy */
 }
 
+static uint32_t mods_print(const Dir *d, uint32_t h) {
+    for (int i = 0; i < d->nfiles; i++) {
+        const File *f = d->files[i];
+        struct stat st;
+        if (!f->nlayers || stat(f->path, &st)) continue;
+        int64_t is[2] = {(int64_t)f->size, (int64_t)st.st_mtime};
+        for (const char *c = f->path; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+        for (size_t k = 0; k < sizeof is; k++) h = (h ^ ((const uint8_t *)is)[k]) * 16777619u;
+    }
+    for (int i = 0; i < d->ndirs; i++) h = mods_print(d->dirs[i], h);
+    return h;
+}
+uint32_t romfs_mods_print(const char *dir) {
+    const Dir *d = game_root;
+    while (d && *dir) {
+        size_t n = strcspn(dir, "/");
+        const Dir *next = NULL;
+        for (int i = 0; i < d->ndirs && !next; i++)
+            if (strlen(d->dirs[i]->name) == n && !strncmp(d->dirs[i]->name, dir, n)) next = d->dirs[i];
+        d = next, dir += n + (dir[n] == '/');
+    }
+    return d ? mods_print(d, 0) : 0;
+}
+
 RomfsImage *romfs_image_open(const char *dir) {
     Dir *root = scan(dir, "", NULL, 0);
     if (!root) return NULL;

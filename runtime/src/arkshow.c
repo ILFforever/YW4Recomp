@@ -82,7 +82,7 @@ static int take_made_pages(const ArkBook *b) {
     uint32_t head[5];
     if (!f) return 0;
     int got = 0, half = scale <= 0.92f;  /* a small window: their half size is all it can show, a quarter of the memory */
-    if (fread(head, sizeof head, 1, f) == 1 && head[0] == ARKBOOK_MAGIC && head[1] == ARKBOOK_FORMAT && head[4] == arkbook_print(b))
+    if (fread(head, sizeof head, 1, f) == 1 && head[0] == ARKBOOK_MAGIC && head[1] == ARKBOOK_FORMAT && head[4] == (arkbook_print(b) ^ arkfiles_pictures_print()))
         for (uint32_t i = 0; i < head[2]; i++) {
             uint32_t at[4];
             if (fread(at, sizeof at, 1, f) != 1 || at[0] >= BOOK_TEX || at[1] > 4096 || at[2] > 4096 || !at[3] || at[3] > 5 ||

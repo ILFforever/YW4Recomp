@@ -19,6 +19,9 @@ int romfs_read(uint64_t offset, void *out, uint64_t size);
 /* The file on disk that serves `path` in the game's image (e.g. "data/common/text/ja/chara_text.cfg.bin"), mods
  * laid over; NULL if the image has no such loose file (a file inside a .cpk isn't one). */
 const char *romfs_host_path(const char *path);
+/* A number for what mods laid over the game below a directory ("data/nx/menu"): another one when a file there is changed,
+ * added or gone. 0: nothing. Reads the files' dates, so not for the game's own thread. */
+uint32_t romfs_mods_print(const char *dir);
 
 /* yw4 --mod-clashes <romfs>, for the launcher: every pair of mods in YW4_MODS (on or off) that can't both have their
  * way with one file, as "clash\t<file>\t<mod>\t<mod>" lines on `out` (decision 0068). Returns 0, or 1. */

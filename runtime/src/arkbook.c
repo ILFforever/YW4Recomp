@@ -187,11 +187,11 @@ static void picture(const UiCanvas *c, ArkPicture p, float x, float y, float w, 
     float k = fminf(w / (float)p.w, h / (float)p.h), pw = (float)p.w * k, ph = (float)p.h * k;
     ui_image(c, p.px, p.w, p.h, x + (w - pw) / 2, y + (h - ph) / 2, pw, ph, 0);
 }
-static ArkPicture entry_picture(const ArkEntry *e, int *key) {
+static ArkPicture entry_picture(const ArkEntry *e, int *key, float across) {  /* across: pixels, the uncut picture (arkfiles.h) */
     const Ark *a = &e->line.ark;
     static const int color[] = {[ARKTIER_SURE] = ARKKEY_GOLD, [ARKTIER_ARKS] = ARKKEY_PURPLE, [ARKTIER_HIGH] = ARKKEY_RED, [ARKTIER_PLAIN] = ARKKEY_WHITE};
     *key = a->kind == ARK_YOKAI || a->kind == ARK_ITEMS;  /* an Ark seen whole, its head is what a small place shows */
-    if (a->kind == ARK_YOKAI) return arkfiles_picture(ARKPIC_YOKAI, a->yokai, 0);
+    if (a->kind == ARK_YOKAI) return arkfiles_picture(ARKPIC_YOKAI, a->yokai, (uint32_t)across);
     if (a->kind == ARK_ITEMS) return arkfiles_picture(ARKPIC_KEY, (uint32_t)color[e->tier], e->top);
     if (a->kind == ARK_PRIZE) return arkfiles_picture(ARKPIC_ITEM, a->own, 0);
     for (int i = 0; i < a->nprizes; i++)  /* a tribe's Ark: it always gives the key it is named after */
@@ -240,8 +240,8 @@ static void slot(const UiCanvas *c, const ArkEntry *e, float x, float y, float w
     const Ark *a = &e->line.ark;
     ui_box(c, x, y, w, h, 12, SLOT, 2, SLOT_EDGE);
     int key;
-    ArkPicture p = entry_picture(e, &key);
     float bh = h - 35;
+    ArkPicture p = entry_picture(e, &key, bh * 0.9f * 1.7f * c->s);  /* an Ark takes 1/1.7 of its picture's width */
     if (key && p.px) {  /* the head of the Ark: as much of it as the place is high */
         float bw = bh * 0.9f, k = bw / (float)p.w;
         int rows = (int)(bh / k);
@@ -597,7 +597,7 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int pla
     char t[96], pct[16];
     halo(c, 145, 197, 131);
     int key;
-    ArkPicture p = entry_picture(e, &key);
+    ArkPicture p = entry_picture(e, &key, 372 * c->s);
     if (key) picture(c, p, 17, 39, 256, 372);
     else picture(c, p, 40, 92, 210, 210);
     const char *name;
@@ -820,7 +820,7 @@ int arkbook_save(const ArkBook *now, const char *out, void (*between)(void)) {
     snprintf(part, sizeof part, "%s.part", out);
     FILE *f = fopen(part, "wb");
     if (!f) return fprintf(stderr, "yw4: ark book: cannot write %s\n", part), 1;
-    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nown + 4), (uint32_t)b.nown, arkbook_print(&b)};
+    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nown + 4), (uint32_t)b.nown, arkbook_print(&b) ^ arkfiles_pictures_print()};
     int bad = fwrite(head, sizeof head, 1, f) != 1;
     for (int i = 0; i < 2 * b.nown + 4 && !bad; i++) {
         UiCanvas c;
