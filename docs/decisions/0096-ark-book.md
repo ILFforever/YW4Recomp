@@ -49,7 +49,7 @@ at most 0.92 pixels a unit (1472 wide) loads them at half size. 20 s after the b
 given back (`arkshow_rest`).
 
 **Every prize is listed** (a run in the game gave a Fruit Milk the page didn't name: only about 8 of an Ark's prizes had room).
-An Ark has 8 to 16 besides the one on gold. Up to 10 are a list, its rows as tall as the page allows; with more, prizes of the
+An Ark has 8 to 16 besides the one on gold. Up to 11 are a list, its rows as tall as the page allows; with more, prizes of the
 same chance share a line, two next to each other, and the chance is said once (owner, 2027-01-02, over two columns or
 pictures without names).
 

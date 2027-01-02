@@ -54,6 +54,7 @@ const char *arkbook_item(const ArkBook *b, uint32_t id);  /* a prize's name, "":
 /* The heart next to the picked Ark's name on the right page: x, y, w, h */
 void arkbook_heart(const ArkEntry *e, float r[4]);
 enum { ARKBOOK_PAGE_W = 622, ARKBOOK_PAGE_H = 576, ARKBOOK_COVER_W = 638, ARKBOOK_COVER_H = 604 };
+enum { ARKBOOK_USE_Y = 514 };  /* the Use button on a right page: 290, this, 312 x 48 */
 /* The button to the index (on the index: back from it) at the top right of a right page: x, y, w, h */
 void arkbook_button(const ArkBook *b, int index, float r[4]);
 /* The pages with (0, 0) at their corner. place: which Ark of the spread is picked. */
@@ -63,7 +64,7 @@ void arkbook_draw_cover(const UiCanvas *c);
 void arkbook_draw_lining(const UiCanvas *c);
 void arkbook_draw_board(const UiCanvas *c);  /* the back cover's inside with the sheets' edges on it */
 
-enum { ARKBOOK_MAGIC = 0x424b5241, ARKBOOK_FORMAT = 6 };  /* "ARKB": pages.bin's head, then how many pictures, spreads, and arkbook_print;
+enum { ARKBOOK_MAGIC = 0x424b5241, ARKBOOK_FORMAT = 7 };  /* "ARKB": pages.bin's head, then how many pictures, spreads, and arkbook_print;
  * each picture: its number (book3d.h), w, h, levels, then the levels (bc7.h) */
 uint32_t arkbook_print(const ArkBook *b);  /* of the names and prizes in it: made pages with another one are of other mods */
 void arkbook_place(int cols, int i, float r[4]);  /* where the i-th Ark of a left page is: x, y, w, h */

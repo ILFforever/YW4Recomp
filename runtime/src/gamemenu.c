@@ -4427,15 +4427,15 @@ static void draw_ark_book(const UiCanvas *c) {
         ui_text_in(c, UI_GOTHIC_700, 16 * k, BX(x + 54), BY(y), (w - 60) * k, 50 * k, 0, name, ink);
         hit_add(BX(x), BY(y), w * k, 50 * k, HIT_BOOK_TAB, t, 0);
     }
-    hit_add(BX(212), BY(26 + 548), 250 * k, 28 * k, HIT_BOOK_TURN, -1, 0);
-    if (!s.search) hit_add(BX(834 + 372), BY(26 + 548), 250 * k, 28 * k, HIT_BOOK_TURN, 1, 0);
+    if (s.number) hit_add(BX(196), BY(14), 38 * k, 604 * k, HIT_BOOK_TURN, -1, 0);  /* the book's outer edges turn the page */
+    if (!s.search) hit_add(BX(1434), BY(14), 38 * k, 604 * k, HIT_BOOK_TURN, 1, 0);
     for (int i = 0; i < s.spread.n && !s.search; i++) {
         float r[4];
         arkbook_place(s.spread.n > 16 ? 5 : 4, i, r);
         hit_add(BX(212 + r[0]), BY(26 + r[1]), r[2] * k, r[3] * k, HIT_BOOK_PLACE, i, 0);
     }
     hit_add(BX(834 + s.button[0]), BY(26 + s.button[1]), s.button[2] * k, s.button[3] * k, HIT_BOOK_SEARCH, s.search, 0);
-    if (s.any) hit_add(BX(834 + 290), BY(26 + 500), 312 * k, 48 * k, HIT_BOOK_USE, 0, 0);
+    if (s.any) hit_add(BX(834 + 290), BY(26 + ARKBOOK_USE_Y), 312 * k, 48 * k, HIT_BOOK_USE, 0, 0);
     if (s.any) hit_add(BX(834 + s.heart[0] - 6), BY(26 + s.heart[1] - 6), (s.heart[2] + 12) * k, (s.heart[3] + 12) * k, HIT_BOOK_HEART, 0, 0);
     if (s.note) hit_add(BX(0), BY(0), 1600 * k, 675 * k, HIT_BOOK_SPOT, -1, 0), hit_add(BX(212 + 42), BY(26 + 91), 566 * k, 405 * k, -1, 0, 0);
     for (int i = 0; i < s.nspots; i++)

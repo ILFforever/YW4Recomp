@@ -164,6 +164,7 @@ enum {
     PAPER = 0xf8efdb, PAPER_DARK = 0xe2d3b2, INK = 0x33161a, RED = 0x82232a, RED_DEEP = 0x5d151b, RED_BRIGHT = 0xa3252e, GOLD = 0xd0a066,
     SLOT = 0xeadcbd, SLOT_EDGE = 0xdccba4, BROWN = 0x6b5a3e, LABEL = 0xa3352f, BLUE = 0x3a62a8, DIM = 0x75664d
 };
+enum { USE_Y = ARKBOOK_USE_Y };
 static uint32_t mix(uint32_t a, uint32_t b, float t) {
     uint32_t o = 0;
     for (int k = 0; k < 24; k += 8)
@@ -275,14 +276,6 @@ static void tab_title(const ArkSpread *s, char out[ARK_TRIBE_MAX]) {
     if (s->tab >= ARKTAB_TRIBE && s->tab < ARKTAB_SPECIAL) arks_tribe_name(s->tab - ARKTAB_TRIBE + 1, out);
     else snprintf(out, ARK_TRIBE_MAX, "%s", s->tab == ARKTAB_SPECIAL ? "Special" : s->tab == ARKTAB_GENERAL ? "General" : s->tab == ARKTAB_SEARCH ? "Search" : "Favourites");
 }
-static void next_label(const ArkBook *b, int spread, char *out, size_t n) {
-    char t[ARK_TRIBE_MAX];
-    out[0] = 0;
-    if (spread < 0 || spread >= b->nspreads) return;
-    tab_title(&b->spread[spread], t);
-    if (b->spread[spread].parts > 1) snprintf(out, n, "%s %d", t, b->spread[spread].part);
-    else snprintf(out, n, "%s", t);
-}
 static ArkPicture tab_picture(int tab) {
     if (tab >= ARKTAB_TRIBE && tab < ARKTAB_SPECIAL) return arkfiles_picture(ARKPIC_TRIBE, (uint32_t)(tab - ARKTAB_TRIBE + 1), 0);
     return tab == ARKTAB_SPECIAL ? arkfiles_picture(ARKPIC_KEY, ARKKEY_BLUE, 0) : arkfiles_picture(ARKPIC_KEY, ARKKEY_GOLD, ONE_CHANCE_ARK);
@@ -328,13 +321,6 @@ static ArkPicture prize_picture(uint32_t id) {  /* 0 is the Yo-kai's own soul; t
     return p.px ? p : arkfiles_picture(ARKPIC_SOUL, 0, 0);
 }
 
-static void back_label(const UiCanvas *c, const ArkBook *b, int spread) {  /* what comes before, at the page's foot */
-    char t[64];
-    next_label(b, spread - 1, t, sizeof t);
-    if (!t[0]) return;
-    ui_shape(c, "<path d=\"M9 1L2 5.5L9 10Z\" fill=\"#000\"/>", 24, 555, 11, 11, 11, DIM);
-    ui_text(c, UI_GOTHIC_700, 14, 39, 551, 20, t, DIM);
-}
 static void two_lines(const UiCanvas *c, float x, float y, float w, const char *a, const char *b) {
     ui_text_in(c, UI_GOTHIC_700, 19, x, y, w, 30, 1, a, DIM), ui_text_in(c, UI_GOTHIC_700, 19, x, y + 30, w, 30, 1, b, DIM);
 }
@@ -445,7 +431,7 @@ static void draw_field(const UiCanvas *c, const ArkIndex *x, float at, float end
     if (x->typing) ui_rect(c, at + ui_text_w(UI_GOTHIC_700, 21, head) + 1, 28, 2.5f, 26, RED_BRIGHT, 1);
 }
 
-static void draw_index(const UiCanvas *c, const ArkBook *b, int spread) {
+static void draw_index(const UiCanvas *c, const ArkBook *b) {
     const ArkIndex *x = &b->index;
     const ArkFind *f = &x->find;
     ArkBook const *const book = b;
@@ -511,7 +497,6 @@ static void draw_index(const UiCanvas *c, const ArkBook *b, int spread) {
             slot(c, &book->entry[e], p->x, p->y, p->w, p->h, 0, said);
         }
     }
-    back_label(c, book, spread);
     if (!x->note) return;
     ui_shadow(c, 42, 112, 566, 380, 4, 26, 0x2a1a00, 0.5f);
     ui_box(c, 42, 104, 566, 392, 4, 0xfffdf6, 1, 0xcdb98c);
@@ -527,7 +512,7 @@ void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread) {
     if (spread < 0 || spread >= b->nspreads) return;
     const ArkSpread *s = &b->spread[spread];
     if (s->tab == ARKTAB_SEARCH) {
-        draw_index(c, b, spread);
+        draw_index(c, b);
         return;
     }
     char t[64], title[ARK_TRIBE_MAX];
@@ -545,7 +530,6 @@ void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread) {
         slot(c, &b->entry[arkbook_at(b, spread, i)], r[0], r[1], r[2], r[3], cols == 5, "");
     }
     if (!s->n) two_lines(c, 22, 200, 578, "No favourites yet.", "The heart next to an Ark's name keeps it here.");
-    back_label(c, b, spread);
 }
 
 /* The rays behind the Ark */
@@ -598,18 +582,9 @@ static void draw_button(const UiCanvas *c, const ArkBook *b, int index) {
         ui_icon(c, index ? "<circle cx=\"12\" cy=\"12\" r=\"8\"/>" : "<path d=\"M12 4L20.5 19H3.5Z\"/>", kx + kw / 2 - 8, ky + 4, 16, 3, RED_DEEP);
     else ui_text_in(c, UI_GOTHIC_700, 14, kx, ky, kw, 24, 1, b->pad ? index ? "B" : "Y" : index ? "Esc" : "F", RED_DEEP);
 }
-static void forth_label(const UiCanvas *c, const ArkBook *b, int spread) {
-    char t[64];
-    next_label(b, spread + 1, t, sizeof t);
-    if (!t[0]) return;
-    ui_text_in(c, UI_GOTHIC_700, 14, 300, 551, 285, 20, 2, t, DIM);
-    ui_shape(c, "<path d=\"M2 1L9 5.5L2 10Z\" fill=\"#000\"/>", 589, 555, 11, 11, 11, DIM);
-}
-
 void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int place) {
     paper(c, 0);
     if (spread < 0) return;
-    forth_label(c, b, spread);
     int entry = arkbook_at(b, spread, place), search = b->spread[spread].tab == ARKTAB_SEARCH;
     draw_button(c, b, search);
     if (entry < 0) {
@@ -667,7 +642,7 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int pla
         gold_card(c, y, prize_picture(top->id), always(top) ? "Guaranteed" : "Rarest drop", t, always(top) ? "" : pct);
         y += 74;
     }
-    /* Every one of them. A list while its rows stay tall enough to read, which is up to 12 prizes; with more, the ones
+    /* Every one of them. A list while its rows stay tall enough to read, which is up to 11 prizes; with more, the ones
      * of the same chance share a line, two next to each other, and the chance is said once. */
     static const char *const group[3] = {"Always", "Rare", "Common"};
     int in[3] = {0}, order[ARK_PRIZES_MAX], n = 0, heads = 0;
@@ -679,7 +654,7 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int pla
         }
         heads += in[g] > 0;
     }
-    float room = 494 - y - 24 * (float)heads, row = n ? fminf(35, floorf(room / (float)n)) : 35, size = fminf(16.5f, row * 0.62f);
+    float room = USE_Y - 6 - y - 24 * (float)heads, row = n ? fminf(35, floorf(room / (float)n)) : 35, size = fminf(16.5f, row * 0.62f);
     const float pair = 138;
     int shared = row < 28, run[ARK_PRIZES_MAX];  /* run[j]: how many from the j-th on are on one chance's line */
     int lines = 0, runs = 0;
@@ -718,8 +693,8 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int pla
             y += shared ? 1 : 0;
         }
     }
-    ui_box(c, 290, 500, 312, 48, 13, e->line.left ? RED_BRIGHT : 0xb9a98a, 0, 0);
-    ui_text_in(c, UI_ROUNDED_800, 21, 290, 500, 312, 48, 1, e->line.left ? "Use this Ark" : a->daily ? "Ready again tomorrow" : "Already used", 0xffffff);
+    ui_box(c, 290, USE_Y, 312, 48, 13, e->line.left ? RED_BRIGHT : 0xb9a98a, 0, 0);
+    ui_text_in(c, UI_ROUNDED_800, 21, 290, USE_Y, 312, 48, 1, e->line.left ? "Use this Ark" : a->daily ? "Ready again tomorrow" : "Already used", 0xffffff);
 }
 
 /* ---- the covers: plain red board with flat gold lines, as the series' own books of medals look; the signs are ours */
