@@ -48,6 +48,16 @@ int cheats_allowed(void) {
     return allowed;
 }
 
+/* A line each, as the launcher's page shows them: "cheat", the line of settings.ini, the title of the box it is in, the name, what it does, then the values it takes with their names, the first one off; tabs between. The launcher (from 1.9.0,
+ * ready.rs cheats_from) writes only these lines and values. A cheat added to settings.c needs its line here (a test checks). */
+void cheats_print(FILE *out) {
+    fputs("cheat\tYW4_CHEAT_CRANK\tToggleable in game\tUnlimited Crank-a-kai\tCranks never run out, so crank away!\t0=Off\t1=On\n"
+          "cheat\tYW4_CHEAT_COINS\tToggleable in game\tUnlimited coins\tCranking never uses up a coin.\t0=Off\t1=On\n"
+          "cheat\tYW4_CHEAT_ARKS\tToggleable in game\tUnlimited Arks\tUse Arks again: only the daily ones, or all of them.\t0=Off\tdaily=Daily\tall=All\n"
+          "cheat\tYW4_CHEAT_PRIZES\tLauncher only (needs game restart)\tPost-game prizes\tThe Crank-a-kai's after-story Yo-kai, souls and items, from the start.\t0=Off\t1=On\n",
+          out);
+}
+
 int cheat_crank_get(void) {
     int v = __atomic_load_n(&crank_on, __ATOMIC_RELAXED);
     if (v < 0) {

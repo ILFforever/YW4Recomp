@@ -144,6 +144,12 @@ only (needs game restart)" is for cheats that can't change while playing (Post-g
 switches are locked (the game rewrites the file as it plays); the page looks every 2 s, so a game started from a
 shortcut locks it too.
 
+**The game says which cheats it has** (owner, 2027-01-03; game 2.7.0, launcher 1.9.0): the page used to be a fixed list in the
+launcher, so a new cheat (Unlimited Arks) needed a new launcher, and a new launcher could show a switch an older game lacks.
+Now it is built from `yw4 --cheats` (`cheats_print`): key, the title of its box, name, text, values. The launcher writes only the lines
+and values named there. Games before 2.7.0 can't answer: they get the three cheats they have. An online list would need the
+net and could still name a cheat the installed game doesn't have.
+
 ## Not done
 
 - The launcher's switches have been seen (screenshots) but not used end to end: a launcher change picked up by the

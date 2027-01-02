@@ -35,6 +35,7 @@
 #include "host.h"
 #include "kernel.h"
 #include "arkbook.h"
+#include "cheats.h"
 #include "romfs.h"
 #include "savefs.h"
 #include "settings.h"
@@ -155,6 +156,10 @@ void yw4_show_message(const char *text) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--version")) {  /* for the launcher and bug reports: one line on stdout */
         printf("YW4 Recomp %s (%s, built %s)\n", yw4_version, yw4_git_commit, yw4_build_date);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--cheats")) {  /* for the launcher's Manage cheats page */
+        cheats_print(stdout);
         return 0;
     }
     /* the launcher's Mods tab: which mods clash, no game start (decision 0068); without a folder, game.ini's RomFS

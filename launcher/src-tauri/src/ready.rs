@@ -435,15 +435,9 @@ fn overlaps_of(by_file: HashMap<String, Vec<String>>) -> Vec<ModOverlap> {
     out
 }
 
-/// The game's own answer (`yw4 --mod-clashes`, decision 0068): which mods really clash once the game has merged the
-/// data files it can. A file only counts with the mods in a pair that can't be merged: mods that change different
-/// items of one list are no clash. None if the game can't answer (it predates 1.1.1, or doesn't answer in 20 s):
-/// then the file names decide (mod_overlaps). Game folders and mods come from game.ini, as for a start.
-fn game_clashes(exe: &Path, version: &str) -> Option<Vec<ModOverlap>> {
-    // an older yw4 takes the flag for a start: it writes a log before giving up, which would push the last real
-    // log (the one a bug report sends) aside
-    if crate::update::built_version(version)? <= (1, 1, 0) { return None; }
-    let mut child = hidden(crate::platform::command(exe).arg("--mod-clashes")).current_dir(exe.parent()?)
+/// What the game answers to a flag that starts no game; None if it fails or takes 20 s.
+fn ask_game(exe: &Path, flag: &str) -> Option<String> {
+    let mut child = hidden(crate::platform::command(exe).arg(flag)).current_dir(exe.parent()?)
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     // read on another thread: a long answer would fill the pipe while this one waits for the exit
@@ -457,8 +451,18 @@ fn game_clashes(exe: &Path, version: &str) -> Option<Vec<ModOverlap>> {
         }
     };
     let out = reader.join().ok()?;
-    if !ok { return None; }
-    Some(clashes_from(&out))
+    ok.then_some(out)
+}
+
+/// The game's own answer (`yw4 --mod-clashes`, decision 0068): which mods really clash once the game has merged the
+/// data files it can. A file only counts with the mods in a pair that can't be merged: mods that change different
+/// items of one list are no clash. None if the game can't answer (it predates 1.1.1, or doesn't answer in 20 s):
+/// then the file names decide (mod_overlaps). Game folders and mods come from game.ini, as for a start.
+fn game_clashes(exe: &Path, version: &str) -> Option<Vec<ModOverlap>> {
+    // an older yw4 takes the flag for a start: it writes a log before giving up, which would push the last real
+    // log (the one a bug report sends) aside
+    if crate::update::built_version(version)? <= (1, 1, 0) { return None; }
+    Some(clashes_from(&ask_game(exe, "--mod-clashes")?))
 }
 
 /// `yw4 --mod-clashes`' lines ("clash\t<file>\t<mod>\t<mod>") as the screen's list.
@@ -1152,36 +1156,88 @@ pub fn set_game_full_screen(install: String, saves: String, full: bool) -> Resul
     std::fs::write(&ini, lines.join("\n") + "\n").map_err(|e| e.to_string())
 }
 
-/// Settings › Cheats › Manage: the cheats the game also switches in its own menu, read from and written to its
-/// settings.ini (the lines its Cheats page saves, decision 0074), so the launcher and the game never disagree: the
-/// last change wins. YW4_CHEAT_PRIZES is there too, but only the launcher switches it. Only these lines may be written
-/// here.
-const GAME_CHEATS: [&str; 3] = ["YW4_CHEAT_CRANK", "YW4_CHEAT_COINS", "YW4_CHEAT_PRIZES"];
+/// Settings › Cheats › Manage: the cheats of the game that is installed, read from and written to its settings.ini
+/// (the lines its Cheats page saves, decision 0074), so the launcher and the game never disagree: the last change
+/// wins. The game says which it has (`yw4 --cheats`, from 2.7.0), so a game update can bring one without a new launcher,
+/// and none shows that the game can't do. Only the lines and values it names may be written here.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Cheat { key: String, section: String,  // the title of its box
+                   name: String, text: String,
+                   values: Vec<(String, String)>,  // what settings.ini takes and its name; the first is off
+                   value: String }
 
 #[derive(Serialize)]
-pub struct GameCheats { running: bool, on: Vec<String> }
+pub struct GameCheats { running: bool, cheats: Vec<Cheat> }
 
-/// Whether the game is running (the page locks its switches then: the game rewrites the file as it plays) and which
-/// cheats its settings.ini has on.
+/// What games before 2.7.0 have, as they would say it.
+const OLD_CHEATS: &str = "cheat\tYW4_CHEAT_CRANK\tToggleable in game\tUnlimited Crank-a-kai\tCranks never run out, so crank away!\t0=Off\t1=On\n\
+    cheat\tYW4_CHEAT_COINS\tToggleable in game\tUnlimited coins\tCranking never uses up a coin.\t0=Off\t1=On\n\
+    cheat\tYW4_CHEAT_PRIZES\tLauncher only (needs game restart)\tPost-game prizes\tThe Crank-a-kai's after-story Yo-kai, souls and items, from the start.\t0=Off\t1=On\n";
+
+/// `yw4 --cheats`' lines: "cheat", the key, its box's title, the name, the text, then value=name for each choice.
+fn cheats_from(out: &str) -> Vec<Cheat> {
+    let word = |s: &str, ok: fn(char) -> bool| !s.is_empty() && s.chars().all(ok);
+    out.lines().filter_map(|line| {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() < 7 || f[0] != "cheat" { return None; }
+        let key = f[1].strip_prefix("YW4_CHEAT_")?;
+        if !word(key, |c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') { return None; }
+        let values: Vec<(String, String)> = f[5..].iter().filter_map(|v| v.split_once('='))
+            .filter(|(v, _)| word(v, |c| c.is_ascii_lowercase() || c.is_ascii_digit())).map(|(v, n)| (v.into(), n.into())).collect();
+        if values.len() < 2 { return None; }
+        Some(Cheat { key: f[1].into(), section: f[2].into(), name: f[3].into(), text: f[4].into(), value: values[0].0.clone(), values })
+    }).collect()
+}
+
+/// The installed game's cheats; asked once for each yw4 (the page looks every 2 s).
+fn cheats_of(exe: &Path) -> Vec<Cheat> {
+    static KNOWN: std::sync::Mutex<Option<(PathBuf, Option<std::time::SystemTime>, Vec<Cheat>)>> = std::sync::Mutex::new(None);
+    let made = exe.metadata().and_then(|m| m.modified()).ok();
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((e, m, c)) = &*known { if e == exe && *m == made { return c.clone(); } }
+    // an older yw4 takes an unknown flag for a start: its version first
+    let new = ask_game(exe, "--version").and_then(|v| crate::update::built_version(&v)).map_or(false, |v| v >= (2, 7, 0));
+    let list = Some(new).filter(|n| *n).and_then(|_| ask_game(exe, "--cheats")).map(|o| cheats_from(&o))
+        .filter(|l| !l.is_empty()).unwrap_or_else(|| cheats_from(OLD_CHEATS));
+    *known = Some((exe.to_path_buf(), made, list.clone()));
+    list
+}
+
+fn with_values(mut cheats: Vec<Cheat>, ini: &str) -> Vec<Cheat> {
+    for c in &mut cheats {
+        let prefix = format!("{}=", c.key);
+        let set = ini.lines().rev().find_map(|l| l.trim().strip_prefix(&prefix));
+        if let Some((v, _)) = c.values.iter().find(|(v, _)| Some(v.as_str()) == set) { c.value = v.clone(); }
+    }
+    cheats
+}
+
+/// Whether the game is running (the page locks its switches then: the game rewrites the file as it plays), and its
+/// cheats with what its settings.ini has chosen.
 #[tauri::command]
-pub fn game_cheats(install: String, saves: String) -> GameCheats {
-    let (_, ini) = saves_place(Path::new(&install), &saves);
-    let text = std::fs::read_to_string(ini).unwrap_or_default();
-    let on = GAME_CHEATS.iter().filter(|k| text.lines().any(|l| l.trim() == format!("{k}=1"))).map(|k| k.to_string()).collect();
-    GameCheats { running: game_running(), on }
+pub async fn game_cheats(install: String, saves: String) -> Result<GameCheats, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, ini) = saves_place(Path::new(&install), &saves);
+        let text = std::fs::read_to_string(ini).unwrap_or_default();
+        GameCheats { running: game_running(), cheats: with_values(cheats_of(&exe(&install)), &text) }
+    }).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn set_game_cheat(install: String, saves: String, key: String, on: bool) -> Result<(), String> {
-    if !GAME_CHEATS.contains(&key.as_str()) { return Err(format!("{key} is not a cheat")); }
-    if game_running() { return Err("Close the game first.".into()); }
-    let (_, ini) = saves_place(Path::new(&install), &saves);
-    let old = std::fs::read_to_string(&ini).unwrap_or_default();
-    let prefix = format!("{key}=");
-    let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with(&prefix)).map(String::from).collect();
-    lines.push(format!("{key}={}", if on { 1 } else { 0 }));
-    if let Some(dir) = ini.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
-    std::fs::write(&ini, lines.join("\n") + "\n").map_err(|e| e.to_string())
+pub async fn set_game_cheat(install: String, saves: String, key: String, value: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !cheats_of(&exe(&install)).iter().any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value)) {
+            return Err(format!("{key}={value} is not a cheat of this game"));
+        }
+        if game_running() { return Err("Close the game first.".into()); }
+        let (_, ini) = saves_place(Path::new(&install), &saves);
+        let old = std::fs::read_to_string(&ini).unwrap_or_default();
+        let prefix = format!("{key}=");
+        let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with(&prefix)).map(String::from).collect();
+        lines.push(format!("{key}={value}"));
+        if let Some(dir) = ini.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+        std::fs::write(&ini, lines.join("\n") + "\n").map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 // ---- Uninstall (Settings). Only the launcher's own parts of the install folder are deleted, by name, and only in
@@ -1536,6 +1592,19 @@ mod tests {
         assert!(mod_overlaps(&mod_roots(&temp))
             .contains(&ModOverlap { mods: s(&["C", "EN Translation", "my_overhaul_1a2b3"]), ok }));
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_cheats_from() {
+        let out = "cheat\tYW4_CHEAT_ARKS\tlive\tUnlimited Arks\tText.\t0=Off\tdaily=Daily\tall=All\nnoise\n\
+            cheat\tPATH\tlive\tBad\tx\t0=Off\t1=On\ncheat\tYW4_CHEAT_X\tlive\tBad\tx\t0=Off\tA\u{a}B=On\n\
+            cheat\tYW4_CHEAT_PRIZES\trestart\tPrizes\tx\t0=Off\t1=On\tnew=a field\n";
+        let c = cheats_from(out);
+        assert_eq!(c.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["YW4_CHEAT_ARKS", "YW4_CHEAT_PRIZES"]);
+        assert!(c[0].section == "live" && c[1].section == "restart" && c[0].value == "0" && c[0].values.len() == 3);
+        let c = with_values(c, "YW4_CHEAT_ARKS=daily\nYW4_CHEAT_PRIZES=9\n");
+        assert_eq!((c[0].value.as_str(), c[1].value.as_str()), ("daily", "0"));
+        assert_eq!(cheats_from(OLD_CHEATS).len(), 3);
     }
 
     #[test]
