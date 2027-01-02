@@ -67,6 +67,7 @@ void arkbook_draw_board(const UiCanvas *c);  /* the back cover's inside with the
 enum { ARKBOOK_MAGIC = 0x424b5241, ARKBOOK_FORMAT = 8 };  /* "ARKB": pages.bin's head, then how many pictures, spreads, and arkbook_print;
  * each picture: its number (book3d.h), w, h, levels, then the levels (bc7.h) */
 uint32_t arkbook_print(const ArkBook *b);  /* of the names and prizes in it: made pages with another one are of other mods */
+int arkbook_caret(const ArkBook *b, float x);  /* the byte of the search's text nearest to x of its page */
 void arkbook_place(int cols, int i, float r[4]);  /* where the i-th Ark of a left page is: x, y, w, h */
 void arkbook_draw_tab(const UiCanvas *c, int tab, float x, float y, float size);
 void arkbook_draw_tabs(const UiCanvas *c);  /* the book's tabs, BOOK_TABS (book3d.h) */

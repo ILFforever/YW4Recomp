@@ -345,6 +345,8 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
         else if (!strcmp(k, "M_CLEAR")) gamemenu_action(GM_CLEAR);
         else if (!strcmp(k, "M_L2") || !strcmp(k, "M_R2")) gamemenu_action(k[2] == 'R' ? GM_R2 : GM_L2);  /* the Ark Book */
         else if (!strcmp(k, "M_ALT")) gamemenu_action(GM_ALT);  /* Preview (Settings), hide the bar (in it) */
+        else if (!strcmp(k, "M_ERASE") || !strcmp(k, "M_DEL")) gamemenu_search_erase(0, k[2] == 'D');  /* Backspace, Delete on the Ark Book's search */
+        else if (sscanf(k, "H_%d_%d", &cx, &cy) == 2) gamemenu_mouse((float)cx, (float)cy, 0);  /* the mouse over it */
         else if (sscanf(k, "C_%d_%d", &cx, &cy) == 2) gamemenu_mouse((float)cx, (float)cy, 1);  /* a click in the overlay, its units: 1600 x 900 */
         else if (!strcmp(k, "F10")) gpu_request_dump();
         else if (!strcmp(k, "F12")) window_request_screenshot();

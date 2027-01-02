@@ -1208,6 +1208,23 @@ int gamemenu_search_key(int a) {
     return 1;
 }
 
+int gamemenu_search_erase(int held, int del) {
+    ArkshowState s;
+    if (!gamemenu_book() || !arkshow_state(&s) || !s.search) return 0;
+    char text[TEXTIN_MAX];
+    int cursor, anchor;
+    textin_read(&ark_search, text, sizeof text, &cursor, &anchor);
+    if (textin_has(&ark_search)) {
+        if (!(s.on_tag && !held) && (del || cursor > 0 || anchor != cursor)) return 0;
+        if (!held) arkshow_untag();
+    } else if (!held && !s.note && (s.on_tag || !del)) {
+        if (text[0] && !s.on_tag) textin_focus(&ark_search), textin_edit(TI_END), textin_edit(TI_BACK);
+        else arkshow_untag();
+    }
+    changed();
+    return 1;
+}
+
 void gamemenu_tick(void) {
     uint32_t send = 0;
     if (gamemenu_open() && sel == GM_ARKS && focus && !arkshow_on() && arks_count()) arkshow_open();  /* its list came after it */
@@ -1568,9 +1585,12 @@ void gamemenu_mouse(float x, float y, int button) {
     Hit h;
     int found = hit_find(x, y, &h);
     if (gamemenu_book() && !gamemenu_prompting() && button != 3) {  /* a click: what it is on; while the book moves: on with it */
+        if (button == 0) arkshow_hover(found && h.kind == HIT_BOOK_SPOT ? h.a : -1);
         if (button != 1 && button != 2) return;
         if (arkshow_hurry()) return;
-        if (textin_has(&ark_search)) textin_edit(TI_DONE);
+        int typing = textin_has(&ark_search);
+        ark_pad = 0;
+        if (typing) textin_edit(TI_DONE);
         if (!found) return;
         if (h.kind == HIT_BOOK_PLACE && button == 2) ark_book_use();
         else if (h.kind == HIT_BOOK_PLACE) arkshow_pick(h.a);
@@ -1580,7 +1600,11 @@ void gamemenu_mouse(float x, float y, int button) {
         else if (h.kind == HIT_BOOK_SEARCH) ark_book_action(h.a ? GM_BACK : GM_ALT);
         else if (h.kind == HIT_BOOK_HEART) arkshow_favourite();
         else if (h.kind == HIT_BOOK_SPOT && h.a < 0) arkshow_note(0);  /* past the note */
-        else if (h.kind == HIT_BOOK_SPOT && arkshow_point(h.a) && (h.b != ARKSPOT_PLACE || button == 2)) ark_press();
+        else if (h.kind == HIT_BOOK_SPOT && arkshow_point(h.a) && (h.b != ARKSPOT_PLACE || button == 2)) {
+            ark_press();
+            if (h.b == ARKSPOT_FIELD) textin_set_caret(arkshow_caret(22 + (x - h.x) / h.w * 578));  /* the field's box in arkbook_spots */
+            else if (typing && (h.b == ARKSPOT_TAG || h.b == ARKSPOT_CLEAR)) textin_focus(&ark_search);  /* goes on typing */
+        }
         changed();
         return;
     }
@@ -4462,7 +4486,7 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
     hx += hint(c, hx, by, in->pad ? "D-pad" : "W A S D", "Choose") + 28;
     if (!s.search) hx += hint(c, hx, by, in->pad ? shoulders[style] : "Q E", in->pad ? "Switch tabs" : "Turn the page") + 28;
     if (in->pad && !s.search && s.spread.parts > 1) hx += hint(c, hx, by, triggers[style], "Turn the page") + 28;
-    if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : s.on_field ? "Type" : "Select") + 28;
+    if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : s.on_field ? "Type" : s.on_tag ? "Remove" : "Select") + 28;
     else if (s.any) hx += hint(c, hx, by, in->pad ? ok : "Enter / Space", "Use this Ark") + 28;
     if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Unfavourite" : "Favourite") + 28;
     if (!s.note && !(s.on_field && s.search && !in->pad)) {  /* (on the field Enter says it) */

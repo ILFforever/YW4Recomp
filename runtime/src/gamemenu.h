@@ -157,4 +157,7 @@ void gamemenu_rest(void);
 /* A key while the Ark Book's search is typed in that isn't for the text: the typing ends and the action follows. 0: it isn't
  * being typed in. */
 int gamemenu_search_key(int action);
+/* Backspace (del: Delete) on the Ark Book's search: takes out the tag under the mouse, or the chosen one. Backspace also the last
+ * one, with no text before the cursor; not typed in, it begins to. held: the key repeats, which erases text alone. 0: it is an ordinary one, for the text or for the overlay. */
+int gamemenu_search_erase(int held, int del);
 #endif

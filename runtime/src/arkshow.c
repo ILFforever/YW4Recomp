@@ -29,6 +29,7 @@ static struct {
     int opened;                 /* it was open before: it opens where it was */
     int before;                 /* the index: the slot it was opened from */
     int kind, a;                /* the index: the chosen spot's */
+    int over, over_a;           /* the spot the mouse is on while the field is typed in; over 0 (the field): none */
     uint32_t list;              /* arks_changes the book was filled at */
 } st;
 static ArkBook book;
@@ -373,6 +374,7 @@ void arkshow_text(const char *text, int cursor, int typing) {
     if (typing && !x->typing) st.kind = ARKSPOT_FIELD;
     if (other || x->cursor != cursor || x->typing != typing) {
         x->cursor = cursor, x->typing = typing;
+        st.over = ARKSPOT_FIELD;  /* typing goes on: a mouse only left lying on a tag doesn't mean it */
         if (other) snprintf(x->find.text, sizeof x->find.text, "%s", text), find_again();
         else if (book.nspreads) ask(2 * ARKBOOK_SEARCH_SLOT, searching() ? 2 : 1), changed();
     }
@@ -433,6 +435,45 @@ static void index_move(int way) {  /* under lock */
     if (to >= 0) choose(&s[to]);
 }
 
+void arkshow_hover(int spot) {
+    host_lock(&lock);
+    ArkSpot s[ARKBOOK_SPOTS];
+    int n = searching() ? arkbook_spots(&book, s) : 0;
+    const ArkSpot *p = spot >= 0 && spot < n && s[spot].kind != ARKSPOT_FIELD && s[spot].kind != ARKSPOT_PLACE ? &s[spot] : NULL;
+    if (!book.index.typing) st.over = ARKSPOT_FIELD;
+    else st.over = p ? p->kind : ARKSPOT_FIELD, st.over_a = p ? p->a : 0;
+    if (p && !book.index.typing && (p->kind != st.kind || p->a != st.a)) choose(p);
+    host_unlock(&lock);
+}
+
+static void option_off(int what) {  /* under lock */
+    ArkFind *f = &book.index.find;
+    int *o[] = {[ARKOPT_KIND] = &f->kind, [ARKOPT_TRIBE] = &f->tribe, [ARKOPT_RANK] = &f->rank, [ARKOPT_BY] = &f->by,
+                [ARKOPT_UNUSED] = &f->unused, [ARKOPT_FAVS] = &f->favs};
+    *o[what] = 0, st.kind = ARKSPOT_FIELD, st.a = 0, st.over = ARKSPOT_FIELD;
+    find_again();
+}
+int arkshow_untag(void) {
+    host_lock(&lock);
+    ArkSpot s[ARKBOOK_SPOTS];
+    int n = searching() && !book.index.note ? arkbook_spots(&book, s) : 0, what = -1;
+    for (int i = 0; i < n; i++)
+        if (s[i].kind == ARKSPOT_TAG) {
+            what = s[i].a;
+            if (book.index.typing ? st.over == ARKSPOT_TAG && st.over_a == what : st.kind == ARKSPOT_TAG && st.a == what) break;
+        }
+    if (what >= 0) option_off(what);
+    host_unlock(&lock);
+    return what >= 0;
+}
+
+int arkshow_caret(float x) {
+    host_lock(&lock);
+    int at = arkbook_caret(&book, x);
+    host_unlock(&lock);
+    return at;
+}
+
 int arkshow_point(int spot) {
     host_lock(&lock);
     ArkSpot s[ARKBOOK_SPOTS];
@@ -468,7 +509,7 @@ int arkshow_press(char text[ARKFIND_TEXT]) {
             int *o = what == ARKOPT_KIND ? &f->kind : what == ARKOPT_TRIBE ? &f->tribe : what == ARKOPT_RANK ? &f->rank : what == ARKOPT_BY ? &f->by
                    : what == ARKOPT_UNUSED ? &f->unused : &f->favs;
             *o = (what == ARKOPT_UNUSED || what == ARKOPT_FAVS) && *o ? 0 : v;
-            if (p->kind == ARKSPOT_TAG) st.kind = ARKSPOT_FIELD, st.a = 0;
+            if (p->kind == ARKSPOT_TAG) st.kind = ARKSPOT_FIELD, st.a = 0, st.over = ARKSPOT_FIELD;
             find_again();
         }
         if (place) st.kind = ARKSPOT_PLACE, st.a = 0;
@@ -562,7 +603,7 @@ int arkshow_state(ArkshowState *s) {
         *s = (ArkshowState){.spread = book.spread[st.to], .number = st.to, .spreads = book.nspreads, .place = place,
                             .still = still(now), .tabs = !st.closing && openness(now) >= 1, .any = e >= 0, .search = searching(),
                             .empty = arkfind_empty(&x->find), .note = x->note, .typing = x->typing, .on_place = st.kind == ARKSPOT_PLACE,
-                            .on_field = !x->note && st.kind == ARKSPOT_FIELD};
+                            .on_field = !x->note && st.kind == ARKSPOT_FIELD, .on_tag = !x->note && (x->typing ? st.over : st.kind) == ARKSPOT_TAG};
         if (e >= 0) s->line = book.entry[e].line, s->fav = book.entry[e].fav, arkbook_heart(&book.entry[e], s->heart);
         arkbook_button(&book, s->search, s->button);
         if (s->search) s->nspots = arkbook_spots(&book, s->spot);
@@ -641,7 +682,7 @@ void arkshow_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, ui
             ArkSpot s[ARKBOOK_SPOTS];
             int ns = arkbook_spots(&book, s), i = chosen(s, ns);
             if (book.index.typing)  /* the field says so itself: what Use would take */
-                for (i = 0; i < ns && !(s[i].kind == ARKSPOT_PLACE && s[i].a == at); i++) {}
+                for (i = 0; i < ns && !(st.over ? s[i].kind == st.over && s[i].a == st.over_a : s[i].kind == ARKSPOT_PLACE && s[i].a == at); i++) {}
             if (i < ns) p.ring[0] = s[i].x, p.ring[1] = s[i].y, p.ring[2] = s[i].w, p.ring[3] = s[i].h;
         } else if (n) arkbook_place(n > 16 ? 5 : 4, at, p.ring);
     }

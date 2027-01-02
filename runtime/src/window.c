@@ -4182,6 +4182,10 @@ static void handle_text_input_key(SDL_Event e) {
             if (sk[i].action != GM_BACK) yw4_hid_note_key(sk[i].name);
             return;
         }
+    if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(e.key.repeat, k == SDLK_DELETE)) {  /* a tag */
+        if (!e.key.repeat) yw4_hid_note_key(k == SDLK_DELETE ? "M_DEL" : "M_ERASE");
+        return;
+    }
     for (size_t i = 0; i < sizeof ek / sizeof *ek; i++)
         if (k == ek[i].key && !(e.key.repeat && ek[i].op == TI_DONE)) {
             textin_edit(ek[i].op), yw4_hid_note_key(ek[i].name);
@@ -4230,8 +4234,8 @@ static void handle_overlay_key(SDL_Event e) {
         int bound = 0;
         if (k == SDLK_F && gamemenu_book()) gamemenu_action(GM_ALT), yw4_hid_note_key("M_ALT"), bound = 1;  /* the Ark Book's search */
         if (k == SDLK_R && gamemenu_book()) gamemenu_action(GM_CLEAR), yw4_hid_note_key("M_CLEAR"), bound = 1;  /* a favourite */
-        ArkshowState book;
-        if (k == SDLK_BACKSPACE && gamemenu_book() && arkshow_state(&book) && book.search) bound = 1;  /* pressed to correct the search, not to leave it */
+        if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(0, k == SDLK_DELETE))
+            yw4_hid_note_key(k == SDLK_DELETE ? "M_DEL" : "M_ERASE"), bound = 1;  /* not out of the search */
         if (k == SDLK_TAB && gamemenu_book()) gamemenu_action(GM_NEXT), yw4_hid_note_key("M_NEXT"), bound = 1;
         if (gamemenu_live() || gamemenu_diary_showing()) {  /* also the first game's, game held */
             uint32_t m = bindings_key_inputs(0, (int)e.key.scancode);

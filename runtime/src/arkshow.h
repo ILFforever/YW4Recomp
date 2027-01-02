@@ -29,6 +29,9 @@ void arkshow_text(const char *text, int cursor, int typing);  /* what the search
  * left to the caller: */
 enum { ARKPRESS_DONE, ARKPRESS_TYPE, ARKPRESS_TEXT, ARKPRESS_USE };  /* typing; the text becomes `text`; the picked Ark */
 int arkshow_press(char text[ARKFIND_TEXT]);
+void arkshow_hover(int spot);      /* the mouse is on it (-1: on none): chosen, but for a result, which a click picks; while typing only ringed */
+int arkshow_untag(void);           /* takes the chosen tag (typing: the one under the mouse) out of the search, else its last one; 0: it has none */
+int arkshow_caret(float x);        /* the byte of the search's text at x of the left page */
 int arkshow_point(int spot);       /* the spot's number in ArkshowState.spot is chosen; 0: it isn't there any more */
 void arkshow_pad(int pad);         /* whose button the search's shows (ArkBook.pad) */
 void arkshow_note(int on);         /* the filters' note: 1 out, 0 away, -1 the other one */
@@ -48,7 +51,7 @@ typedef struct {
     float heart[4];       /* where its heart is on the right page */
     float button[4];      /* and the search's button */
     int search;           /* 1: this is the index */
-    int empty, note, typing, on_place, on_field;  /* there: nothing is looked for; the note is out; the field is being typed in; a result, the field is chosen */
+    int empty, note, typing, on_place, on_field, on_tag;  /* there: nothing is looked for; the note is out; the field is being typed in; a result, the field, a tag is chosen (typing: under the mouse) */
     ArkSpot spot[ARKBOOK_SPOTS];
     int nspots;
 } ArkshowState;

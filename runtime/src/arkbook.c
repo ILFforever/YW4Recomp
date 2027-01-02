@@ -393,6 +393,27 @@ int arkbook_spots(const ArkBook *b, ArkSpot out[ARKBOOK_SPOTS]) {
     return n;
 }
 
+static float text_at(const ArkSpot *s, int n) {  /* where the field's text begins: after its tags */
+    float at = 69;
+    for (int i = 0; i < n; i++)
+        if (s[i].kind == ARKSPOT_TAG) at = s[i].x + s[i].w + 8;
+    return at;
+}
+int arkbook_caret(const ArkBook *b, float x) {
+    ArkSpot s[ARKBOOK_SPOTS];
+    const char *t = b->index.find.text;
+    char head[ARKFIND_TEXT];
+    float at = text_at(s, arkbook_spots(b, s)), best = 1e9f;
+    int to = 0;
+    for (int i = 0;; i++) {
+        if (((unsigned char)t[i] & 0xc0) == 0x80) continue;  /* inside a letter */
+        snprintf(head, sizeof head, "%.*s", i, t);
+        float far = fabsf(at + ui_text_w(UI_GOTHIC_700, 21, head) - x);
+        if (far < best) best = far, to = i;
+        if (!t[i]) return to;
+    }
+}
+
 static void option_box(const UiCanvas *c, const ArkSpot *s, const ArkFind *f) {
     int what = s->a >> 4, v = s->a & 15, on = option(f, what) == v;
     ui_box(c, s->x, s->y, s->w, s->h, 8, on ? RED : 0xf1e6cb, 0, 0);
@@ -442,10 +463,8 @@ static void draw_index(const UiCanvas *c, const ArkBook *b) {
     static _Thread_local ArkBook under;  /* (large) */
     if (x->note) under = *b, under.index = flat, b = &under;
     int n = arkbook_spots(b, s), empty = arkfind_empty(f);
-    float at = 69;
+    float at = text_at(s, n);
     char t[96];
-    for (int i = 0; i < n; i++)
-        if (s[i].kind == ARKSPOT_TAG) at = s[i].x + s[i].w + 8;
     draw_field(c, x, at, empty ? 585 : 518);
     if (empty) {
         ui_text(c, UI_GOTHIC_700, 16, 22, 81, 22, "Popular prizes", LABEL);
