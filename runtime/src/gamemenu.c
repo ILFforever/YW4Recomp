@@ -593,7 +593,11 @@ static void save_age(char *out, size_t n) {
     else snprintf(out, n, "Last saved %lld h %lld min ago.", (long long)(s / 3600), (long long)(s / 60 % 60));
 }
 
+static int online_ms[4], online_pings;  /* the pings the Online page was drawn with (present thread) */
+
 uint32_t gamemenu_look(uint64_t now) {
+    for (int i = 0; sel == GM_ONLINE && i < online_pings; i++)  /* drawn again when one is in, not every frame until then */
+        if (relay_ping_ms(i) != online_ms[i]) online_ms[i] = relay_ping_ms(i), changed();
     if (__atomic_exchange_n(&toast_wanted, 0, __ATOMIC_ACQ_REL)) toast_until = now + 1600;
     /* also when a key capture ends by itself (five seconds) */
     /* a popup's "Last saved ... ago" counts up: drawn again each second while it shows */
@@ -3552,7 +3556,7 @@ static void draw_online_page(const UiCanvas *c, const GameMenuInfo *in) {
     for (int i = 0; i < n; i++) {
         int ms = relay_ping_ms(i);
         if (ms >= 0 && (best < 0 || ms < relay_ping_ms(best))) best = i;
-        if (ms == -1) changed();  /* still measuring: draw again until the numbers are in */
+        if (i < 4) online_ms[i] = ms, online_pings = i + 1;
     }
     /* under the rows, a note: players only meet on one server (owner, 2026-11-20) */
     float hs = 18 + lh + 10 + (float)n * 52 + (float)(n - 1) * 10 + 12 + 15 * 1.45f + 18;
