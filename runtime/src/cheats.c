@@ -53,6 +53,9 @@ int cheats_allowed(void) {
  * launcher makes a switch of two values, buttons of up to four, a list of more, and writes only what is named here. A number
  * instead: "kind": "slider", "from", "to", "step", "off" (the one that changes nothing), "before" and "after" the number
  * ("x", "%"); "values" may then name single ones ([["1", "Off"]]).
+ * Pictures come in the list itself, "data:image/png;base64,..." (or jpeg, webp; 4 MB each): "picture" of a box, across its top, and
+ * of a cheat, beside it; a third entry of a value makes its button a picture one. Pictures of the game only from the
+ * player's own files, as the Ark Book's (arkfiles.h).
  * To add to it without breaking a launcher that is out there: new fields are ignored by it ("text" of the whole and of a box,
  * and "note" of a cheat, it knows already); a cheat with a "kind" it doesn't know is shown with "update the launcher";
  * "format" 2 says so for the whole page, so only for a change nothing else can do. A cheat added to settings.c needs its entry

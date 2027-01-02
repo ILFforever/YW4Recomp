@@ -661,6 +661,16 @@ dialog p { margin: 0 0 10px; font-size: 14px; overflow-wrap: anywhere; }
 .cheat-slider input { flex: 1; min-width: 0; height: 28px; margin: 0; accent-color: var(--select); cursor: pointer; }
 .cheat-slider input:disabled { cursor: not-allowed; opacity: .55; }
 .cheat-slider output { min-width: 42px; text-align: right; font: 700 13px/1 var(--display); color: var(--violet); }
+.cheats-banner { display: block; width: 100%; max-height: 180px; object-fit: cover; border-bottom: 1px solid var(--lilac-2); }
+.cheat-icon { flex-shrink: 0; width: 40px; height: 40px; object-fit: contain; }
+.switch-row.tall { flex-wrap: wrap; row-gap: 10px; }
+.cheat-pictures { flex: 1 0 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.cheat-pictures button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; border-radius: 12px;
+  border: 2px solid var(--lilac-3); background: var(--lilac-1); color: var(--ink-2); font: 700 12px/1.2 var(--display); cursor: pointer; }
+.cheat-pictures img { width: 56px; height: 56px; object-fit: contain; }
+.cheat-pictures button:hover { border-color: var(--select); }
+.cheat-pictures button[aria-checked="true"] { border-color: var(--select); background: var(--select); color: var(--select-ink); }
+.cheat-pictures button:disabled { cursor: not-allowed; opacity: .55; }
 .set-none { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 26px; }
 .set-none[hidden] { display: none; }
 .set-none b { font: 800 17px/1.2 var(--display); color: var(--violet); }

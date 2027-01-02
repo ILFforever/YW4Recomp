@@ -1167,7 +1167,8 @@ pub struct Cheat {
     #[serde(default)] text: String,
     #[serde(default)] note: String,              // a second, smaller line
     #[serde(default)] kind: String,              // "": one of `values`; "slider": a number; others this launcher doesn't know
-    #[serde(default)] values: Vec<(String, String)>,  // what settings.ini takes and its name; the first is off
+    #[serde(default)] picture: String,           // beside it (cheat_picture)
+    #[serde(default)] values: Vec<Vec<String>>,  // what settings.ini takes, its name, its picture if it has one; the first is off
     // a slider: its ends and step, the value it starts at (off), and what stands before and after the number ("x", "%");
     // `values` may give single numbers a name ("Off")
     #[serde(default)] from: f64,
@@ -1183,7 +1184,7 @@ pub struct Cheat {
 impl Cheat {
     /// May settings.ini take this for it?
     fn takes(&self, v: &str) -> bool {
-        if self.kind.is_empty() { return self.values.iter().any(|(x, _)| x == v); }
+        if self.kind.is_empty() { return self.values.iter().any(|x| x[0] == v); }
         let plain = !v.is_empty() && v.len() < 16 && v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-');
         plain && v.parse::<f64>().map_or(false, |n| n >= self.from && n <= self.to && {
             let steps = (n - self.from) / self.step;
@@ -1193,7 +1194,7 @@ impl Cheat {
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
-pub struct CheatBox { title: String, text: String, cheats: Vec<Cheat> }
+pub struct CheatBox { title: String, text: String, picture: String, cheats: Vec<Cheat> }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct CheatList { text: String, boxes: Vec<CheatBox>, newer: bool }  // newer: the whole list needs a newer launcher
@@ -1212,6 +1213,13 @@ const OLD_CHEATS: &str = r#"{"format": 1, "boxes": [
  ]}
 ]}"#;
 
+/// A picture in the list: it comes in it ("data:image/png;base64,..."), never an address to fetch. "" for anything else.
+fn cheat_picture(s: &str) -> String {
+    let ok = ["png", "jpeg", "webp"].iter().filter_map(|t| s.strip_prefix(&format!("data:image/{t};base64,")))
+        .any(|b| !b.is_empty() && b.len() <= 4 << 20 && b.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)));
+    if ok { s.into() } else { String::new() }
+}
+
 /// `yw4 --cheats`' JSON (runtime/src/cheats.c cheats_print says what is in it). A newer game may say more than this
 /// launcher knows: fields it doesn't know are passed over, and an entry that can't be read takes no other with it.
 fn cheats_from(out: &str) -> Option<CheatList> {
@@ -1220,21 +1228,23 @@ fn cheats_from(out: &str) -> Option<CheatList> {
     let j: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
     if j["format"].as_u64()? != 1 { return Some(CheatList { newer: true, ..Default::default() }); }
     let boxes = j["boxes"].as_array()?.iter().map(|b| CheatBox {
-        title: text(&b["title"]), text: text(&b["text"]),
+        title: text(&b["title"]), text: text(&b["text"]), picture: cheat_picture(&text(&b["picture"])),
         cheats: b["cheats"].as_array().into_iter().flatten().filter_map(|c| {
             let mut c: Cheat = match c["kind"].as_str() {
                 None | Some("") | Some("slider") => serde_json::from_value(c.clone()).ok()?,
                 // not ours to read: its name and what it does are enough
                 Some(k) => serde_json::from_value(serde_json::json!({ "key": text(&c["key"]), "name": text(&c["name"]), "text": text(&c["text"]), "kind": k })).ok()?,
             };
-            if c.name.is_empty() { return None; }
+            if c.name.is_empty() || c.values.iter().any(|v| v.len() < 2) { return None; }
+            c.picture = cheat_picture(&c.picture);
+            for v in &mut c.values { if v.len() > 2 { v[2] = cheat_picture(&v[2]); } }
             if c.kind.is_empty() || c.kind == "slider" {
                 // a line of settings.ini: nothing that could end it or be another setting
                 let key = c.key.strip_prefix("YW4_CHEAT_")?;
                 if !word(key, |c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') { return None; }
                 if c.kind.is_empty() {
-                    if c.values.len() < 2 || !c.values.iter().all(|(v, _)| word(v, |c| c.is_ascii_alphanumeric() || "._-".contains(c))) { return None; }
-                    c.value = c.values[0].0.clone();
+                    if c.values.len() < 2 || !c.values.iter().all(|v| word(&v[0], |c| c.is_ascii_alphanumeric() || "._-".contains(c))) { return None; }
+                    c.value = c.values[0][0].clone();
                 } else {
                     c.value = c.off.to_string();
                     if !(c.step > 0.0 && c.from < c.to && (c.to - c.from) / c.step <= 1000.0 && c.takes(&c.value)) { return None; }
@@ -1659,7 +1669,7 @@ mod tests {
     fn test_cheats_from() {
         // what a later game might say: fields, a kind and an entry this launcher doesn't know
         let l = cheats_from(r#"{"format": 1, "later": [1], "text": "All of it", "boxes": [{"title": "A", "picture": "x", "cheats": [
-            {"key": "YW4_CHEAT_ARKS", "name": "Arks", "values": [["0", "Off"], ["daily", "Daily"], ["1.5", "All"]], "colour": "red"},
+            {"key": "YW4_CHEAT_ARKS", "name": "Arks", "values": [["0", "Off"], ["daily", "Daily", "data:image/png;base64,AAAA", "later"], ["1.5", "All", "https://x/y.png"]], "picture": "file:///c:/x", "colour": "red"},
             {"key": "PATH", "name": "Bad", "values": [["0", "Off"], ["1", "On"]]},
             {"key": "YW4_CHEAT_X", "name": "Bad", "values": [["0", "Off"], ["1\\nYW4_MODS=x", "On"]]},
             {"key": "YW4_CHEAT_Y", "name": "Bad", "values": 7},
@@ -1671,6 +1681,8 @@ mod tests {
         let c = &l.boxes[0].cheats;
         assert_eq!(c.iter().map(|c| (c.name.as_str(), c.known, c.value.as_str())).collect::<Vec<_>>(), [("Arks", true, "0"), ("EXP", false, ""), ("Speed", true, "1")]);
         assert!(c[2].takes("2.3") && c[2].takes("4") && !c[2].takes("4.1") && !c[2].takes("2.35") && !c[2].takes("1\nX=1") && !c[2].takes("NaN"));
+        assert_eq!((c[0].picture.as_str(), c[0].values[1][2].as_str(), c[0].values[2][2].as_str()), ("", "data:image/png;base64,AAAA", ""));
+        assert!(cheat_picture("data:image/svg+xml;base64,AAAA").is_empty() && cheat_picture("data:image/png;base64,A\"A").is_empty());
         let value = |ini: &str| with_values(l.clone(), ini).boxes[0].cheats[0].value.clone();
         assert_eq!((value("YW4_CHEAT_ARKS=daily\n").as_str(), value("YW4_CHEAT_ARKS=other\n").as_str()), ("daily", "0"));
         assert!(cheats_from(r#"{"format": 2, "pages": []}"#).unwrap().newer);

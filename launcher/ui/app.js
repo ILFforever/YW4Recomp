@@ -1583,6 +1583,7 @@ async function showCheats() {
     const box = document.createElement('section'), h = document.createElement('h2');
     box.className = 'card', h.textContent = b.title;
     box.append(h);
+    if (b.picture) box.append(cheatPicture(b.picture, 'cheats-banner'));
     if (b.text) box.append(Object.assign(document.createElement('p'), { className: 'cheats-text', textContent: b.text }));
     box.append(...b.cheats.map((c) => cheatRow(c, st.running)));
     cols[i % 2].append(box);
@@ -1592,11 +1593,14 @@ async function showCheats() {
   $('cheats-note').textContent = st.running ? 'The game is running: close it to change these'
     : inst.cheats === false ? 'The Cheats page is off in Settings: no cheat works until it is on' : '';
 }
-// A number: a slider. Else off and one way on: a switch; up to four choices: a button for each; more: a list
+// A picture the game's list carries (ready.rs cheat_picture); only looks, the words beside it say the same
+const cheatPicture = (src, cls) => Object.assign(document.createElement('img'), { src, className: cls, alt: '', draggable: false });
+// Choices with pictures: a picture button for each, under the words. A number: a slider. Else off and one way on: a switch; up to four choices: a button for each; more: a list
 function cheatRow(c, locked) {
   const row = document.createElement('div'), words = document.createElement('span');
   const name = document.createElement('b'), text = document.createElement('small');
   row.className = 'switch-row';
+  if (c.picture) row.append(cheatPicture(c.picture, 'cheat-icon'));
   name.textContent = c.name, text.textContent = c.text;
   words.append(name, text);
   if (c.note) words.append(Object.assign(document.createElement('small'), { textContent: c.note }));
@@ -1628,6 +1632,17 @@ function cheatRow(c, locked) {
     range.addEventListener('input', () => show(Number(range.value)));
     range.addEventListener('change', () => set(range.value));  // once let go, not at every step
     control.append(range, said);
+  } else if (c.values.some((v) => v[2])) {
+    control = document.createElement('div');
+    control.className = 'cheat-pictures', control.setAttribute('role', 'radiogroup'), control.setAttribute('aria-label', c.name);
+    control.append(...c.values.map(([value, label, picture]) => {
+      const b = button('radio', label, '');
+      b.append(...(picture ? [cheatPicture(picture, '')] : []), label);
+      b.addEventListener('click', () => set(value));
+      return b;
+    }));
+    draw = () => [...control.children].forEach((b, i) => b.setAttribute('aria-checked', String(c.values[i][0] === c.value)));
+    row.classList.add('tall');
   } else if (c.values.length === 2) {
     control = button('switch', c.name, 'toggle');
     draw = () => setToggle(control, c.value !== c.values[0][0]);
