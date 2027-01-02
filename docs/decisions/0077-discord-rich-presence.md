@@ -75,6 +75,9 @@ Seen (2026-11-18): test runs, the late-game save `Mystic Grove`, rank 3 (B), as 
 then Springdale City and South Stream on walking there ("works"); zones Spring Breeze Blvd., Springdale Elementary,
 Wildwood Way. Rank badges (art `rank_e` .. `rank_s` as the small picture) were drawn and dropped (owner, 2026-11-18).
 
+**Ark Scan** (2027-01-03): "Scanning Yo-kai Arks", and "Browsing the Ark Book" once the book (decision 0096) was opened there, until
+Ark Scan is left: the book comes and goes with each Ark, and the profile would flicker. No Ark is named.
+
 ## Not done
 
 - **Player level.** (The area and zone are shown since 2026-11-18, above.) Looked into before the owner cut them: the save header (`HEADERSAVE/data.bin`, 1118

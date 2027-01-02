@@ -110,6 +110,7 @@ static void drain(DiscordIpc *c) {
 #define E_WATCH "\xe2\x8c\x9a "                /* watch */
 #define E_TRADE "\xf0\x9f\x94\x84 "            /* counterclockwise arrows */
 #define E_FRIENDS "\xf0\x9f\x91\xa5 "          /* busts in silhouette */
+#define E_BOOK "\xf0\x9f\x93\x96 "             /* open book */
 #define E_OGRE "\xf0\x9f\x91\xb9 "             /* ogre: Blasters fight Oni */
 
 void discord_presence_text(const DiscordGame *g, unsigned flavor, char *details, size_t dn, char *state, size_t sn) {
@@ -151,6 +152,7 @@ void discord_presence_text(const DiscordGame *g, unsigned flavor, char *details,
         if (g->max_players > 1) snprintf(details, dn, E_FRIENDS "Playing together (%d of %d)", g->players, g->max_players);
         else snprintf(details, dn, E_FRIENDS "Playing together");
         break;
+    case DISCORD_AT_ARKS: snprintf(details, dn, g->book ? E_BOOK "Browsing the Ark Book" : E_KEY "Scanning Yo-kai Arks"); break;
     default: return;  /* starting up: the game's name alone */
     }
     if (g->rank >= 0 && g->rank < (int)sizeof ranks - 1) snprintf(state, sn, E_WATCH "Watch Rank %c", ranks[g->rank]);

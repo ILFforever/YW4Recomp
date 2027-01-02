@@ -178,6 +178,12 @@ int main(void) {
     g.where = DISCORD_AT_TOGETHER, g.players = 3, g.max_players = 4;  /* another room: its players */
     discord_presence_text(&g, 0, d, sizeof d, s, sizeof s);
     CHECK(!strcmp(d, "\xf0\x9f\x91\xa5 Playing together (3 of 4)"));
+    g.where = DISCORD_AT_ARKS;  /* Ark Scan, then with its book opened */
+    discord_presence_text(&g, 0, d, sizeof d, s, sizeof s);
+    CHECK(!strcmp(d, "\xf0\x9f\x97\x9d\xef\xb8\x8f Scanning Yo-kai Arks") && !strcmp(s, "\xe2\x8c\x9a Watch Rank B"));
+    g.book = 1;
+    discord_presence_text(&g, 0, d, sizeof d, s, sizeof s);
+    CHECK(!strcmp(d, "\xf0\x9f\x93\x96 Browsing the Ark Book"));
     DiscordActivity b = {.details = "x", .button_label = "Get YW4 Recomp", .button_url = "https://example.org/"};
     discord_activity_json(j, sizeof j, 42, &b, 9);
     CHECK(strstr(j, "\"buttons\":[{\"label\":\"Get YW4 Recomp\",\"url\":\"https://example.org/\"}]"));

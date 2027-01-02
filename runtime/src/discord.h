@@ -17,12 +17,14 @@
 enum { DISCORD_AT_START, DISCORD_AT_TITLE, DISCORD_AT_FIELD, DISCORD_AT_BATTLE,
        DISCORD_AT_TRADE,      /* in a trade's room (local play, decision 0082) */
        DISCORD_AT_BLASTERS,   /* in a Blasters team's room (its scene 3, up to 4 players: measured 2026-11-20) */
-       DISCORD_AT_TOGETHER }; /* in another local play room */
+       DISCORD_AT_TOGETHER,   /* in another local play room */
+       DISCORD_AT_ARKS };     /* in the Yo-kai Pad's Ark Scan (decisions 0095, 0096) */
 enum { DISCORD_AREA_MAX = 96 };
 typedef struct {
     int where;                    /* DISCORD_AT_... */
     int players, max_players;     /* DISCORD_AT_TRADE / BLASTERS / TOGETHER: the room's players now and at most */
     int mission;                  /* DISCORD_AT_BLASTERS: on a mission (battle.c battle_busters), else the team room */
+    int book;                     /* DISCORD_AT_ARKS: the Ark Book was opened there */
     int rank;                     /* the Watch Rank, 0 E .. 5 S (3: B); -1 not known */
     char area[DISCORD_AREA_MAX];  /* UTF-8; "" not known */
     char sub[DISCORD_AREA_MAX];   /* the zone in it ("Meeting Bridge"), UTF-8; "" none */

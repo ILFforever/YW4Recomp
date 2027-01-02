@@ -10,6 +10,7 @@
  *
  * Those are the game's functions, so they run here, in the field's player controller hook on the game's thread, and
  * only when the map ID changed, not on the presence thread. */
+#include "arkshow.h"
 #include "discord_game.h"
 
 #include <stdio.h>
@@ -21,6 +22,7 @@
 #include "pause.h"
 #include "relay.h"
 #include "yw4load.h"
+#include "nfc.h"
 
 enum {
     GAME_PTR = 0x1548fd8,   /* G: the game's globals */
@@ -221,6 +223,13 @@ void discord_game_read(DiscordGame *out) {
     out->rank = rank;
     host_unlock(&lock);
     out->where = battle_active() ? DISCORD_AT_BATTLE : out->area[0] || out->rank >= 0 ? DISCORD_AT_FIELD : DISCORD_AT_START;
+    /* Ark Scan: the book comes and goes with each Ark, so once opened it counts until Ark Scan is left (no flicker) */
+    static uint32_t book_visit;  /* only the presence's thread is here */
+    uint32_t visit = nfc_ark_scan_visit();
+    if (visit) {
+        if (arkshow_on()) book_visit = visit;
+        out->where = DISCORD_AT_ARKS, out->book = book_visit == visit;
+    }
     /* in a local play room (ldn.c): that first. A trade's room is scene 1 for 2 (measured 2026-11-19), a Blasters
      * team's scene 3 for 4 (2026-11-20) */
     int scene = 0;
