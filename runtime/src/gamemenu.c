@@ -1692,7 +1692,6 @@ static const char *const ICON_PERF = "<path d=\"M3 20h18M5 16l4-5 4 3 6-8\"/>";
 /* a globe: the Online tab */
 static const char *const ICON_ONLINE =
     "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18\"/>";
-static const char *const ICON_SEARCH = "<path d=\"M4.5 10.5a6 6 0 1 0 12 0a6 6 0 1 0-12 0M15 15l5 5\"/>";
 /* a bug: its body, a line down its back, legs and feelers */
 static const char *const ICON_BUG =
     "<path d=\"M8 10a4 4 0 0 1 8 0v4a4 4 0 0 1-8 0zM12 10v8M4 12h4M16 12h4M5 7.5l3 2M19 7.5l-3 2M5 18.5l3-2M19 18.5"
@@ -4416,18 +4415,17 @@ static void draw_ark_book(const UiCanvas *c) {
     k /= c->s, x0 = (x0 - c->ox) / c->s, y0 = (y0 - c->oy) / c->s;
 #define BX(v) (x0 + (v) * k)
 #define BY(v) (y0 + (v) * k)
-    for (int t = ARKTAB_FAVOURITES; t <= ARKTAB_SEARCH; t++) {
+    for (int t = ARKTAB_FAVOURITES; t <= ARKTAB_GENERAL; t++) {
         int on = t == s.spread.tab;
         float x = on ? 28 : 36, y = 52 + 57 * (float)t, w = 200 - x;
         char name[ARK_TRIBE_MAX];
         if (t >= ARKTAB_TRIBE && t < ARKTAB_SPECIAL) arks_tribe_name(t - ARKTAB_TRIBE + 1, name);
-        else snprintf(name, sizeof name, "%s", t == ARKTAB_FAVOURITES ? "Favourites" : t == ARKTAB_SPECIAL ? "Special" : t == ARKTAB_GENERAL ? "General" : "Search");
+        else snprintf(name, sizeof name, "%s", t == ARKTAB_FAVOURITES ? "Favourites" : t == ARKTAB_SPECIAL ? "Special" : "General");
         uint32_t ink = on ? 0x3a1216 : 0xf0d9c0;
         ui_box(c, BX(x), BY(y), w * k, 50 * k, 14 * k, on ? 0xf6ecd6 : 0x6a1a21, 2 * k, on ? 0xd0a066 : 0x8f3a3f);
-        if (t == ARKTAB_SEARCH) ui_icon(c, ICON_SEARCH, BX(x + 16), BY(y + 12), 26 * k, 2.6f, ink);
-        else arkshow_tab_picture(c, t, BX(x + 14), BY(y + 10), 30 * k);
+        arkshow_tab_picture(c, t, BX(x + 14), BY(y + 10), 30 * k);
         ui_text_in(c, UI_GOTHIC_700, 16 * k, BX(x + 54), BY(y), (w - 60) * k, 50 * k, 0, name, ink);
-        hit_add(BX(x), BY(y), w * k, 50 * k, t == ARKTAB_SEARCH ? HIT_BOOK_SEARCH : HIT_BOOK_TAB, t, 0);
+        hit_add(BX(x), BY(y), w * k, 50 * k, HIT_BOOK_TAB, t, 0);
     }
     hit_add(BX(212), BY(26 + 548), 250 * k, 28 * k, HIT_BOOK_TURN, -1, 0);
     if (!s.search) hit_add(BX(834 + 372), BY(26 + 548), 250 * k, 28 * k, HIT_BOOK_TURN, 1, 0);
@@ -4436,6 +4434,7 @@ static void draw_ark_book(const UiCanvas *c) {
         arkbook_place(s.spread.n > 16 ? 5 : 4, i, r);
         hit_add(BX(212 + r[0]), BY(26 + r[1]), r[2] * k, r[3] * k, HIT_BOOK_PLACE, i, 0);
     }
+    if (!s.search) hit_add(BX(212 + ARKBOOK_LENS_X - 4), BY(26 + ARKBOOK_LENS_Y - 4), (ARKBOOK_LENS + 8) * k, (ARKBOOK_LENS + 8) * k, HIT_BOOK_SEARCH, 0, 0);
     if (s.any) hit_add(BX(834 + 290), BY(26 + 500), 312 * k, 48 * k, HIT_BOOK_USE, 0, 0);
     if (s.any) hit_add(BX(834 + s.heart[0] - 6), BY(26 + s.heart[1] - 6), (s.heart[2] + 12) * k, (s.heart[3] + 12) * k, HIT_BOOK_HEART, 0, 0);
     if (s.note) hit_add(BX(0), BY(0), 1600 * k, 675 * k, HIT_BOOK_SPOT, -1, 0), hit_add(BX(212 + 42), BY(26 + 91), 566 * k, 405 * k, -1, 0, 0);

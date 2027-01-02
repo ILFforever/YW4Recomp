@@ -535,7 +535,9 @@ void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread) {
     ui_text(c, UI_ROUNDED_800, 29, 74, 14, 38, title, INK);
     if (s->parts > 1) snprintf(t, sizeof t, "Page %d of %d", s->part, s->parts);
     else snprintf(t, sizeof t, s->n == 1 ? "%d Ark" : "%d Arks", s->n);
-    ui_text_in(c, UI_GOTHIC_700, 17, 300, 16, 300, 34, 2, t, DIM);
+    ui_text_in(c, UI_GOTHIC_700, 17, 250, 16, 302, 34, 2, t, DIM);
+    ui_box(c, ARKBOOK_LENS_X, ARKBOOK_LENS_Y, ARKBOOK_LENS, ARKBOOK_LENS, ARKBOOK_LENS / 2.0f, RED_DEEP, 0, 0);  /* to the index */
+    ui_icon(c, LENS, ARKBOOK_LENS_X + 8, ARKBOOK_LENS_Y + 8, ARKBOOK_LENS - 16, 2.8f, 0xfff3df);
     ui_rect(c, 22, 57, 578, 3, RED_DEEP, 1);
     int cols = s->n > 16 ? 5 : 4;
     for (int i = 0; i < s->n; i++) {

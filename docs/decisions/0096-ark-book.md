@@ -62,7 +62,8 @@ the made pages stay as they are.
 prizes with the likeliest Ark first, its chance on a tag. Words are matched at their start, so "koma" doesn't find Nekomata; in Japanese
 anywhere. Tab (RB) lays a note with the filters on the page. What can be chosen there is one list of boxes (`arkbook_spots`) that the
 drawing, the mouse and the moving from one to the next all use. It replaced the first version's list of Arks (decision 0095); its
-button is a tab at the left, as the mock-up's place for it at the top right went to the prizes.
+button is in each left page's header, as the mock-up's place for it at the top right went to the prizes (a tab at the left would hang
+past the page: owner, 2027-01-02).
 
 **Odds.** A prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by
 how likely that number is, one less the chance that every draw misses. That the draws don't depend on each other is assumed: not
