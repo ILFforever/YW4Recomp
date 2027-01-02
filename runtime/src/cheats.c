@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "arks.h"
 #include "cheats.h"
 #include "yw4rt.h"
 
@@ -93,6 +94,32 @@ void cheat_crank_toggle(void) {
         fprintf(stderr, "yw4: cheat: cranks left was %d, now 1\n", *left == 0xff ? -1 : 0);
         *left = 1;
     }
+}
+
+/* Unlimited Arks (YW4_CHEAT_ARKS=daily or all): Ark Scan takes a used Ark again, and a used one isn't written into the save's
+ * lists (yw4_hook_ark_used, nfc.c). Arks used before stay in the lists: off, the game's limits hold for them again. */
+static int arks_mode = -1;  /* -1: not read yet */
+
+int cheat_arks_get(void) {
+    int v = __atomic_load_n(&arks_mode, __ATOMIC_RELAXED);
+    if (v < 0) {
+        const char *e = getenv("YW4_CHEAT_ARKS");
+        v = !e ? CHEAT_ARKS_OFF : !strcmp(e, "all") ? CHEAT_ARKS_ALL : !strcmp(e, "daily") ? CHEAT_ARKS_DAILY : CHEAT_ARKS_OFF;
+        __atomic_store_n(&arks_mode, v, __ATOMIC_RELAXED);
+    }
+    return v;
+}
+
+int cheat_arks_unlimited(int daily) {
+    return cheats_allowed() && cheat_arks_get() >= (daily ? CHEAT_ARKS_DAILY : CHEAT_ARKS_ALL);
+}
+
+void cheat_arks_next(void) {
+    static const char *const said[CHEAT_ARKS_N] = {"off", "the daily ones", "all"};
+    int v = (cheat_arks_get() + 1) % CHEAT_ARKS_N;
+    __atomic_store_n(&arks_mode, v, __ATOMIC_RELAXED);
+    arks_unlimited(cheat_arks_unlimited(0), cheat_arks_unlimited(1));  /* the Ark Book shows them as unused */
+    fprintf(stderr, "yw4: cheat: unlimited Arks: %s\n", said[v]);
 }
 
 /* Unlimited coins (YW4_CHEAT_COINS=1): spending a Crank-a-kai coin leaves the coin's count as it was.

@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "arks.h"
+#include "cheats.h"
 #include "hle.h"
 #include "host.h"
 #include "kernel.h"
@@ -260,6 +261,7 @@ int yw4_hook_ark_wait(CPUState *c) {
     uint64_t arks = table(c, G_ARKS);
     names.c = c, names.items = table(c, G_ITEMS), names.n = 0;
     ArkNames fn = {&names, yokai_name, item_name};
+    arks_unlimited(cheat_arks_unlimited(0), cheat_arks_unlimited(1));
     arks_read(GPTR(arks), GPTR(table(c, G_YOKAI)),
               GPTR(at(*(const uint64_t *)GPTR(yw4_image_base + GAME_PTR), G_USED)), &fn);
     return 0;
@@ -276,6 +278,19 @@ int yw4_hook_ark_reader_wait(CPUState *c) {
  * picture still for that long. */
 int yw4_hook_ark_close_wait(CPUState *c) {
     c->x[0] = 1000 * 1000;
+    return 0;
+}
+
+/* f_724ae0, the page's state 7, once the Ark's row is found (x8; x19 the page): the tag's ID is next looked for in the save's
+ * list of used Arks, and put in its first free place (x20 points to the ID). With the Unlimited Arks cheat the ID looked for
+ * is one no list has, and what is put there is nothing: the place stays free and the save as it was. */
+int yw4_hook_ark_used(CPUState *c) {
+    static uint64_t nothing;
+    enum { ROW_DAILY = 0x44, PAGE_ID = 0x3d7 };
+    const uint8_t *row = GPTR(c->x[8]);
+    if (!row || !cheat_arks_unlimited(row[ROW_DAILY] != 0)) return 0;
+    memset((uint8_t *)GPTR(c->x[19]) + PAGE_ID, 0xff, 8);
+    nothing = 0, c->x[20] = GADDR(&nothing);
     return 0;
 }
 

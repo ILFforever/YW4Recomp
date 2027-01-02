@@ -577,6 +577,15 @@ int arks_read(const void *config, const void *yokai, const void *used, const Ark
 }
 
 /* ---- The page */
+static int unlimited[2];  /* under lock: the ones that work once, the daily ones */
+void arks_unlimited(int once, int daily) {
+    host_lock(&lock);
+    int other = unlimited[0] != once || unlimited[1] != daily;
+    unlimited[0] = once, unlimited[1] = daily;
+    host_unlock(&lock);
+    if (other) __atomic_add_fetch(&changes, 1, __ATOMIC_RELEASE);
+}
+
 int arks_count(void) {
     host_lock(&lock);
     int n = lists[shown].count;
@@ -641,8 +650,12 @@ int arks_lines(const ArkQuery *q, int first, ArkLine *out, int max) {
         const Ark *a = &r->line.ark;
         if ((q->tribe && a->tribe != q->tribe) || (q->rank && a->rank != q->rank)) continue;
         if ((q->limit == ARK_LIMIT_ONCE && a->daily) || (q->limit == ARK_LIMIT_DAILY && !a->daily)) continue;
-        if ((q->hide_used && !r->line.left) || !has_words(l, r, words)) continue;
-        if (out && n >= first && n - first < max) out[n - first] = r->line;
+        int free = unlimited[!!a->daily];
+        if ((q->hide_used && !r->line.left && !free) || !has_words(l, r, words)) continue;
+        if (out && n >= first && n - first < max) {
+            out[n - first] = r->line;
+            if (free) out[n - first].left = r->line.count, out[n - first].ark.used = 0;
+        }
         n++;
     }
     host_unlock(&lock);

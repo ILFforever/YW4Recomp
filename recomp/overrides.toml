@@ -1156,6 +1156,13 @@ why = "Ark Scan's page reads the tag's data: a virtual Ark's number goes there i
 
 [[hook]]
 module = "main"
+offset = "0x724ae0"
+at = "0x724bd4"
+native = "yw4_hook_ark_used"
+why = "Unlimited Arks (a cheat): a used Ark is taken again, and none is written into the save's lists (runtime/src/nfc.c)"
+
+[[hook]]
+module = "main"
 offset = "0x959610"
 at = "0x95978c"
 native = "yw4_hook_ark_reader_wait"

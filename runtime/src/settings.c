@@ -654,6 +654,12 @@ static const Setting cheats[] = {
      {"OFF", "ON"},
      {"EACH CRANK COSTS A COIN", "COINS NEVER RUN OUT"}, 2, cheat_coins_get, cheat_coins_toggle,
      "YW4_CHEAT_COINS", {"0", "1"}},
+    {"CHEATS", "UNLIMITED ARKS",
+     "ARKS YOU SCAN ARE NOT USED UP, SO YOU CAN USE THEM AGAIN. DAILY: ONLY THE ONCE-A-DAY ONES. ALL: ALSO THE ONES THAT "
+     "WORK ONLY ONCE. IT TAKES EFFECT AT ONCE. OFF: THE GAME'S OWN LIMITS.",
+     {"OFF", "DAILY", "ALL"},
+     {"THE GAME'S OWN LIMITS", "ONCE-A-DAY ARKS ANY TIME", "EVERY ARK ANY TIME"}, CHEAT_ARKS_N, cheat_arks_get, cheat_arks_next,
+     "YW4_CHEAT_ARKS", {"0", "daily", "all"}},
 };
 enum { NPLAYER = sizeof player / sizeof *player, NDEVELOPER = sizeof developer / sizeof *developer,
        NCHEATS = sizeof cheats / sizeof *cheats, NSETTINGS = NPLAYER + NDEVELOPER + NCHEATS, LINK_ROW = NPLAYER };

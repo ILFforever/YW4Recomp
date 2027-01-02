@@ -110,6 +110,23 @@ battle is. It decides shops, map items and battle drops too.
 **Not tested:** this code in the running game, and the launcher's switch end to end (the page was only looked at in a
 browser, where the switch sends the right key).
 
+## Unlimited Arks
+
+Owner, 2027-01-03: Arks that can be used again, as a cheat, so the limits of decision 0095 stay for everyone who doesn't ask.
+One row with three choices (`YW4_CHEAT_ARKS`: 0, `daily`, `all`) and not two switches: one-time Arks without a limit but daily
+ones with it is nothing anyone wants.
+
+Ark Scan's page looks the tag's ID up in the save's list of used Arks (1,000 that work once, 300 of the day) and writes it
+into the first free place, all in one function (`f_724ae0`). A hook between finding the Ark's row and that search
+(`yw4_hook_ark_used`, `nfc.c`) gives the search an ID no list has, and the writing an empty one. So:
+
+- Arks used before the cheat was on work again too, and the lists in the save stay as they were: with the cheat off, the
+  game's limits hold again, also for those.
+- The lists can't fill up.
+- The item eleven Arks give the first time is still given once in a save: that is a list of its own.
+
+The Ark Book shows none as used while it is on (`arks_unlimited`). Nothing online was changed: what was won this way can be traded.
+
 ## Where the switch is
 
 The owner chose option B of the design canvas (<https://claude.ai/artifact/XcwzdE1gju4aNQJgxgE2e5>): a **Cheats**

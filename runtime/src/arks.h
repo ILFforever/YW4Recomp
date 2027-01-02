@@ -54,6 +54,8 @@ typedef struct {
  * game's thread, while it holds them loaded. Returns how many Arks there are now. */
 int arks_read(const void *config, const void *yokai, const void *used, const ArkNames *names);
 int arks_count(void);          /* 0: not read yet */
+/* A cheat (cheats.h): the Arks that work once, and the daily ones, are never used up: arks_lines says none is. */
+void arks_unlimited(int once, int daily);
 uint32_t arks_changes(void);   /* changes each time the list was read again */
 
 /* One line of the page: Arks that differ only in their number show as one */

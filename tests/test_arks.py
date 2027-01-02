@@ -343,6 +343,14 @@ static void test_used(void) {
     CHECK(!got[0].ark.daily);
     SAME(LIST(.limit = ARK_LIMIT_DAILY, .hide_used = 1), "Beta");
     CHECK(got[0].ark.number == 104);
+    /* the cheat: none is used up, and with it off again they are */
+    uint32_t before = arks_changes();
+    arks_unlimited(0, 1);
+    CHECK(arks_changes() != before && ark(100)->used && !ark(103)->used && line(103)->left == line(103)->count);
+    arks_unlimited(1, 1);
+    CHECK(!ark(100)->used && !ark(102)->used && !ark(105)->used && ask((ArkQuery){.hide_used = 1}) == ask((ArkQuery){0}));
+    arks_unlimited(0, 0);
+    CHECK(ark(100)->used && ark(103)->used);
 }
 
 static void test_lines(void) {
