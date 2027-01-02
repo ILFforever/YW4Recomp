@@ -3853,7 +3853,9 @@ static void panel_pad_triggers(void) {
         else if (v > 24000 && !held[i]) {
             held[i] = 1;
             if (bindings_capturing()) continue;
-            if (gamemenu_open() && !settings_legacy_open())  /* the overlay: LT / RT as LB / RB, a page's sections */
+            if (gamemenu_book() && !settings_legacy_open())  /* the Ark Book: LB / RB go by tabs, these by pages */
+                gamemenu_action(i ? GM_R2 : GM_L2), yw4_hid_note_key(i ? "M_R2" : "M_L2");
+            else if (gamemenu_open() && !settings_legacy_open())  /* the overlay: LT / RT as LB / RB, a page's sections */
                 gamemenu_action(i ? GM_NEXT : GM_PREV), yw4_hid_note_key(i ? "M_NEXT" : "M_PREV");
             else settings_legacy_action(SETTINGS_PAGE), yw4_hid_note_key("PAGE");
         }

@@ -15,7 +15,6 @@
 #include "host.h"
 
 enum { OPENING = 2300, CLOSING = 1500 };  /* ms */
-enum { TABS = ARKTAB_SEARCH, TAB_PX = 96 };
 
 static HostLock lock = HOST_LOCK_INIT;
 static HostCond wake = HOST_COND_INIT;
@@ -40,7 +39,6 @@ static Bc7Picture waiting[BOOK_TEX];
 static uint8_t want[BOOK_TEX];       /* pages the painter should draw: 2 now, 1 when it has time */
 static uint32_t asked[BOOK_TEX];     /* goes up with each change, so an outdated drawing isn't shown */
 static float scale;                  /* pixels a unit in this window; 0: not known yet, nothing is drawn until then */
-static struct { uint8_t *px; int w, h; } tab_px[TABS];
 static int painter;                  /* 1: the thread runs */
 static int uploaded[BOOK_TEX];       /* pictures the card has */
 static int loaded, rest;             /* the made pages were taken; the painter should give back the pictures' files */
@@ -130,10 +128,12 @@ static int paint_one(void) {
     if (n < BOOK_COVER && spread < 0) return 1;  /* a page of favourites that is gone */
     UiCanvas c;
     int cover = n >= BOOK_COVER && n != BOOK_BLANK;
-    if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) return 1;
+    if (!(n == BOOK_TABS ? canvas(&c, 2 * BOOK_TAB_W, BOOK_NTABS * BOOK_TAB_H, s)
+                         : canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s))) return 1;
     if (n == BOOK_COVER) arkbook_draw_cover(&c);
     else if (n == BOOK_LINING) arkbook_draw_lining(&c);
     else if (n == BOOK_BOARD) arkbook_draw_board(&c);
+    else if (n == BOOK_TABS) arkbook_draw_tabs(&c);
     else if (n == BOOK_BLANK || n & 1) arkbook_draw_right(&c, &b, spread, place);
     else arkbook_draw_left(&c, &b, spread);
     Bc7Picture p = bc7_picture(c.px, (uint32_t)c.w, (uint32_t)c.h);
@@ -176,7 +176,7 @@ static void paint(void *arg) {
             int made = take_made_pages(&b);
             if (!made) {  /* none, or of other mods: the cover first, then what is open, then all of them into the file */
                 host_lock(&lock);
-                want[BOOK_COVER] = want[BOOK_LINING] = want[BOOK_BOARD] = want[BOOK_BLANK] = 2;
+                want[BOOK_COVER] = want[BOOK_LINING] = want[BOOK_BOARD] = want[BOOK_BLANK] = want[BOOK_TABS] = 2;
                 host_unlock(&lock);
                 make = 1;
             }
@@ -185,14 +185,6 @@ static void paint(void *arg) {
         if (!files) {
             uint64_t t0 = now_ms();
             arkfiles_open(), files = 1;
-            for (int t = ARKTAB_FAVOURITES; t < TABS; t++) {  /* once, kept */
-                UiCanvas c;
-                if (tab_px[t].px || !canvas(&c, TAB_PX, TAB_PX, 1)) continue;
-                arkbook_draw_tab(&c, t, 0, 0, TAB_PX);
-                tab_px[t].w = c.w, tab_px[t].h = c.h;
-                __atomic_store_n(&tab_px[t].px, c.px, __ATOMIC_RELEASE);
-            }
-            changed();
             fprintf(stderr, "yw4: ark book: the pictures' files in %llu ms\n", (unsigned long long)(now_ms() - t0));
         }
         paint_asked();
@@ -255,7 +247,7 @@ void arkshow_open(void) {
         if (!st.opened) st.opened = 1, st.to = book.nfav ? 0 : arkbook_slot(&book, 0);  /* the favourites, if there are any */
         st.on = 1, st.closing = st.shut = 0, st.send = 0, st.since = now_ms(), st.from = st.to;
         if (!painter) painter = !host_thread_start(paint, NULL, 1u << 20);
-        ask_spread(st.to), ask_ours(0), rest = 0;
+        ask_spread(st.to), ask_ours(0), ask(BOOK_TABS, 1), rest = 0;
     }
     host_unlock(&lock);
     changed();
@@ -332,6 +324,12 @@ void arkshow_tab(int tab) {
             break;
         }
     host_unlock(&lock);
+}
+void arkshow_next_tab(int by) {
+    host_lock(&lock);
+    int tab = st.on && book.nspreads ? book.spread[st.to].tab + by : -1;
+    host_unlock(&lock);
+    if (tab >= ARKTAB_FAVOURITES && tab <= ARKTAB_GENERAL) arkshow_tab(tab);
 }
 static void pick(int place) {  /* under lock */
     if (place < 0 || place >= book.spread[st.to].n || place == st.place[slot_now()]) return;
@@ -572,14 +570,6 @@ int arkshow_state(ArkshowState *s) {
     return on;
 }
 
-int arkshow_tab_picture(const UiCanvas *c, int tab, float x, float y, float size) {
-    if (tab < 0 || tab >= TABS) return 0;
-    const uint8_t *px = __atomic_load_n(&tab_px[tab].px, __ATOMIC_ACQUIRE);  /* made once, kept */
-    if (!px) return 0;
-    ui_image(c, px, tab_px[tab].w, tab_px[tab].h, x, y, size, size, 0);
-    return 1;
-}
-
 /* ---- the present's side */
 
 static uint64_t last_shown;  /* present thread; 0: nothing to give back */
@@ -607,10 +597,10 @@ void arkshow_upload(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
     host_lock(&lock);
     if (fabsf(s - scale) > 0.001f) {  /* another window size: the open pages again */
         scale = s;
-        if (st.on && book.nspreads) ask_spread(st.to);
+        if (st.on && book.nspreads) ask_spread(st.to), ask(BOOK_TABS, 1);
     }
     /* What is seen first goes first; a few a frame, so none waits for the whole book */
-    int order[BOOK_TEX], n = 0, first[] = {BOOK_COVER, BOOK_BOARD, BOOK_LINING, BOOK_BLANK, book.nspreads ? left_of(st.to) : 0,
+    int order[BOOK_TEX], n = 0, first[] = {BOOK_COVER, BOOK_BOARD, BOOK_LINING, BOOK_BLANK, BOOK_TABS, book.nspreads ? left_of(st.to) : 0,
                                      book.nspreads ? right_of(st.to) : 1, book.nspreads ? left_of(st.from) : 0, book.nspreads ? right_of(st.from) : 1};
     for (size_t i = 0; i < sizeof first / sizeof *first; i++) order[n++] = first[i];
     for (int i = 0; i < BOOK_TEX && n < BOOK_TEX; i++) {
@@ -641,7 +631,8 @@ void arkshow_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, ui
         uploaded[BOOK_LINING] && uploaded[left_of(st.to)] && uploaded[right_of(st.to)]))
         st.since = now;
     int on = st.on && book.nspreads;
-    BookPose p = {.from = st.from, .to = st.to, .turn = (float)(now - st.turned), .open = openness(now)};
+    BookPose p = {.from = st.from, .to = st.to, .turn = (float)(now - st.turned), .open = openness(now),
+                  .tab = on ? book.spread[st.to].tab : -1, .tab_was = on ? book.spread[st.from].tab : -1};
     for (int i = 0; i < book.nspreads; i++) p.slot[i] = (uint8_t)book.spread[i].slot;
     if (on && still(now)) {  /* the ring round the picked Ark */
         int n = book.spread[st.to].n, at = st.place[slot_now()];

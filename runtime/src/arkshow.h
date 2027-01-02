@@ -20,6 +20,7 @@ enum { ARKSHOW_LEFT, ARKSHOW_RIGHT, ARKSHOW_UP, ARKSHOW_DOWN };
 void arkshow_move(int way);        /* to another Ark on the page; over its edge: the next page */
 void arkshow_turn(int by);         /* so many spreads on or back */
 void arkshow_tab(int tab);         /* to a tab's first spread (ARKTAB_*) */
+void arkshow_next_tab(int by);     /* the first page of the tab after (1) or before (-1) the open one, if there is one */
 void arkshow_pick(int place);      /* the spread's Ark number `place` */
 /* The index at the back of the book. Opening it, the pages turn to it; arkshow_search(0) turns back to where it was opened. */
 void arkshow_search(int on);
@@ -52,8 +53,7 @@ typedef struct {
     int nspots;
 } ArkshowState;
 int arkshow_state(ArkshowState *s);  /* 0: not on */
-uint32_t arkshow_changes(void);      /* when to draw the overlay's own part again: the tabs, the key hints, the mouse's list */
-int arkshow_tab_picture(const UiCanvas *c, int tab, float x, float y, float size);  /* 0: not loaded yet */
+uint32_t arkshow_changes(void);      /* when to draw the overlay's own part again: the key hints, the mouse's list */
 
 /* Where the book's 1600 x 675 design lies in a picture of w x h: pixels a unit, and its corner (book3d.c's own rule). */
 void arkshow_fit(float w, float h, float *s, float *x, float *y);

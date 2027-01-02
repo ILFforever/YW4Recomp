@@ -11,15 +11,17 @@
 #include "vk.h"
 
 enum { BOOK_SPREADS = 24 };                     /* at most this many pairs of pages */
-enum { BOOK_COVER = 2 * BOOK_SPREADS, BOOK_LINING, BOOK_BOARD, BOOK_BLANK, BOOK_TEX };
+enum { BOOK_COVER = 2 * BOOK_SPREADS, BOOK_LINING, BOOK_BOARD, BOOK_BLANK, BOOK_TABS, BOOK_TEX };
 /* picture numbers: 2 * s the left page of the spread with the pictures s (BookPose.slot), 2 * s + 1 its right page; then the closed book's front, the inside of
- * the cover, the open covers under the pages, and an empty page */
+ * the cover, the open covers under the pages, an empty page, and the tabs at the book's left: a row a tab, as it is and as it is chosen */
+enum { BOOK_NTABS = 9, BOOK_TAB_W = 184, BOOK_TAB_H = 57 };  /* a tab's part of that picture, units */
 
 typedef struct {
     uint8_t slot[BOOK_SPREADS];  /* which pictures the i-th spread from the front has */
     int from, to;     /* the spread shown, and the one the pages turn to (the same: nothing turns) */
     float turn;       /* ms since the turn began (book3d_turn_ms: done) */
     float open;       /* 0 closed .. 1 open */
+    int tab, tab_was; /* the chosen tab, and the one before this turn; -1: none */
     float ring[4];    /* a ring on the left page's side: x, y, w, h from its corner; w 0: none */
 } BookPose;
 

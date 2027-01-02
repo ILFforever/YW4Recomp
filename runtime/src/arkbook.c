@@ -796,6 +796,19 @@ void arkbook_draw_board(const UiCanvas *c) {
         ui_rect(c, 598 + (float)i * 0.2f, 16, 0.2f, 572, i / 10 & 1 ? 0xd8c8a4 : 0xf0e4c8, 1);
 }
 
+void arkbook_draw_tabs(const UiCanvas *c) {
+    for (int i = 0; i < 2 * BOOK_NTABS; i++) {
+        int t = i / 2, on = i & 1;
+        float x = 2 + (float)on * BOOK_TAB_W, y = 3 + BOOK_TAB_H * (float)t;
+        char name[ARK_TRIBE_MAX];
+        if (t >= ARKTAB_TRIBE && t < ARKTAB_SPECIAL) arks_tribe_name(t - ARKTAB_TRIBE + 1, name);
+        else snprintf(name, sizeof name, "%s", t == ARKTAB_FAVOURITES ? "Favourites" : t == ARKTAB_SPECIAL ? "Special" : "General");
+        ui_box(c, x, y, BOOK_TAB_W - 4, 50, 14, on ? 0xf6ecd6 : 0x6a1a21, 2, on ? 0xd0a066 : 0x8f3a3f);
+        arkbook_draw_tab(c, t, x + 14, y + 10, 30);
+        ui_text_in(c, UI_GOTHIC_700, 16, x + 54, y, 104, 50, 0, name, on ? 0x3a1216 : 0xf0d9c0);
+    }
+}
+
 /* ---- yw4 --make-ark-book */
 static uint8_t *canvas(UiCanvas *c, int w, int h, float s) {
     *c = (UiCanvas){NULL, (int)((float)w * s + 0.5f), (int)((float)h * s + 0.5f), s, 0, 0};
@@ -820,15 +833,17 @@ int arkbook_save(const ArkBook *now, const char *out, void (*between)(void)) {
     snprintf(part, sizeof part, "%s.part", out);
     FILE *f = fopen(part, "wb");
     if (!f) return fprintf(stderr, "yw4: ark book: cannot write %s\n", part), 1;
-    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nown + 4), (uint32_t)b.nown, arkbook_print(&b) ^ arkfiles_pictures_print()};
+    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nown + 5), (uint32_t)b.nown, arkbook_print(&b) ^ arkfiles_pictures_print()};
     int bad = fwrite(head, sizeof head, 1, f) != 1;
-    for (int i = 0; i < 2 * b.nown + 4 && !bad; i++) {
+    for (int i = 0; i < 2 * b.nown + 5 && !bad; i++) {
         UiCanvas c;
         int number = i < 2 * b.nown ? i : BOOK_COVER + i - 2 * b.nown, cover = number >= BOOK_COVER && number != BOOK_BLANK;
-        if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) { bad = 1; break; }
+        if (!(number == BOOK_TABS ? canvas(&c, 2 * BOOK_TAB_W, BOOK_NTABS * BOOK_TAB_H, s)
+                                  : canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s))) { bad = 1; break; }
         if (number == BOOK_COVER) arkbook_draw_cover(&c);
         else if (number == BOOK_LINING) arkbook_draw_lining(&c);
         else if (number == BOOK_BOARD) arkbook_draw_board(&c);
+        else if (number == BOOK_TABS) arkbook_draw_tabs(&c);
         else if (number == BOOK_BLANK) arkbook_draw_right(&c, &b, -1, 0);
         else if (i & 1) arkbook_draw_right(&c, &b, arkbook_slot(&b, i / 2), 0);
         else arkbook_draw_left(&c, &b, arkbook_slot(&b, i / 2));

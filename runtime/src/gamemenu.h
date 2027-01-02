@@ -29,7 +29,8 @@ enum { GM_RESUME, GM_SETTINGS, GM_CONTROLS, GM_ONLINE, GM_PERF, GM_CHEATS, GM_BU
  * next section (LB / RB, LT / RT, Q / E). Lists stop at their ends. */
 /* GM_CLEAR: clear a binding (X, Delete). GM_ALT (P or H, Y / Triangle): on the Settings page Preview, in the
  * preview the bar hidden or shown. */
-enum { GM_UP, GM_DOWN, GM_LEFT, GM_RIGHT, GM_ACCEPT, GM_BACK, GM_LEAVE, GM_PREV, GM_NEXT, GM_CLEAR, GM_ALT };
+enum { GM_UP, GM_DOWN, GM_LEFT, GM_RIGHT, GM_ACCEPT, GM_BACK, GM_LEAVE, GM_PREV, GM_NEXT, GM_CLEAR, GM_ALT,
+       GM_L2, GM_R2 };  /* in the Ark Book alone: elsewhere the triggers are GM_PREV and GM_NEXT */
 
 /* Preview (owner, 2026-11-06, canvas https://claude.ai/artifact/KvDDHw4thzRqDvzKWnBFn9 board B): from the Settings
  * page, the game runs again (the player held still) with a bar at the bottom holding the chosen section's graphics

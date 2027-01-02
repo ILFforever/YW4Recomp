@@ -40,7 +40,7 @@ the same list the game's memory fills (`arks.c`), and writes the spreads, the co
 open spread again at the window's own size and with what was used, about 80 ms a page at 5120x2160; the sharper page is taken
 when nothing moves. Made pages that don't fit the Arks the game has (other mods since the build: `arkbook_print`) are left
 aside: the cover and the open spread are drawn first, then all of them into the file, 1.4 s while the book is already open, so
-the next time they fit. The overlay draws only the tabs and the key
+the next time they fit. The overlay draws only the key
 hints; the book lies over it in 3D. A screenshot (F12) is then read from the window.
 
 **Memory** (owner, 2027-01-02: for the weakest hardware, say a graphics chip with 256 MB). The pages are packed to BC7 (`bc7.c`, mode
@@ -89,6 +89,14 @@ the size it is drawn at, from the file's smaller levels if it has them, so the p
 over 512 only the last is kept (`ARKPIC_KEPT`). The made pages also carry a number for the mods' picture files
 (`arkfiles_pictures_print`: paths, sizes, dates), so changed pictures alone make them again. Tried with 1024x1024 ones made
 by Real-ESRGAN (`realesr-animevideov3`, as decision 0093) as a mod of their own; nothing of it is in the repo.
+
+**The tabs are the book's too** (`BOOK_TABS`, one picture, two of each tab: as it is and chosen). Drawn by the overlay they could only
+appear and disappear: a slide would be a whole window drawn by the CPU each frame. They come out from behind the book one after the
+other in the last quarter of its opening, go back in as it closes, and the chosen one glides 8 units further out. A page turns in
+0.65 s, several in at most 1.18 s (owner, 2027-01-03: 0.85 was slow, 0.43 too fast).
+
+**A controller:** L1 / R1 go by tabs, L2 / R2 by pages (in the index R2 is the filters), triangle searches, circle goes back, cross uses
+the Ark, square is the favourite (owner, 2027-01-03). On a keyboard Q / E go by pages.
 
 ## Instead of
 

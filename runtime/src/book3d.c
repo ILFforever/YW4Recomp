@@ -315,6 +315,23 @@ static void gutter(float k) {
     shade(SPINE, SPINE + 16, TOP, PAGE_H, 0.16f * k, 0);
 }
 
+/* The tabs come out from behind the book one after the other as the last of its opening, and go back in the same way as it
+ * closes; the chosen one lies 8 further out. Their right ends stay under the book. */
+static void tabs(const BookPose *p) {
+    if (!bk.pic[BOOK_TABS].view) return;
+    for (int i = 0; i < BOOK_NTABS; i++) {
+        float out = span(p->open, 0.76f + 0.011f * (float)i, 0.91f + 0.011f * (float)i), move = span(p->turn, 0, 220);
+        if (out <= 0) continue;
+        float chosen = (i == p->tab ? move : 0) + (i == p->tab_was ? 1 - move : 0);
+        float x = 34 - 8 * chosen + 172 * (1 - out), y = 49 + BOOK_TAB_H * (float)i;
+        begin(BOOK_TABS, BOOK_TABS, 3, 0);
+        for (int k = 0; k < 4; k++)
+            point(x + (float)(k >> 1) * BOOK_TAB_W, y + (float)(k & 1) * BOOK_TAB_H, 0, EYE_PAGE, SPINE,
+                  0.5f * (float)((i == p->tab) + (k >> 1)), (float)(i + (k & 1)) / BOOK_NTABS, 1, 1, NULL);
+        end();
+    }
+}
+
 /* The front cover: a stiff board with a thickness, turned by `a` round the spine */
 static void board(float a, float eye_x) {
     float c = cosf(a), s = sinf(a), lit = 0.5f + 0.5f * fmaxf(0, cosf(a - 0.25f)) / cosf(0.25f), in = 0.6f + 0.4f * fmaxf(0, -c);
@@ -345,8 +362,8 @@ static void board(float a, float eye_x) {
     end();
 }
 
-static float turn_gap(int k) { return k > 1 ? fminf(70, 420.0f / (float)(k - 1)) : 0; }
-static float turn_each(int k) { return k > 1 ? 380 : 430; }
+static float turn_gap(int k) { return k > 1 ? fminf(100, 630.0f / (float)(k - 1)) : 0; }
+static float turn_each(int k) { return k > 1 ? 550 : 650; }
 float book3d_turn_ms(int from, int to) {
     int k = from < to ? to - from : from - to;
     return k ? turn_each(k) + turn_gap(k) * (float)(k - 1) : 0;
@@ -366,6 +383,7 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint
     win_w = (float)w, win_h = (float)h, fit_s = fminf(win_w / 1600, win_h / 675);
     fit_x = floorf((win_w - 1600 * fit_s) / 2), fit_y = floorf((win_h - 675 * fit_s) / 2), slide = 0;
     float alpha = 1;
+    tabs(p);
     if (p->open < 1) {  /* opening: the cover, then the empty first sheet, then the book lies open */
         float q = 0.22f + 0.78f * p->open, c = span(q, 0.235f, 0.76f), mv = span(q, 0.40f, 0.82f), pg = clamp01((q - 0.46f) / 0.42f);
         float eye_x = SPINE + 353 * (1 - mv);

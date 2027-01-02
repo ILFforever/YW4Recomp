@@ -1180,8 +1180,12 @@ static void ark_book_action(int a) {
     if (a == GM_BACK) s.note ? arkshow_note(0) : arkshow_search(0);
     else if (a >= GM_UP && a <= GM_RIGHT)
         arkshow_move(a == GM_LEFT ? ARKSHOW_LEFT : a == GM_RIGHT ? ARKSHOW_RIGHT : a == GM_UP ? ARKSHOW_UP : ARKSHOW_DOWN);
-    else if (a == GM_NEXT && s.search) arkshow_note(-1);  /* nothing comes after the index */
-    else if (a == GM_PREV || a == GM_NEXT) arkshow_turn(a == GM_NEXT ? 1 : -1);
+    else if ((a == GM_R2 || (a == GM_NEXT && !ark_pad)) && s.search) arkshow_note(-1);  /* nothing comes after the index */
+    else if (a == GM_L2 || a == GM_R2) arkshow_turn(a == GM_R2 ? 1 : -1);
+    else if (a == GM_PREV || a == GM_NEXT) {  /* a controller's shoulders go by tabs, its triggers by pages */
+        if (ark_pad) arkshow_next_tab(a == GM_NEXT ? 1 : -1);
+        else arkshow_turn(a == GM_NEXT ? 1 : -1);
+    }
     else if (a == GM_ACCEPT) s.search ? ark_press() : ark_book_use();
     else if (a == GM_CLEAR && !s.note) arkshow_favourite();
     else if (a == GM_ALT && !s.search) {
@@ -4405,8 +4409,7 @@ static void draw_side_panel(const UiCanvas *c, const GameMenuInfo *in, float H, 
     ui_text(c, UI_GOTHIC_400, 13, 20, vy, 19, ver, MUTED);
 }
 
-/* What of the Ark Book the overlay draws under it: the tabs, and where the mouse finds things (the book itself is
- * window.c's, in 3D). Measures are the book's design's, which lies as arkshow_fit says. */
+/* What of the Ark Book the overlay has: where the mouse finds things (the book itself, its tabs too, is window.c's, in 3D). Measures are the book's design's, which lies as arkshow_fit says. */
 static void draw_ark_book(const UiCanvas *c) {
     ArkshowState s;
     if (!arkshow_state(&s) || !s.tabs) return;
@@ -4416,15 +4419,7 @@ static void draw_ark_book(const UiCanvas *c) {
 #define BX(v) (x0 + (v) * k)
 #define BY(v) (y0 + (v) * k)
     for (int t = ARKTAB_FAVOURITES; t <= ARKTAB_GENERAL; t++) {
-        int on = t == s.spread.tab;
-        float x = on ? 28 : 36, y = 52 + 57 * (float)t, w = 200 - x;
-        char name[ARK_TRIBE_MAX];
-        if (t >= ARKTAB_TRIBE && t < ARKTAB_SPECIAL) arks_tribe_name(t - ARKTAB_TRIBE + 1, name);
-        else snprintf(name, sizeof name, "%s", t == ARKTAB_FAVOURITES ? "Favourites" : t == ARKTAB_SPECIAL ? "Special" : "General");
-        uint32_t ink = on ? 0x3a1216 : 0xf0d9c0;
-        ui_box(c, BX(x), BY(y), w * k, 50 * k, 14 * k, on ? 0xf6ecd6 : 0x6a1a21, 2 * k, on ? 0xd0a066 : 0x8f3a3f);
-        arkshow_tab_picture(c, t, BX(x + 14), BY(y + 10), 30 * k);
-        ui_text_in(c, UI_GOTHIC_700, 16 * k, BX(x + 54), BY(y), (w - 60) * k, 50 * k, 0, name, ink);
+        float x = t == s.spread.tab ? 28 : 36, y = 52 + 57 * (float)t, w = 200 - x;
         hit_add(BX(x), BY(y), w * k, 50 * k, HIT_BOOK_TAB, t, 0);
     }
     if (s.number) hit_add(BX(196), BY(14), 38 * k, 604 * k, HIT_BOOK_TURN, -1, 0);  /* the book's outer edges turn the page */
@@ -4450,7 +4445,7 @@ static void draw_ark_book(const UiCanvas *c) {
 }
 
 static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx, float by) {
-    static const char *const shoulders[3] = {"LB RB", "L1 R1", "L R"}, *const right[3] = {"RB", "R1", "R"};
+    static const char *const shoulders[3] = {"LB RB", "L1 R1", "L R"}, *const triggers[3] = {"LT RT", "L2 R2", "ZL ZR"}, *const right[3] = {"RT", "R2", "ZR"};
     ArkshowState s;
     if (!arkshow_state(&s)) return;
     int ps = in->pad == 2, style = bindings_pad_style() % 3;
@@ -4465,7 +4460,8 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
         return;
     }
     hx += hint(c, hx, by, in->pad ? "D-pad" : "W A S D", "Choose") + 28;
-    if (!s.search) hx += hint(c, hx, by, in->pad ? shoulders[style] : "Q E", "Turn the page") + 28;
+    if (!s.search) hx += hint(c, hx, by, in->pad ? shoulders[style] : "Q E", in->pad ? "Switch tabs" : "Turn the page") + 28;
+    if (in->pad && !s.search && s.spread.parts > 1) hx += hint(c, hx, by, triggers[style], "Turn the page") + 28;
     if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : "Select") + 28;
     else if (s.any) hx += hint(c, hx, by, ok, "Use this Ark") + 28;
     if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Not a favourite" : "Favourite") + 28;
