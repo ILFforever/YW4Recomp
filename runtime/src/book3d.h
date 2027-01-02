@@ -10,16 +10,17 @@
 #include "bc7.h"
 #include "vk.h"
 
-enum { BOOK_SPREADS = 16 };                     /* at most this many pairs of pages */
+enum { BOOK_SPREADS = 24 };                     /* at most this many pairs of pages */
 enum { BOOK_COVER = 2 * BOOK_SPREADS, BOOK_LINING, BOOK_BOARD, BOOK_BLANK, BOOK_TEX };
-/* picture numbers: 2 * i the left page of spread i, 2 * i + 1 its right page; then the closed book's front, the inside of
+/* picture numbers: 2 * s the left page of the spread with the pictures s (BookPose.slot), 2 * s + 1 its right page; then the closed book's front, the inside of
  * the cover, the open covers under the pages, and an empty page */
 
 typedef struct {
+    uint8_t slot[BOOK_SPREADS];  /* which pictures the i-th spread from the front has */
     int from, to;     /* the spread shown, and the one the pages turn to (the same: nothing turns) */
     float turn;       /* ms since the turn began (book3d_turn_ms: done) */
     float open;       /* 0 closed .. 1 open */
-    float ring[4];    /* a ring on the left page: x, y, w, h from its corner; w 0: none */
+    float ring[4];    /* a ring on the left page's side: x, y, w, h from its corner; w 0: none */
 } BookPose;
 
 /* Puts a picture (premultiplied) on the card as picture `n`, its smaller copies for when it is seen at an angle; the one that

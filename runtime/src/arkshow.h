@@ -21,6 +21,17 @@ void arkshow_move(int way);        /* to another Ark on the page; over its edge:
 void arkshow_turn(int by);         /* so many spreads on or back */
 void arkshow_tab(int tab);         /* to a tab's first spread (ARKTAB_*) */
 void arkshow_pick(int place);      /* the spread's Ark number `place` */
+/* The index at the back of the book. Opening it, the pages turn to it; arkshow_search(0) turns back to where it was opened. */
+void arkshow_search(int on);
+void arkshow_text(const char *text, int cursor, int typing);  /* what the search field holds (gamemenu.c has the field) */
+/* On the index arkshow_move goes from one spot to the next (arkbook_spots). arkshow_press does what the chosen one says; what is
+ * left to the caller: */
+enum { ARKPRESS_DONE, ARKPRESS_TYPE, ARKPRESS_TEXT, ARKPRESS_USE };  /* typing; the text becomes `text`; the picked Ark */
+int arkshow_press(char text[ARKFIND_TEXT]);
+int arkshow_point(int spot);       /* the spot's number in ArkshowState.spot is chosen; 0: it isn't there any more */
+void arkshow_note(int on);         /* the filters' note: 1 out, 0 away, -1 the other one */
+void arkshow_scroll(int rows);
+int arkshow_favourite(void);       /* the picked Ark: one more favourite, or no longer. 1: it is one now, -1: none is picked */
 int arkshow_hurry(void);           /* 1: something was moving and is now where it was going */
 
 typedef struct {
@@ -29,7 +40,14 @@ typedef struct {
     int place;            /* the picked Ark's in it */
     int still;            /* 1: open, nothing moves */
     int tabs;             /* 1: the tabs are out */
-    ArkLine line;         /* the picked Ark */
+    int any;              /* 1: an Ark is picked */
+    ArkLine line;         /* it */
+    int fav;              /* it is a favourite */
+    float heart[4];       /* where its heart is on the right page */
+    int search;           /* 1: this is the index */
+    int empty, note, typing, on_place;  /* there: nothing is looked for; the note is out; the field is being typed in; a result is chosen */
+    ArkSpot spot[ARKBOOK_SPOTS];
+    int nspots;
 } ArkshowState;
 int arkshow_state(ArkshowState *s);  /* 0: not on */
 uint32_t arkshow_changes(void);      /* when to draw the overlay's own part again: the tabs, the key hints, the mouse's list */

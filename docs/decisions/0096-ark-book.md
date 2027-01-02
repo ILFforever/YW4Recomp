@@ -4,7 +4,7 @@
 state: accepted
 date: 2027-01-02
 replaces: none
-code: runtime/src/book3d.c, runtime/src/arkshow.c, runtime/src/arkbook.c, runtime/src/arkfiles.c, runtime/src/arks.c, runtime/src/bc7.c, runtime/shaders/book.vert, runtime/shaders/book.frag, recomp/build.py, tools/dev/book_bench.c
+code: runtime/src/book3d.c, runtime/src/arkshow.c, runtime/src/arkbook.c, runtime/src/arkfiles.c, runtime/src/arks.c, runtime/src/arksearch.c, runtime/src/arkfavs.c, runtime/src/bc7.c, runtime/shaders/book.vert, runtime/shaders/book.frag, recomp/build.py, tools/dev/book_bench.c
 -->
 
 Status: begun 2027-01-02. F4 in Ark Scan opens it: turning, the tabs, picking and using an Ark; its search is still the list of
@@ -53,6 +53,17 @@ An Ark has 8 to 16 besides the one on gold. Up to 12 are a list, its rows as tal
 same chance share a line, two next to each other, and the chance is said once (owner, 2027-01-02, over two columns or
 pictures without names).
 
+**Favourites.** The heart next to an Ark's name (R, X on a controller, a click) keeps it on the Favourites page in front; the book opens
+there when there are any. They are in `ark_favourites.txt` next to `settings.ini`, by the lowest number of the Ark's place, for
+all saves. Pages in front of the others would give every page another number, so a spread's pictures have their own (`slot`), and
+the made pages stay as they are.
+
+**The index.** F (Y) turns to the last page past all in between, and back again. Typing finds at once: names first, then the tribe, then
+prizes with the likeliest Ark first, its chance on a tag. Words are matched at their start, so "koma" doesn't find Nekomata; in Japanese
+anywhere. Tab (RB) lays a note with the filters on the page. What can be chosen there is one list of boxes (`arkbook_spots`) that the
+drawing, the mouse and the moving from one to the next all use. It replaced the first version's list of Arks (decision 0095); its
+button is a tab at the left, as the mock-up's place for it at the top right went to the prizes.
+
 **Odds.** A prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by
 how likely that number is, one less the chance that every draw misses. That the draws don't depend on each other is assumed: not
 yet checked in f_724e30, nor measured.
@@ -83,6 +94,6 @@ Before they were packed: over 100 MB at any window size, kept until the game clo
 
 ## Not done
 
-- Favourites, and the search as the book's index.
+- The index's own words (kinds, filters) are English only, as the overlay's.
 - The taller layout for 16:9 and 16:10: there the book is as wide as the window, with space above and below.
 - Our own words in the book are English only.

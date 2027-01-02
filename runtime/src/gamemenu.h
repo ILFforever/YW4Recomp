@@ -153,4 +153,7 @@ void gamemenu_draw(const UiCanvas *c, const GameMenuInfo *info);
 
 /* The overlay hasn't shown for a while: gives back the pictures it kept (present thread). */
 void gamemenu_rest(void);
+/* A key while the Ark Book's search is typed in that isn't for the text: the typing ends and the action follows. 0: it isn't
+ * being typed in. */
+int gamemenu_search_key(int action);
 #endif

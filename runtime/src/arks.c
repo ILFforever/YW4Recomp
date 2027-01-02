@@ -275,7 +275,7 @@ static const char *pair(char c) {
 }
 
 /* Small plain letters, to compare by: never longer than s, so the same size is enough for out */
-static void fold(char *out, size_t size, const char *s) {
+void arks_fold(char *out, size_t size, const char *s) {
     size_t n = 0;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
         char to[2] = {(char)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p)};
@@ -471,10 +471,10 @@ static Line *line_of(ArkList *l, const uint8_t *config, const uint8_t *yokai, co
     Line *r = &l->lines[l->nlines++];
     memset(r, 0, sizeof *r);
     r->line.ark = ark, r->key = key;
-    fold(r->name, sizeof r->name, ark.name);
-    fold(r->first_time, sizeof r->first_time, ark.first_time);
-    fold(r->always, sizeof r->always, ark.always);
-    fold(r->gives, sizeof r->gives, ark.gives);
+    arks_fold(r->name, sizeof r->name, ark.name);
+    arks_fold(r->first_time, sizeof r->first_time, ark.first_time);
+    arks_fold(r->always, sizeof r->always, ark.always);
+    arks_fold(r->gives, sizeof r->gives, ark.gives);
     return r;
 }
 
@@ -536,7 +536,7 @@ int arks_read(const void *config, const void *yokai, const void *used, const Ark
         List own = table_items(config, KIND_TRIBE, tribe_table((uint32_t)t));
         for (int i = 0; i < own.n && !*s; i++) item_name(names, get32(own.p + i * ITEM_SIZE), s);
         clip(l->tribe[t], sizeof l->tribe[t], s);
-        fold(l->tribe_fold[t], sizeof l->tribe_fold[t], l->tribe[t]);
+        arks_fold(l->tribe_fold[t], sizeof l->tribe_fold[t], l->tribe[t]);
     }
     l->tribe_end = shared_end(l->tribe), l->tribe_start = l->tribe_end ? 0 : shared_start(l->tribe);
 
@@ -604,7 +604,7 @@ static size_t space_at(const char *p) {
 
 /* The search's words, folded: a zero after each, and an empty one at the end */
 static void split(char words[SEARCH_MAX + 1], const char *search) {
-    fold(words, SEARCH_MAX, search ? search : "");
+    arks_fold(words, SEARCH_MAX, search ? search : "");
     char *o = words;
     for (const char *p = words; *p;) {  /* in place: what is written is never longer than what was read */
         size_t space = space_at(p);

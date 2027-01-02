@@ -9,12 +9,13 @@
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_timer.h>
 
+#include "arkfavs.h"
 #include "arkfiles.h"
 #include "book3d.h"
 #include "host.h"
 
 enum { OPENING = 2300, CLOSING = 1500 };  /* ms */
-enum { TABS = ARKTAB_GENERAL + 1, TAB_PX = 96 };
+enum { TABS = ARKTAB_SEARCH, TAB_PX = 96 };
 
 static HostLock lock = HOST_LOCK_INIT;
 static HostCond wake = HOST_COND_INIT;
@@ -25,7 +26,10 @@ static struct {
     uint64_t since;             /* when it began to open or close */
     int from, to;               /* turning, if they differ */
     uint64_t turned;
-    int place[ARKBOOK_SPREADS]; /* the picked Ark of each spread: what its right page shows */
+    int place[ARKBOOK_SPREADS]; /* by slot: the picked Ark of each spread, what its right page shows */
+    int opened;                 /* it was open before: it opens where it was */
+    int before;                 /* the index: the slot it was opened from */
+    int kind, a;                /* the index: the chosen spot's */
     uint32_t list;              /* arks_changes the book was filled at */
 } st;
 static ArkBook book;
@@ -33,7 +37,7 @@ static uint32_t changes;
 
 /* A page waiting to go to the card */
 static Bc7Picture waiting[BOOK_TEX];
-static uint8_t want[BOOK_TEX];       /* pages the painter should draw */
+static uint8_t want[BOOK_TEX];       /* pages the painter should draw: 2 now, 1 when it has time */
 static uint32_t asked[BOOK_TEX];     /* goes up with each change, so an outdated drawing isn't shown */
 static float scale;                  /* pixels a unit in this window; 0: not known yet, nothing is drawn until then */
 static struct { uint8_t *px; int w, h; } tab_px[TABS];
@@ -112,24 +116,26 @@ static uint8_t *canvas(UiCanvas *c, int w, int h, float s) {
 /* Draws one of the pages asked for; 0: there is none */
 static int paint_one(void) {
     static ArkBook b;  /* this thread's copy */
-    int n = -1, entry = -1;
+    int n = -1, spread = -1, place = 0;
     host_lock(&lock);
-    for (int i = 0; i < BOOK_TEX && n < 0; i++)
-        if (want[i]) n = i;
+    for (int p = 2; p && n < 0; p--)
+        for (int i = 0; i < BOOK_TEX && n < 0; i++)
+            if (want[i] == p) n = i;
     if (n < 0) return host_unlock(&lock), 0;
     want[n] = 0, b = book;
     uint32_t ask = asked[n];
     float s = scale;
-    if (n < 2 * b.nspreads && n & 1) entry = b.spread[n / 2].first + st.place[n / 2];
+    if (n < BOOK_COVER) spread = arkbook_slot(&b, n / 2), place = st.place[n / 2];
     host_unlock(&lock);
+    if (n < BOOK_COVER && spread < 0) return 1;  /* a page of favourites that is gone */
     UiCanvas c;
     int cover = n >= BOOK_COVER && n != BOOK_BLANK;
     if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) return 1;
     if (n == BOOK_COVER) arkbook_draw_cover(&c);
     else if (n == BOOK_LINING) arkbook_draw_lining(&c);
     else if (n == BOOK_BOARD) arkbook_draw_board(&c);
-    else if (n == BOOK_BLANK || n & 1) arkbook_draw_right(&c, &b, n == BOOK_BLANK ? -1 : entry);
-    else arkbook_draw_left(&c, &b, n / 2, -1);
+    else if (n == BOOK_BLANK || n & 1) arkbook_draw_right(&c, &b, spread, place);
+    else arkbook_draw_left(&c, &b, spread);
     Bc7Picture p = bc7_picture(c.px, (uint32_t)c.w, (uint32_t)c.h);
     free(c.px);
     host_lock(&lock);
@@ -170,7 +176,7 @@ static void paint(void *arg) {
             int made = take_made_pages(&b);
             if (!made) {  /* none, or of other mods: the cover first, then what is open, then all of them into the file */
                 host_lock(&lock);
-                want[BOOK_COVER] = want[BOOK_LINING] = want[BOOK_BOARD] = want[BOOK_BLANK] = 1;
+                want[BOOK_COVER] = want[BOOK_LINING] = want[BOOK_BOARD] = want[BOOK_BLANK] = 2;
                 host_unlock(&lock);
                 make = 1;
             }
@@ -179,7 +185,7 @@ static void paint(void *arg) {
         if (!files) {
             uint64_t t0 = now_ms();
             arkfiles_open(), files = 1;
-            for (int t = ARKTAB_TRIBE; t < TABS; t++) {  /* once, kept */
+            for (int t = ARKTAB_FAVOURITES; t < TABS; t++) {  /* once, kept */
                 UiCanvas c;
                 if (tab_px[t].px || !canvas(&c, TAB_PX, TAB_PX, 1)) continue;
                 arkbook_draw_tab(&c, t, 0, 0, TAB_PX);
@@ -200,13 +206,24 @@ static void paint(void *arg) {
     }
 }
 
-static void ask_for(int n) {  /* under lock */
-    want[n] = 1, asked[n]++;
+static void ask(int n, int how) {  /* under lock */
+    if (want[n] < how) want[n] = (uint8_t)how;
+    asked[n]++;
     host_cond_signal(&wake);
 }
-static void ask_spread(int i) { ask_for(2 * i + 1), ask_for(2 * i); }
+static int left_of(int spread) { return 2 * book.spread[spread].slot; }
+static int right_of(int spread) { return 2 * book.spread[spread].slot + 1; }
+static void ask_spread(int i) { ask(right_of(i), 2), ask(left_of(i), 2); }
+/* The pages the build didn't make, for when they turn past: the favourites and the index */
+static void ask_ours(int again) {  /* again: also those there are, what is on them changed */
+    for (int i = 0; i < 2 * book.nspreads; i++) {
+        int n = 2 * book.spread[i / 2].slot + (i & 1);
+        if (n >= 2 * book.nown && (again || (!uploaded[n] && !waiting[n].data))) ask(n, 1);
+    }
+}
 
 /* ---- where things are. Under lock. */
+
 static int turning(uint64_t now) { return st.from != st.to && (float)(now - st.turned) < book3d_turn_ms(st.from, st.to); }
 static void settle(uint64_t now) {
     if (st.from != st.to && !turning(now)) st.from = st.to, changed();
@@ -222,8 +239,11 @@ static void fill(void) {  /* the list again: what was used since */
     if (c == st.list && book.nspreads) return;
     uint32_t was = book.nspreads ? arkbook_print(&book) : 0;
     arkbook_fill(&book), st.list = c;
-    if (arkbook_print(&book) == was) return;
-    memset(st.place, 0, sizeof st.place), st.from = st.to = 0;
+    if (arkbook_print(&book) == was) {
+        ask_ours(1);
+        return;
+    }
+    memset(st.place, 0, sizeof st.place), st.opened = 0;
     for (int i = 0; painter && i < BOOK_TEX; i++) asked[i]++, uploaded[i] = 0, free(waiting[i].data), waiting[i].data = NULL;
     loaded = 0;  /* other Arks than the pages are of */
 }
@@ -232,9 +252,10 @@ void arkshow_open(void) {
     host_lock(&lock);
     fill();
     if (book.nspreads) {
+        if (!st.opened) st.opened = 1, st.to = book.nfav ? 0 : arkbook_slot(&book, 0);  /* the favourites, if there are any */
         st.on = 1, st.closing = st.shut = 0, st.send = 0, st.since = now_ms(), st.from = st.to;
         if (!painter) painter = !host_thread_start(paint, NULL, 1u << 20);
-        ask_spread(st.to), rest = 0;
+        ask_spread(st.to), ask_ours(0), rest = 0;
     }
     host_unlock(&lock);
     changed();
@@ -287,9 +308,14 @@ int arkshow_hurry(void) {
     return moving;
 }
 
+static int searching(void) { return st.on && book.nspreads && book.spread[st.to].tab == ARKTAB_SEARCH; }
+static int slot_now(void) { return book.spread[st.to].slot; }
+
 static void go(int to) {  /* under lock */
     if (to < 0 || to >= book.nspreads || to == st.to || st.closing) return;
+    if (book.spread[to].tab == ARKTAB_SEARCH && !searching()) st.before = slot_now();
     st.from = st.to, st.to = to, st.turned = now_ms();
+    book.index.note = 0;
     ask_spread(to);
     changed();
 }
@@ -308,9 +334,9 @@ void arkshow_tab(int tab) {
     host_unlock(&lock);
 }
 static void pick(int place) {  /* under lock */
-    if (place < 0 || place >= book.spread[st.to].n || place == st.place[st.to]) return;
-    st.place[st.to] = place;
-    ask_for(2 * st.to + 1);
+    if (place < 0 || place >= book.spread[st.to].n || place == st.place[slot_now()]) return;
+    st.place[slot_now()] = place;
+    ask(right_of(st.to), 2);
     changed();
 }
 void arkshow_pick(int place) {
@@ -318,13 +344,204 @@ void arkshow_pick(int place) {
     pick(place);
     host_unlock(&lock);
 }
+
+/* ---- the index */
+static void index_again(void) { ask(left_of(st.to), 2), changed(); }  /* under lock */
+
+static void find_again(void) {  /* under lock: what is looked for was changed */
+    int i = arkbook_slot(&book, ARKBOOK_SEARCH_SLOT);
+    arkbook_find(&book);
+    st.place[ARKBOOK_SEARCH_SLOT] = 0;
+    if (i >= 0) ask(left_of(i), 2), ask(right_of(i), 2);
+    changed();
+}
+
+void arkshow_search(int on) {
+    host_lock(&lock);
+    if (on && !searching()) {
+        st.kind = arkfind_empty(&book.index.find) ? ARKSPOT_FIELD : ARKSPOT_PLACE, st.a = 0;
+        go(arkbook_slot(&book, ARKBOOK_SEARCH_SLOT));
+    } else if (!on && searching()) {
+        int i = arkbook_slot(&book, st.before);
+        go(i < 0 ? 0 : i);
+    }
+    host_unlock(&lock);
+}
+
+void arkshow_text(const char *text, int cursor, int typing) {
+    host_lock(&lock);
+    ArkIndex *x = &book.index;
+    int other = strncmp(x->find.text, text, sizeof x->find.text - 1) != 0;
+    if (typing && !x->typing) st.kind = ARKSPOT_FIELD;
+    if (other || x->cursor != cursor || x->typing != typing) {
+        x->cursor = cursor, x->typing = typing;
+        if (other) snprintf(x->find.text, sizeof x->find.text, "%s", text), find_again();
+        else if (book.nspreads) ask(2 * ARKBOOK_SEARCH_SLOT, searching() ? 2 : 1), changed();
+    }
+    host_unlock(&lock);
+}
+
+/* under lock: the chosen spot's number in s, the first one's when it is gone */
+static int chosen(const ArkSpot *s, int n) {
+    for (int i = 0; i < n; i++)
+        if (s[i].kind == st.kind && s[i].a == st.a) return i;
+    for (int i = 0; i < n; i++)
+        if (s[i].kind == (book.index.note ? ARKSPOT_OPTION : ARKSPOT_FIELD)) return i;
+    return 0;
+}
+static void choose(const ArkSpot *s) {  /* under lock */
+    st.kind = s->kind, st.a = s->a;
+    if (s->kind == ARKSPOT_PLACE) pick(s->a);
+    changed();
+}
+static void row_to(int row) {  /* under lock: the results from this row on */
+    int rows = (book.index.found.n + 3) / 4, last = rows > ARKBOOK_ROWS ? rows - ARKBOOK_ROWS : 0;
+    row = row < 0 ? 0 : row > last ? last : row;
+    if (row != book.index.row) book.index.row = row, index_again();
+}
+
+/* The next spot that way: the nearest, sideways counting double */
+static void index_move(int way) {  /* under lock */
+    ArkSpot s[ARKBOOK_SPOTS];
+    int n = arkbook_spots(&book, s), at = chosen(s, n), to = -1;
+    if (!n) return;
+    if (s[at].kind == ARKSPOT_PLACE) {  /* among the results: by their order, the page following */
+        int p = s[at].a, all = book.index.found.n;
+        if (way == ARKSHOW_LEFT || way == ARKSHOW_RIGHT) p += way == ARKSHOW_LEFT ? (p % 4 ? -1 : 0) : p % 4 < 3 && p + 1 < all ? 1 : 0;
+        else if (way == ARKSHOW_DOWN) p = p + 4 < all ? p + 4 : p / 4 < (all - 1) / 4 ? all - 1 : p;
+        else p -= 4;
+        if (p >= 0) {
+            st.kind = ARKSPOT_PLACE, st.a = p;
+            if (p / 4 < book.index.row) row_to(p / 4);
+            if (p / 4 >= book.index.row + ARKBOOK_ROWS) row_to(p / 4 - ARKBOOK_ROWS + 1);
+            pick(p), changed();
+            return;
+        }
+    }
+    float best = 1e9f, x = s[at].x + s[at].w / 2, y = s[at].y + s[at].h / 2;
+    for (int i = 0; i < n; i++) {
+        float ix = s[i].x + s[i].w / 2, iy = s[i].y + s[i].h / 2, on, side;
+        if (way == ARKSHOW_LEFT || way == ARKSHOW_RIGHT) {
+            on = way == ARKSHOW_LEFT ? x - ix : ix - x;
+            side = fabsf(iy - y);
+            if (side > (s[i].h + s[at].h) / 2) continue;  /* not in this line */
+        } else {
+            on = way == ARKSHOW_UP ? s[at].y - (s[i].y + s[i].h) + 1 : s[i].y - (s[at].y + s[at].h) + 1;
+            side = fmaxf(0, fmaxf(s[i].x - x, x - (s[i].x + s[i].w)));
+        }
+        if (i == at || on <= 0 || on + 2 * side >= best) continue;
+        best = on + 2 * side, to = i;
+    }
+    if (to >= 0) choose(&s[to]);
+}
+
+int arkshow_point(int spot) {
+    host_lock(&lock);
+    ArkSpot s[ARKBOOK_SPOTS];
+    int ok = searching() && spot >= 0 && spot < arkbook_spots(&book, s);
+    if (ok) choose(&s[spot]);
+    host_unlock(&lock);
+    return ok;
+}
+
+int arkshow_press(char text[ARKFIND_TEXT]) {
+    int left = ARKPRESS_DONE;
+    host_lock(&lock);
+    ArkFind *f = &book.index.find;
+    ArkSpot s[ARKBOOK_SPOTS];
+    int n = searching() ? arkbook_spots(&book, s) : 0;
+    if (n) {
+        const ArkSpot *p = &s[chosen(s, n)];
+        int place = 0;  /* 1: on to what was found */
+        if (p->kind == ARKSPOT_FIELD) left = ARKPRESS_TYPE;
+        else if (p->kind == ARKSPOT_PLACE) left = ARKPRESS_USE;
+        else if (p->kind == ARKSPOT_FILTER) book.index.note = 1, st.kind = ARKSPOT_OPTION, st.a = ARKOPT_KIND * 16 + f->kind, index_again();
+        else if (p->kind == ARKSPOT_CLEAR) {
+            int by = f->by;
+            *f = (ArkFind){.by = by}, text[0] = 0, left = ARKPRESS_TEXT, st.kind = ARKSPOT_FIELD, st.a = 0;
+            find_again();
+        } else if (p->kind == ARKSPOT_PRIZE) {
+            left = ARKPRESS_TEXT, place = 1;
+            snprintf(text, ARKFIND_TEXT, "%s", arkbook_item(&book, (uint32_t)p->a));
+        } else if (p->kind == ARKSPOT_TRIBE) f->tribe = p->a, place = 1, find_again();
+        else if (p->kind == ARKSPOT_KIND) f->kind = p->a, place = 1, find_again();
+        else {
+            int what = p->kind == ARKSPOT_TAG ? p->a : p->a >> 4, v = p->kind == ARKSPOT_TAG ? 0 : p->a & 15;
+            int *o = what == ARKOPT_KIND ? &f->kind : what == ARKOPT_TRIBE ? &f->tribe : what == ARKOPT_RANK ? &f->rank : what == ARKOPT_BY ? &f->by
+                   : what == ARKOPT_UNUSED ? &f->unused : &f->favs;
+            *o = (what == ARKOPT_UNUSED || what == ARKOPT_FAVS) && *o ? 0 : v;
+            if (p->kind == ARKSPOT_TAG) st.kind = ARKSPOT_FIELD, st.a = 0;
+            find_again();
+        }
+        if (place) st.kind = ARKSPOT_PLACE, st.a = 0;
+    }
+    host_unlock(&lock);
+    return left;
+}
+
+void arkshow_note(int on) {
+    host_lock(&lock);
+    ArkIndex *x = &book.index;
+    if (on < 0) on = !x->note;
+    if (searching() && on != x->note && (!on || !arkfind_empty(&x->find))) {
+        x->note = on;
+        st.kind = on ? ARKSPOT_OPTION : x->found.n ? ARKSPOT_PLACE : ARKSPOT_FIELD, st.a = on ? ARKOPT_KIND * 16 + x->find.kind : st.place[ARKBOOK_SEARCH_SLOT];
+        if (!on && st.kind == ARKSPOT_FIELD) st.a = 0;
+        index_again();
+    }
+    host_unlock(&lock);
+}
+
+void arkshow_scroll(int rows) {
+    host_lock(&lock);
+    if (searching() && !book.index.note) row_to(book.index.row + rows);
+    host_unlock(&lock);
+}
+
+int arkshow_favourite(void) {
+    int on = -1;
+    host_lock(&lock);
+    int slot = st.on && book.nspreads ? slot_now() : 0, e = st.on ? arkbook_at(&book, st.to, st.place[slot]) : -1;
+    if (e >= 0) {
+        ArkEntry *x = &book.entry[e];
+        on = arkfavs_toggle(x->line.first, x->line.ark.kind == ARK_ITEMS ? "General Ark" : x->line.ark.name);
+        x->fav = (uint8_t)on;
+        int in_favs = book.spread[st.to].tab == ARKTAB_FAVOURITES, at = st.to;
+        arkbook_arrange(&book);
+        if (!in_favs) st.to = arkbook_slot(&book, slot);  /* where it was, however many pages come before it now */
+        else if (book.spread[at].tab != ARKTAB_FAVOURITES) st.to = at - 1;
+        for (int i = 0; i < book.nspreads; i++) {  /* a page may have fewer places now */
+            int *p = &st.place[book.spread[i].slot], n = book.spread[i].n;
+            if (*p >= n) *p = n ? n - 1 : 0;
+        }
+        st.from = st.to;
+        if (book.index.find.favs) {
+            int row = book.index.row, place = st.place[ARKBOOK_SEARCH_SLOT];
+            arkbook_find(&book);
+            st.place[ARKBOOK_SEARCH_SLOT] = place < book.index.found.n ? place : book.index.found.n ? book.index.found.n - 1 : 0;
+            if (st.kind == ARKSPOT_PLACE) st.a = st.place[ARKBOOK_SEARCH_SLOT];
+            row_to(row);
+        }
+        ask_ours(1), ask_spread(st.to);
+        for (int i = 0; i < book.nspreads; i++)  /* where the Ark has its own place */
+            if (i != st.to && book.spread[i].slot < book.nown && e >= book.spread[i].first && e < book.spread[i].first + book.spread[i].n)
+                ask(left_of(i), 1), ask(right_of(i), 1);
+    }
+    host_unlock(&lock);
+    changed();
+    return on;
+}
+
 void arkshow_move(int way) {
     host_lock(&lock);
-    int n = book.nspreads ? book.spread[st.to].n : 0, cols = n > 16 ? 5 : 4, at = st.place[st.to];
-    if (way == ARKSHOW_LEFT && at % cols == 0) go(st.to - 1);
-    else if (way == ARKSHOW_RIGHT && (at % cols == cols - 1 || at == n - 1)) go(st.to + 1);
-    else if (way == ARKSHOW_DOWN && at + cols >= n) pick(at / cols < (n - 1) / cols ? n - 1 : at);
-    else pick(at + (way == ARKSHOW_LEFT ? -1 : way == ARKSHOW_RIGHT ? 1 : way == ARKSHOW_UP ? -cols : cols));
+    if (searching()) index_move(way);
+    else if (st.on && book.nspreads) {
+        int n = book.spread[st.to].n, cols = n > 16 ? 5 : 4, at = st.place[slot_now()];
+        if (way == ARKSHOW_LEFT && at % cols == 0) go(st.to - 1);
+        else if (way == ARKSHOW_RIGHT && (at % cols == cols - 1 || at >= n - 1)) go(st.to + 1);
+        else if (way == ARKSHOW_DOWN && at + cols >= n) pick(at / cols < (n - 1) / cols ? n - 1 : at);
+        else pick(at + (way == ARKSHOW_LEFT ? -1 : way == ARKSHOW_RIGHT ? 1 : way == ARKSHOW_UP ? -cols : cols));
+    }
     host_unlock(&lock);
 }
 
@@ -333,9 +550,13 @@ int arkshow_state(ArkshowState *s) {
     uint64_t now = now_ms();
     int on = st.on && book.nspreads;
     if (on) {
-        *s = (ArkshowState){.spread = book.spread[st.to], .number = st.to, .spreads = book.nspreads, .place = st.place[st.to],
-                            .still = still(now), .tabs = !st.closing && openness(now) >= 1};
-        s->line = book.entry[s->spread.first + s->place].line;
+        const ArkIndex *x = &book.index;
+        int place = st.place[slot_now()], e = arkbook_at(&book, st.to, place);
+        *s = (ArkshowState){.spread = book.spread[st.to], .number = st.to, .spreads = book.nspreads, .place = place,
+                            .still = still(now), .tabs = !st.closing && openness(now) >= 1, .any = e >= 0, .search = searching(),
+                            .empty = arkfind_empty(&x->find), .note = x->note, .typing = x->typing, .on_place = st.kind == ARKSPOT_PLACE};
+        if (e >= 0) s->line = book.entry[e].line, s->fav = book.entry[e].fav, arkbook_heart(&book.entry[e], s->heart);
+        if (s->search) s->nspots = arkbook_spots(&book, s->spot);
     }
     host_unlock(&lock);
     return on;
@@ -360,7 +581,7 @@ void arkshow_rest(void) {
         size_t bytes = book3d_release();
         last_shown = 0;
         for (int i = 0; i < BOOK_TEX; i++) want[i] = 0, asked[i]++, uploaded[i] = 0, free(waiting[i].data), waiting[i].data = NULL;
-        for (int i = 0; i < ARKBOOK_SPREADS; i++) st.place[i] = i == st.to ? st.place[i] : 0;  /* as the made pages show them */
+        for (int i = 0; i < ARKBOOK_SPREADS; i++) st.place[i] = book.nspreads && i == slot_now() ? st.place[i] : 0;  /* as the made pages show them */
         loaded = 0, rest = 1;
         host_cond_signal(&wake);
         fprintf(stderr, "yw4: ark book: put away, %.1f MB of pictures\n", (double)bytes / 1e6);
@@ -379,7 +600,8 @@ void arkshow_upload(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
         if (st.on && book.nspreads) ask_spread(st.to);
     }
     /* What is seen first goes first; a few a frame, so none waits for the whole book */
-    int order[BOOK_TEX], n = 0, first[] = {BOOK_COVER, BOOK_BOARD, BOOK_LINING, BOOK_BLANK, 2 * st.to, 2 * st.to + 1, 2 * st.from, 2 * st.from + 1};
+    int order[BOOK_TEX], n = 0, first[] = {BOOK_COVER, BOOK_BOARD, BOOK_LINING, BOOK_BLANK, book.nspreads ? left_of(st.to) : 0,
+                                     book.nspreads ? right_of(st.to) : 1, book.nspreads ? left_of(st.from) : 0, book.nspreads ? right_of(st.from) : 1};
     for (size_t i = 0; i < sizeof first / sizeof *first; i++) order[n++] = first[i];
     for (int i = 0; i < BOOK_TEX && n < BOOK_TEX; i++) {
         int in = 0;
@@ -406,13 +628,20 @@ void arkshow_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, ui
     uint64_t now = now_ms();
     /* It starts once what it opens on is there: with the made pages in the first frames, without them in about a third of a second */
     if (st.on && !st.closing && openness(now) < 0.02f && !(uploaded[BOOK_COVER] && uploaded[BOOK_BOARD] && uploaded[BOOK_BLANK] &&
-        uploaded[BOOK_LINING] && uploaded[2 * st.to] && uploaded[2 * st.to + 1]))
+        uploaded[BOOK_LINING] && uploaded[left_of(st.to)] && uploaded[right_of(st.to)]))
         st.since = now;
     int on = st.on && book.nspreads;
-    BookPose p = {st.from, st.to, (float)(now - st.turned), openness(now), {0}};
+    BookPose p = {.from = st.from, .to = st.to, .turn = (float)(now - st.turned), .open = openness(now)};
+    for (int i = 0; i < book.nspreads; i++) p.slot[i] = (uint8_t)book.spread[i].slot;
     if (on && still(now)) {  /* the ring round the picked Ark */
-        int n = book.spread[st.to].n, at = st.place[st.to], cols = n > 16 ? 5 : 4;
-        arkbook_place(cols, at, p.ring);
+        int n = book.spread[st.to].n, at = st.place[slot_now()];
+        if (searching()) {
+            ArkSpot s[ARKBOOK_SPOTS];
+            int ns = arkbook_spots(&book, s), i = chosen(s, ns);
+            if (book.index.typing)  /* the field says so itself: what Use would take */
+                for (i = 0; i < ns && !(s[i].kind == ARKSPOT_PLACE && s[i].a == at); i++) {}
+            if (i < ns) p.ring[0] = s[i].x, p.ring[1] = s[i].y, p.ring[2] = s[i].w, p.ring[3] = s[i].h;
+        } else if (n) arkbook_place(n > 16 ? 5 : 4, at, p.ring);
     }
     host_unlock(&lock);
     if (on) book3d_draw(cmd, format, x, y, w, h, &p, frame++);

@@ -4168,6 +4168,17 @@ static void handle_text_input_key(SDL_Event e) {
         if (!e.key.repeat) gamemenu_prompt_cancel();
         return;
     }
+    static const struct {  /* the Ark Book's search: on to what was found, its filters, back to the book */
+        SDL_Keycode key;
+        int action;
+        const char *name;
+    } sk[] = {{SDLK_RETURN, GM_DOWN, "M_DOWN"}, {SDLK_KP_ENTER, GM_DOWN, "M_DOWN"}, {SDLK_DOWN, GM_DOWN, "M_DOWN"},
+              {SDLK_TAB, GM_NEXT, "M_NEXT"},    {SDLK_ESCAPE, GM_BACK, "M_BACK"}};
+    for (size_t i = 0; i < sizeof sk / sizeof *sk; i++)
+        if (k == sk[i].key && !e.key.repeat && gamemenu_search_key(sk[i].action)) {
+            yw4_hid_note_key("T_DONE"), yw4_hid_note_key(sk[i].name);
+            return;
+        }
     for (size_t i = 0; i < sizeof ek / sizeof *ek; i++)
         if (k == ek[i].key && !(e.key.repeat && ek[i].op == TI_DONE)) {
             textin_edit(ek[i].op), yw4_hid_note_key(ek[i].name);
@@ -4215,6 +4226,8 @@ static void handle_overlay_key(SDL_Event e) {
          * 2026-11-17: "E or whatever the user has it set as"), before the overlay's own keys */
         int bound = 0;
         if (k == SDLK_F && gamemenu_book()) gamemenu_action(GM_ALT), yw4_hid_note_key("M_ALT"), bound = 1;  /* the Ark Book's search */
+        if (k == SDLK_R && gamemenu_book()) gamemenu_action(GM_CLEAR), yw4_hid_note_key("M_CLEAR"), bound = 1;  /* a favourite */
+        if (k == SDLK_TAB && gamemenu_book()) gamemenu_action(GM_NEXT), yw4_hid_note_key("M_NEXT"), bound = 1;
         if (gamemenu_live() || gamemenu_diary_showing()) {  /* also the first game's, game held */
             uint32_t m = bindings_key_inputs(0, (int)e.key.scancode);
             for (int i = 0; i < 32 && m && !bound; i++) {

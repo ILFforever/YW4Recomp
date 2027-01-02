@@ -357,6 +357,8 @@ int book3d_moving(void) { return __atomic_load_n(&moving, __ATOMIC_RELAXED); }
 
 int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint32_t w, uint32_t h, const BookPose *p, int frame) {
     if (resources(format)) return -1;
+#define LEFT(i) (2 * p->slot[i])
+#define RIGHT(i) (2 * p->slot[i] + 1)
     old_staging();
     int on = (p->open > 0 && p->open < 1) || (p->from != p->to && p->turn < book3d_turn_ms(p->from, p->to));
     __atomic_store_n(&moving, on, __ATOMIC_RELAXED);
@@ -370,9 +372,9 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint
         alpha = clamp01(p->open / 0.07f), slide = -353 * (1 - mv);
         flat(BOOK_BOARD, SPINE, BOARD_TOP, BOARD_W, BOARD_H, 2);  /* its picture is one cover wide: the back one */
         if (c > 0.5f) board(PI * c, eye_x);
-        flat(2 * p->from + 1, SPINE, TOP, PAGE_W, PAGE_H, 2);
+        flat(RIGHT(p->from), SPINE, TOP, PAGE_W, PAGE_H, 2);
         if (pg > 0 && pg < 1) sheet_shade(pg, 0.34f);
-        sheet(BOOK_BLANK, 2 * p->from, pg);
+        sheet(BOOK_BLANK, LEFT(p->from), pg);
         float gut = span(q, 0.73f, 0.81f);
         if (gut > 0) gutter(gut);
         if (c < 0.62f) {
@@ -386,8 +388,8 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint
         if (p->to < p->from) t = total - t;  /* the way back is the same run backwards */
         flat(BOOK_BOARD, SPINE, BOARD_TOP, BOARD_W, BOARD_H, 2);
         flat(BOOK_BOARD, SPINE, BOARD_TOP, -BOARD_W, BOARD_H, 2);
-        flat(2 * lo, SPINE - PAGE_W, TOP, PAGE_W, PAGE_H, 3);
-        flat(2 * (lo + k) + 1, SPINE, TOP, PAGE_W, PAGE_H, 2);
+        flat(LEFT(lo), SPINE - PAGE_W, TOP, PAGE_W, PAGE_H, 3);
+        flat(RIGHT(lo + k), SPINE, TOP, PAGE_W, PAGE_H, 2);
         gutter(1);
         if (!k && p->ring[2] > 0) ring(SPINE - PAGE_W + p->ring[0], TOP + p->ring[1], p->ring[2], p->ring[3]);
         int first_right = k;
@@ -396,9 +398,11 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint
             if (sheet_tip(q[i]) >= 0 && first_right == k) first_right = i;
         }
         /* left: each later sheet lies on the one before; right: each earlier one on the next. Each shades what is under it. */
-        for (int i = 0; i < first_right; i++) sheet_shade(q[i], 0.34f), sheet(2 * (lo + i) + 1, 2 * (lo + i) + 2, q[i]);
-        for (int i = k - 1; i >= first_right; i--) sheet_shade(q[i], 0.34f), sheet(2 * (lo + i) + 1, 2 * (lo + i) + 2, q[i]);
+        for (int i = 0; i < first_right; i++) sheet_shade(q[i], 0.34f), sheet(RIGHT(lo + i), LEFT(lo + i + 1), q[i]);
+        for (int i = k - 1; i >= first_right; i--) sheet_shade(q[i], 0.34f), sheet(RIGHT(lo + i), LEFT(lo + i + 1), q[i]);
     }
+#undef LEFT
+#undef RIGHT
     frame &= FRAMES - 1;
     memcpy(bk.ptr[frame], vtx, (size_t)nvtx * sizeof *vtx);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bk.pipe);

@@ -8,16 +8,19 @@
 
 #include <SDL3/SDL_timer.h>
 
+#include "arkfavs.h"
 #include "arkfiles.h"
 #include "book3d.h"
 #include "romfs.h"
 
 /* ---- what is on which page */
 enum {  /* items the rules below name, by the game's IDs */
-    ONE_CHANCE_ARK = 0x1bf3ce67, RAINBOW_ARK = 0x8570e3e9, PLATINUM_DOLL = 0x4fd645da, ONI_EGG_M = 0xa4c37006
+    ONE_CHANCE_ARK = 0x1bf3ce67, RAINBOW_ARK = 0x8570e3e9, PLATINUM_DOLL = 0x4fd645da, ONI_EGG_M = 0xa4c37006,
+    FIVE_STAR_ARK = 0x02e8ff26, FIVE_STAR_COIN = 0x351616ba, HOLY_EXPORB = 0x599b3fa9, ONE_STAR_COIN = 0x2c0d27fb, ONI_COIN = 0x80b868f7,
+    MEGA_EXPORB = 0x72b66c6a
 };
 static int rare(uint32_t id) {
-    static const uint32_t ids[] = {ONE_CHANCE_ARK, 0x02e8ff26, 0x351616ba, 0x599b3fa9, 0x2c0d27fb, 0x80b868f7,  /* Five-Star Ark and Coin, Holy Exporb, One-Star and Oni Coin */
+    static const uint32_t ids[] = {ONE_CHANCE_ARK, FIVE_STAR_ARK, FIVE_STAR_COIN, HOLY_EXPORB, ONE_STAR_COIN, ONI_COIN,
                                    0x74c3a178, ONI_EGG_M, 0xbdd84147, 0x99a359b6, 0x49a388c8};  /* the Oni Eggs, the better Oni Coins */
     for (size_t i = 0; i < sizeof ids / sizeof *ids; i++)
         if (ids[i] == id) return 1;
@@ -69,7 +72,9 @@ static int by_place(const void *x, const void *y) {
 }
 
 void arkbook_fill(ArkBook *b) {
+    ArkIndex index = b->index;
     memset(b, 0, sizeof *b);
+    b->index = index;
     ArkLine *lines = malloc(sizeof *lines * ARKS_MAX);
     if (!lines) return;
     int n = arks_lines(NULL, 0, lines, ARKS_MAX);
@@ -96,22 +101,67 @@ void arkbook_fill(ArkBook *b) {
         ArkEntry *e = &b->entry[i];
         if (e->line.ark.kind == ARK_ITEMS) e->tier = (uint8_t)tier(&e->line.ark);
         e->top = top_prize(&e->line.ark);
+        e->fav = (uint8_t)arkfavs_has(e->line.first);
     }
     qsort(b->entry, (size_t)b->nentries, sizeof *b->entry, by_place);
     for (int i = 0; i < b->nentries;) {
         int tab = tab_of(&b->entry[i].line.ark), end = i, parts;
         while (end < b->nentries && tab_of(&b->entry[end].line.ark) == tab) end++;
         parts = (end - i + ARKBOOK_PER_PAGE - 1) / ARKBOOK_PER_PAGE;
-        for (int p = 1; p <= parts && b->nspreads < ARKBOOK_SPREADS; p++, i += ARKBOOK_PER_PAGE)
-            b->spread[b->nspreads++] = (ArkSpread){tab, p, parts, i, end - i < ARKBOOK_PER_PAGE ? end - i : ARKBOOK_PER_PAGE};
+        for (int p = 1; p <= parts && b->nown < ARKBOOK_SPREADS / 2; p++, i += ARKBOOK_PER_PAGE, b->nown++)
+            b->spread[b->nown] = (ArkSpread){tab, p, parts, i, end - i < ARKBOOK_PER_PAGE ? end - i : ARKBOOK_PER_PAGE, b->nown};
         i = end;
     }
+    b->nspreads = b->nown;
+    arkbook_arrange(b);
+    arkbook_find(b);
+}
+
+void arkbook_arrange(ArkBook *b) {
+    ArkSpread own[ARKBOOK_SPREADS];
+    int from = arkbook_slot(b, 0), n = 0;
+    memcpy(own, &b->spread[from < 0 ? 0 : from], (size_t)b->nown * sizeof *own);
+    b->nfav = 0;
+    for (int i = 0; i < b->nentries; i++)
+        if (b->entry[i].fav) b->fav[b->nfav++] = i;
+    int parts = (b->nfav + ARKBOOK_PER_PAGE - 1) / ARKBOOK_PER_PAGE, room = ARKBOOK_SPREADS - 1 - b->nown;
+    if (parts < 1) parts = 1;  /* an empty one, which says how to fill it */
+    if (parts > room) parts = room;
+    for (int p = 0; p < parts; p++) {
+        int left = b->nfav - p * ARKBOOK_PER_PAGE;
+        b->spread[n++] = (ArkSpread){ARKTAB_FAVOURITES, p + 1, parts, p * ARKBOOK_PER_PAGE, left < ARKBOOK_PER_PAGE ? left : ARKBOOK_PER_PAGE, b->nown + p};
+    }
+    memcpy(&b->spread[n], own, (size_t)b->nown * sizeof *own), n += b->nown;
+    b->spread[n++] = (ArkSpread){ARKTAB_SEARCH, 1, 1, 0, b->index.found.n, ARKBOOK_SEARCH_SLOT};
+    b->nspreads = n;
+}
+
+int arkbook_slot(const ArkBook *b, int slot) {
+    for (int i = 0; i < b->nspreads; i++)
+        if (b->spread[i].slot == slot) return i;
+    return -1;
+}
+int arkbook_at(const ArkBook *b, int spread, int place) {
+    if (spread < 0 || spread >= b->nspreads || place < 0 || place >= b->spread[spread].n) return -1;
+    const ArkSpread *s = &b->spread[spread];
+    return s->tab == ARKTAB_SEARCH ? b->index.found.at[place] : s->tab == ARKTAB_FAVOURITES ? b->fav[s->first + place] : s->first + place;
+}
+
+static const char *const tiers[] = {"", "Guaranteed rare", "Gives more Arks", "High tier", "Ordinary"};
+static const char *tier_label(const ArkEntry *e) { return tiers[e->tier]; }
+static const char *entry_label(const ArkEntry *e) { return e->tier ? tiers[e->tier] : e->line.ark.name; }
+
+void arkbook_find(ArkBook *b) {
+    arkfind_run(&b->index.find, b->entry, b->nentries, tier_label, &b->index.found);
+    int i = arkbook_slot(b, ARKBOOK_SEARCH_SLOT);
+    if (i >= 0) b->spread[i].n = b->index.found.n;
+    b->index.row = 0;
 }
 
 /* ---- the drawing */
 enum {
     PAPER = 0xf8efdb, PAPER_DARK = 0xe2d3b2, INK = 0x33161a, RED = 0x82232a, RED_DEEP = 0x5d151b, RED_BRIGHT = 0xa3252e, GOLD = 0xd0a066,
-    SLOT = 0xeadcbd, SLOT_EDGE = 0xdccba4, BROWN = 0x6b5a3e, LABEL = 0xa3352f, BLUE = 0x3a62a8
+    SLOT = 0xeadcbd, SLOT_EDGE = 0xdccba4, BROWN = 0x6b5a3e, LABEL = 0xa3352f, BLUE = 0x3a62a8, DIM = 0x75664d
 };
 static uint32_t mix(uint32_t a, uint32_t b, float t) {
     uint32_t o = 0;
@@ -146,9 +196,6 @@ static ArkPicture entry_picture(const ArkEntry *e, int *key) {
         if (!strcmp(a->prize[i].name, a->name)) return arkfiles_picture(ARKPIC_ITEM, a->prize[i].id, 0);
     return arkfiles_picture(ARKPIC_TRIBE, a->tribe, 0);
 }
-static const char *const tiers[] = {"", "Guaranteed rare", "Gives more Arks", "High tier", "Ordinary"};
-static const char *entry_label(const ArkEntry *e) { return e->tier ? tiers[e->tier] : e->line.ark.name; }
-
 /* One line if it fits, else two smaller ones */
 static void label(const UiCanvas *c, const char *s, float x, float y, float w, float px, uint32_t rgb) {
     if (ui_text_w(UI_ROUNDED_800, px, s) <= w) {
@@ -173,10 +220,23 @@ static void label(const UiCanvas *c, const char *s, float x, float y, float w, f
     ui_text_in(c, UI_ROUNDED_800, small, x, y + 9.5f, w, 12.5f, 1, b, rgb);
 }
 
-static void slot(const UiCanvas *c, const ArkEntry *e, float x, float y, float w, float h, int five, int on) {
+static void percent(float p, char out[16]) {
+    if (p > 0.9995f) snprintf(out, 16, "Always");
+    else if (p < 0.01f) snprintf(out, 16, "Under 1%%");
+    else snprintf(out, 16, "%d%%", (int)(p * 100 + 0.5f));
+}
+
+static void heart(const UiCanvas *c, float x, float y, float size, int on) {
+    static const char d[] = "M12 21C5 15.5 2 12 2 8.2 2 5.2 4.3 3 7 3c2 0 3.9 1.2 5 3 1.1-1.8 3-3 5-3 2.7 0 5 2.2 5 5.2 0 3.8-3 7.3-10 12.8z";
+    char s[260];
+    if (on) snprintf(s, sizeof s, "<path d=\"%s\" fill=\"#000\"/>", d), ui_shape(c, s, x, y, size, size, 24, 0xe8365d);
+    snprintf(s, sizeof s, "<path d=\"%s\" stroke=\"#000\" stroke-width=\"1.8\"/>", d), ui_shape(c, s, x, y, size, size, 24, on ? 0x7c1230 : 0x8a7a5e);
+}
+
+/* said: the chance of the prize that was searched for, on a tag ("": none) */
+static void slot(const UiCanvas *c, const ArkEntry *e, float x, float y, float w, float h, int five, const char *said) {
     const Ark *a = &e->line.ark;
-    if (on) ui_shadow(c, x, y + 3, w, h, 12, 10, 0, 0.25f);
-    ui_box(c, x, y, w, h, 12, on ? 0xfff6dc : SLOT, on ? 3 : 2, on ? 0xb3262f : SLOT_EDGE);
+    ui_box(c, x, y, w, h, 12, SLOT, 2, SLOT_EDGE);
     int key;
     ArkPicture p = entry_picture(e, &key);
     float bh = h - 35;
@@ -198,7 +258,12 @@ static void slot(const UiCanvas *c, const ArkEntry *e, float x, float y, float w
         ui_box(c, x + (w - tw) / 2, y + 32, tw, 27, 6, 0xfaf3e2, 3, ink);
         ui_text_in(c, UI_ROUNDED_800, px, x, y + 32, w, 27, 1, t, ink);
     }
-    if (e->line.left > 1) {
+    if (e->fav) heart(c, x + w - 28, y + h - 51, 21, 1);
+    if (*said) {
+        float tw = ui_text_w(UI_ROUNDED_800, 13.5f, said) + 13;
+        ui_box(c, x + 6, y + 6, tw, 22, 7, 0xffd35c, 1.5f, 0xb9820f);
+        ui_text_in(c, UI_ROUNDED_800, 13.5f, x + 6, y + 6, tw, 22, 1, said, 0x4a2c00);
+    } else if (e->line.left > 1) {
         char t[24];
         snprintf(t, sizeof t, "%d left", e->line.left);
         ui_text(c, UI_GOTHIC_700, 12.5f, x + 8, y + 5, 17, t, BLUE);
@@ -207,7 +272,7 @@ static void slot(const UiCanvas *c, const ArkEntry *e, float x, float y, float w
 
 static void tab_title(const ArkSpread *s, char out[ARK_TRIBE_MAX]) {
     if (s->tab >= ARKTAB_TRIBE && s->tab < ARKTAB_SPECIAL) arks_tribe_name(s->tab - ARKTAB_TRIBE + 1, out);
-    else snprintf(out, ARK_TRIBE_MAX, "%s", s->tab == ARKTAB_SPECIAL ? "Special" : s->tab == ARKTAB_GENERAL ? "General" : "Favourites");
+    else snprintf(out, ARK_TRIBE_MAX, "%s", s->tab == ARKTAB_SPECIAL ? "Special" : s->tab == ARKTAB_GENERAL ? "General" : s->tab == ARKTAB_SEARCH ? "Search" : "Favourites");
 }
 static void next_label(const ArkBook *b, int spread, char *out, size_t n) {
     char t[ARK_TRIBE_MAX];
@@ -231,7 +296,12 @@ static void star(const UiCanvas *c, float cx, float cy, float r, float in, uint3
     snprintf(d + strlen(d), sizeof d - strlen(d), "Z\" fill=\"#000\"/>");
     ui_shape(c, d, cx - r, cy - r, 2 * r, 2 * r, 100, rgb);
 }
+static const char LENS[] = "<circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"M15.5 15.5L21 21\"/>";
 void arkbook_draw_tab(const UiCanvas *c, int tab, float x, float y, float size) {
+    if (tab == ARKTAB_FAVOURITES) {
+        heart(c, x + size * 0.06f, y + size * 0.06f, size * 0.88f, 1);
+        return;
+    }
     ArkPicture p = tab_picture(tab);
     if (tab < ARKTAB_SPECIAL || !p.px) {
         picture(c, p, x, y, size, size);
@@ -252,39 +322,229 @@ void arkbook_place(int cols, int i, float r[4]) {
     r[0] = 22 + (float)(i % cols) * (r[2] + gap), r[1] = 69 + (float)(i / cols) * 120;
 }
 
-void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread, int sel) {
+static ArkPicture prize_picture(uint32_t id) {  /* 0 is the Yo-kai's own soul; the few items without a picture are souls too */
+    ArkPicture p = id ? arkfiles_picture(ARKPIC_ITEM, id, 0) : (ArkPicture){0};
+    return p.px ? p : arkfiles_picture(ARKPIC_SOUL, 0, 0);
+}
+
+static void back_label(const UiCanvas *c, const ArkBook *b, int spread) {  /* what comes before, at the page's foot */
+    char t[64];
+    next_label(b, spread - 1, t, sizeof t);
+    if (!t[0]) return;
+    ui_shape(c, "<path d=\"M9 1L2 5.5L9 10Z\" fill=\"#000\"/>", 24, 555, 11, 11, 11, DIM);
+    ui_text(c, UI_GOTHIC_700, 14, 39, 551, 20, t, DIM);
+}
+static void two_lines(const UiCanvas *c, float x, float y, float w, const char *a, const char *b) {
+    ui_text_in(c, UI_GOTHIC_700, 19, x, y, w, 30, 1, a, DIM), ui_text_in(c, UI_GOTHIC_700, 19, x, y + 30, w, 30, 1, b, DIM);
+}
+
+/* ---- the index: a field to type in, and under it things to pick, or what was found */
+static const uint32_t popular[8] = {ONE_CHANCE_ARK, FIVE_STAR_ARK, FIVE_STAR_COIN, ONI_EGG_M, ONI_COIN, HOLY_EXPORB, MEGA_EXPORB, PLATINUM_DOLL};
+static const char *const kinds[ARKKINDS] = {"All", "Yo-kai", "Tribe keys", "Special", "General"};
+static const char *const orders[ARKBYS] = {"Best match", "Name", "Rank"};
+
+const char *arkbook_item(const ArkBook *b, uint32_t id) {
+    for (int i = 0; i < b->nentries; i++)
+        for (int k = 0; k < b->entry[i].line.ark.nprizes; k++)
+            if (b->entry[i].line.ark.prize[k].id == id) return b->entry[i].line.ark.prize[k].name;
+    return "";
+}
+/* What an option is set to, and what it says on its tag in the field */
+static int option(const ArkFind *f, int what) {
+    return what == ARKOPT_KIND ? f->kind : what == ARKOPT_TRIBE ? f->tribe : what == ARKOPT_RANK ? f->rank : what == ARKOPT_BY ? f->by
+         : what == ARKOPT_UNUSED ? f->unused : f->favs;
+}
+static int tag(const ArkFind *f, int what, char out[ARK_TRIBE_MAX]) {  /* 0: it is at its usual */
+    int v = option(f, what);
+    if (!v || what == ARKOPT_BY) return 0;
+    if (what == ARKOPT_TRIBE) arks_tribe_name(v, out);
+    else if (what == ARKOPT_RANK) snprintf(out, ARK_TRIBE_MAX, "Rank %c", "EDCBAS"[v - 1]);
+    else snprintf(out, ARK_TRIBE_MAX, "%s", what == ARKOPT_KIND ? kinds[v] : what == ARKOPT_UNUSED ? "Not used" : "Favourites");
+    return 1;
+}
+
+int arkbook_spots(const ArkBook *b, ArkSpot out[ARKBOOK_SPOTS]) {
+    const ArkIndex *x = &b->index;
+    const ArkFind *f = &x->find;
+    int n = 0;
+#define SPOT(...) do { if (n < ARKBOOK_SPOTS) out[n++] = (ArkSpot){__VA_ARGS__}; } while (0)
+    if (x->note) {
+        const float l = 58, w = 534;
+        for (int i = 0; i < ARKKINDS; i++) SPOT(l + (float)i * 108.2f, 144, 101.2f, 42, ARKSPOT_OPTION, ARKOPT_KIND * 16 + i);
+        for (int i = 0; i < 7; i++) SPOT(l + (float)i * 77.3f, 222, 70.3f, 42, ARKSPOT_OPTION, ARKOPT_TRIBE * 16 + i);
+        for (int i = 0; i < 7; i++) SPOT(l + (float)i * 77.3f, 300, 70.3f, 42, ARKSPOT_OPTION, ARKOPT_RANK * 16 + (i ? 7 - i : 0));  /* the highest first */
+        for (int i = 0; i < ARKBYS; i++) SPOT(l + (float)i * 180.3f, 378, 173.3f, 42, ARKSPOT_OPTION, ARKOPT_BY * 16 + i);
+        for (int i = 0; i < 2; i++) SPOT(l + (float)i * (w / 2 + 3.5f), 434, w / 2 - 3.5f, 42, ARKSPOT_OPTION, (ARKOPT_UNUSED + i) * 16 + 1);
+        return n;
+    }
+    SPOT(22, 14, 578, 54, ARKSPOT_FIELD, 0);
+    char t[ARK_TRIBE_MAX];
+    float at = 69;
+    for (int i = 0; i <= ARKOPT_FAVS; i++) {
+        if (!tag(f, i, t)) continue;
+        float w = 30 + (i == ARKOPT_TRIBE ? 26 : 0) + ui_text_w(UI_GOTHIC_700, 15.5f, t);
+        SPOT(at, 24, w, 34, ARKSPOT_TAG, i);
+        at += w + 7;
+    }
+    if (arkfind_empty(f)) {
+        int k = 0;
+        for (int i = 0; i < 8; i++) {
+            if (!*arkbook_item(b, popular[i])) continue;
+            SPOT(22 + (float)(k & 1) * 293, 108 + (float)(k >> 1) * 58, 285, 50, ARKSPOT_PRIZE, (int)popular[i]);
+            k++;
+        }
+        for (int i = 0; i < 6; i++) SPOT(22 + (float)i * 97.67f, 372, 89.67f, 72, ARKSPOT_TRIBE, i + 1);
+        for (int i = 1; i < ARKKINDS; i++) SPOT(22 + (float)(i - 1) * 146.5f, 484, 138.5f, 44, ARKSPOT_KIND, i);
+        return n;
+    }
+    SPOT(530, 22, 62, 38, ARKSPOT_CLEAR, 0);
+    SPOT(430, 70, 170, 34, ARKSPOT_FILTER, 0);
+    for (int i = x->row * 4; i < x->found.n && i < (x->row + ARKBOOK_ROWS) * 4; i++)
+        SPOT(22 + (float)(i % 4) * 143.25f, 108 + (float)(i / 4 - x->row) * 110.5f, 136.25f, 104, ARKSPOT_PLACE, i);
+#undef SPOT
+    return n;
+}
+
+static void option_box(const UiCanvas *c, const ArkSpot *s, const ArkFind *f) {
+    int what = s->a >> 4, v = s->a & 15, on = option(f, what) == v;
+    ui_box(c, s->x, s->y, s->w, s->h, 8, on ? RED : 0xf1e6cb, 0, 0);
+    uint32_t ink = on ? 0xfff3df : INK;
+    ArkPicture p = v && what == ARKOPT_TRIBE ? arkfiles_picture(ARKPIC_TRIBE, (uint32_t)v, 0) : v && what == ARKOPT_RANK ? arkfiles_picture(ARKPIC_RANK, (uint32_t)v, 0) : (ArkPicture){0};
+    if (p.px) picture(c, p, s->x + s->w / 2 - 14, s->y + 7, 28, 28);
+    else ui_text_in(c, UI_GOTHIC_700, 15.5f, s->x, s->y, s->w, s->h, 1, what == ARKOPT_KIND ? kinds[v] : what == ARKOPT_BY ? orders[v]
+                    : what == ARKOPT_UNUSED ? "Hide used Arks" : what == ARKOPT_FAVS ? "Favourites only" : "All", ink);
+}
+
+static void draw_field(const UiCanvas *c, const ArkIndex *x, float at, float end) {
+    const ArkFind *f = &x->find;
+    ui_box(c, 22, 14, 578, 54, 10, 0xfffaf0, 2.5f, x->typing ? RED_BRIGHT : 0xb98f5a);
+    ui_icon(c, LENS, 35, 28.5f, 25, 2.6f, RED_DEEP);
+    if (!f->text[0]) {
+        if (at < 70) ui_text_in(c, UI_GOTHIC_500, 21, at + 5, 14, 400, 54, 0, "A Yo-kai, a tribe or a prize", 0x9c8a6b);
+        if (x->typing) ui_rect(c, at - 1, 28, 2.5f, 26, RED_BRIGHT, 1);
+        return;
+    }
+    /* as much of the text as fits, the cursor in it */
+    char t[ARKFIND_TEXT], head[ARKFIND_TEXT];
+    const char *s = f->text;
+    int cursor = x->cursor < (int)strlen(s) ? x->cursor : (int)strlen(s);
+    for (;;) {
+        snprintf(head, sizeof head, "%.*s", cursor - (int)(s - f->text), s);
+        if (ui_text_w(UI_GOTHIC_700, 21, head) <= end - at || s >= f->text + cursor) break;
+        s++;
+        while (((unsigned char)*s & 0xc0) == 0x80) s++;
+    }
+    snprintf(t, sizeof t, "%s", s);
+    for (size_t n = strlen(t); n && ui_text_w(UI_GOTHIC_700, 21, t) > end - at + 4;) {
+        n--;
+        while (n && ((unsigned char)t[n] & 0xc0) == 0x80) n--;
+        t[n] = 0;
+    }
+    ui_text_in(c, UI_GOTHIC_700, 21, at, 14, 0, 54, 0, t, INK);
+    if (x->typing) ui_rect(c, at + ui_text_w(UI_GOTHIC_700, 21, head) + 1, 28, 2.5f, 26, RED_BRIGHT, 1);
+}
+
+static void draw_index(const UiCanvas *c, const ArkBook *b, int spread) {
+    const ArkIndex *x = &b->index;
+    const ArkFind *f = &x->find;
+    ArkBook const *const book = b;
+    ArkSpot s[ARKBOOK_SPOTS];
+    ArkIndex flat = *x;  /* what the note lies on is drawn too */
+    flat.note = 0;
+    static _Thread_local ArkBook under;  /* (large) */
+    if (x->note) under = *b, under.index = flat, b = &under;
+    int n = arkbook_spots(b, s), empty = arkfind_empty(f);
+    float at = 69;
+    char t[96];
+    for (int i = 0; i < n; i++)
+        if (s[i].kind == ARKSPOT_TAG) at = s[i].x + s[i].w + 8;
+    draw_field(c, x, at, empty ? 585 : 526);
+    if (empty) {
+        ui_text(c, UI_GOTHIC_700, 16, 22, 81, 22, "Popular prizes", LABEL);
+        ui_text(c, UI_GOTHIC_700, 16, 22, 345, 22, "Tribes", LABEL);
+        ui_text(c, UI_GOTHIC_700, 16, 22, 457, 22, "Kinds of Ark", LABEL);
+    } else {
+        int all = x->found.n && x->found.prizes == x->found.n;
+        snprintf(t, sizeof t, "%d", x->found.n);
+        ui_text_in(c, UI_ROUNDED_800, 19, 24, 70, 0, 34, 0, t, INK);
+        ui_text_in(c, UI_GOTHIC_500, 16.5f, 32 + ui_text_w(UI_ROUNDED_800, 19, t), 70, 0, 34, 0, all ? x->found.n == 1 ? "Ark can give this" : "Arks can give this" : x->found.n == 1 ? "Ark" : "Arks", BROWN);
+        if (!x->found.n) two_lines(c, 22, 200, 578, "No Ark matches that.", "Try a shorter word, or clear the filters.");
+        int rows = (x->found.n + 3) / 4;
+        if (rows > ARKBOOK_ROWS) {
+            ui_box(c, 600, 108, 6, 436, 3, SLOT_EDGE, 0, 0);
+            ui_box(c, 600, 108 + 436 * (float)x->row / (float)rows, 6, 436 * (float)ARKBOOK_ROWS / (float)rows, 3, RED_BRIGHT, 0, 0);
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        const ArkSpot *p = &s[i];
+        if (p->kind == ARKSPOT_CLEAR) ui_text_in(c, UI_GOTHIC_700, 15, p->x, p->y, p->w - 5, p->h, 2, "Clear", RED_BRIGHT);
+        else if (p->kind == ARKSPOT_FILTER) ui_text_in(c, UI_GOTHIC_700, 16, p->x, p->y, p->w - 2, p->h, 2, "Filter and sort", RED_DEEP);
+        else if (p->kind == ARKSPOT_TAG) {
+            tag(f, p->a, t);
+            ui_box(c, p->x, p->y, p->w, p->h, 8, RED, 0, 0);
+            float tx = p->x + 9;
+            if (p->a == ARKOPT_TRIBE) picture(c, arkfiles_picture(ARKPIC_TRIBE, (uint32_t)f->tribe, 0), tx, p->y + 7, 20, 20), tx += 26;
+            ui_text_in(c, UI_GOTHIC_700, 15.5f, tx, p->y, 0, p->h, 0, t, 0xfff3df);
+            ui_shape(c, "<path d=\"M2 2L9 9M9 2L2 9\" stroke=\"#000\" stroke-width=\"1.8\"/>", p->x + p->w - 16, p->y + 12, 10, 10, 11, 0xe0b9a8);
+        } else if (p->kind == ARKSPOT_PRIZE) {
+            ui_box(c, p->x, p->y, p->w, p->h, 10, SLOT, 2, SLOT_EDGE);
+            picture(c, arkfiles_picture(ARKPIC_ITEM, (uint32_t)p->a, 0), p->x + 13, p->y + 5, 40, 40);
+            float px = 17;
+            const char *name = arkbook_item(book, (uint32_t)p->a);
+            while (px > 11 && ui_text_w(UI_GOTHIC_700, px, name) > p->w - 75) px -= 0.5f;
+            ui_text_in(c, UI_GOTHIC_700, px, p->x + 65, p->y, 0, p->h, 0, name, INK);
+        } else if (p->kind == ARKSPOT_TRIBE) {
+            ui_box(c, p->x, p->y, p->w, p->h, 10, SLOT, 2, SLOT_EDGE);
+            picture(c, arkfiles_picture(ARKPIC_TRIBE, (uint32_t)p->a, 0), p->x + p->w / 2 - 19, p->y + 7, 38, 38);
+            arks_tribe_name(p->a, t);
+            float px = 13.5f;
+            while (px > 9 && ui_text_w(UI_GOTHIC_700, px, t) > p->w - 8) px -= 0.5f;
+            ui_text_in(c, UI_GOTHIC_700, px, p->x, p->y + 46, p->w, 20, 1, t, INK);
+        } else if (p->kind == ARKSPOT_KIND) {
+            ui_box(c, p->x, p->y, p->w, p->h, 10, SLOT, 2, SLOT_EDGE);
+            ui_text_in(c, UI_GOTHIC_700, 16, p->x, p->y, p->w, p->h, 1, kinds[p->a], INK);
+        } else if (p->kind == ARKSPOT_PLACE) {
+            int e = x->found.at[p->a], z = x->found.prize[e];
+            char said[16] = "";
+            if (z >= 0) percent(book->entry[e].line.ark.prize[z].chance, said);
+            slot(c, &book->entry[e], p->x, p->y, p->w, p->h, 0, said);
+        }
+    }
+    back_label(c, book, spread);
+    if (!x->note) return;
+    ui_shadow(c, 42, 112, 566, 380, 4, 26, 0x2a1a00, 0.5f);
+    ui_box(c, 42, 104, 566, 392, 4, 0xfffdf6, 1, 0xcdb98c);
+    ui_box_alpha(c, 265, 91, 120, 27, 1, 0xe7b9a5, 0.75f);  /* a strip of tape */
+    static const char *const head[4] = {"Kind", "Tribe", "Rank", "Sort by"};
+    for (int i = 0; i < 4; i++) ui_text(c, UI_GOTHIC_700, 15, 58, 120 + 78 * (float)i, 20, head[i], LABEL);
+    n = arkbook_spots(book, s);
+    for (int i = 0; i < n; i++) option_box(c, &s[i], f);
+}
+
+void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread) {
     paper(c, 1);
     if (spread < 0 || spread >= b->nspreads) return;
     const ArkSpread *s = &b->spread[spread];
+    if (s->tab == ARKTAB_SEARCH) {
+        draw_index(c, b, spread);
+        return;
+    }
     char t[64], title[ARK_TRIBE_MAX];
     tab_title(s, title);
     arkbook_draw_tab(c, s->tab, 22, 12, 40);
     ui_text(c, UI_ROUNDED_800, 29, 74, 14, 38, title, INK);
     if (s->parts > 1) snprintf(t, sizeof t, "Page %d of %d", s->part, s->parts);
     else snprintf(t, sizeof t, s->n == 1 ? "%d Ark" : "%d Arks", s->n);
-    ui_text_in(c, UI_GOTHIC_700, 17, 300, 16, 300, 34, 2, t, 0x75664d);
+    ui_text_in(c, UI_GOTHIC_700, 17, 300, 16, 300, 34, 2, t, DIM);
     ui_rect(c, 22, 57, 578, 3, RED_DEEP, 1);
     int cols = s->n > 16 ? 5 : 4;
     for (int i = 0; i < s->n; i++) {
         float r[4];
         arkbook_place(cols, i, r);
-        slot(c, &b->entry[s->first + i], r[0], r[1], r[2], r[3], cols == 5, i == sel);
+        slot(c, &b->entry[arkbook_at(b, spread, i)], r[0], r[1], r[2], r[3], cols == 5, "");
     }
-    next_label(b, spread - 1, title, sizeof title);
-    if (title[0]) {
-        ui_shape(c, "<path d=\"M9 1L2 5.5L9 10Z\" fill=\"#000\"/>", 24, 555, 11, 11, 11, 0x75664d);
-        ui_text(c, UI_GOTHIC_700, 14, 39, 551, 20, title, 0x75664d);
-    }
-}
-
-static void percent(float p, char out[16]) {
-    if (p > 0.9995f) snprintf(out, 16, "Always");
-    else if (p < 0.01f) snprintf(out, 16, "Under 1%%");
-    else snprintf(out, 16, "%d%%", (int)(p * 100 + 0.5f));
-}
-static ArkPicture prize_picture(uint32_t id) {  /* 0 is the Yo-kai's own soul; the few items without a picture are souls too */
-    ArkPicture p = id ? arkfiles_picture(ARKPIC_ITEM, id, 0) : (ArkPicture){0};
-    return p.px ? p : arkfiles_picture(ARKPIC_SOUL, 0, 0);
+    if (!s->n) two_lines(c, 22, 200, 578, "No favourites yet.", "The heart next to an Ark's name keeps it here.");
+    back_label(c, b, spread);
 }
 
 /* The rays behind the Ark */
@@ -308,9 +568,36 @@ static void gold_card(const UiCanvas *c, float y, ArkPicture p, const char *what
     ui_text_in(c, UI_GOTHIC_700, 16, 500, y, 90, 68, 2, right, BROWN);
 }
 
-void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
+static void name_size(const ArkEntry *e, const char **name, float *px, float *w) {
+    *name = e->line.ark.kind == ARK_ITEMS ? "General Ark" : e->line.ark.name, *px = 30;
+    while (*px > 15 && ui_text_w(UI_ROUNDED_800, *px, *name) > 222) *px -= 1;
+    *w = ui_text_w(UI_ROUNDED_800, *px, *name);
+}
+void arkbook_heart(const ArkEntry *e, float r[4]) {
+    const char *name;
+    float px, w;
+    name_size(e, &name, &px, &w);
+    r[0] = 145 + (w - 40) / 2 + 8, r[1] = 427, r[2] = r[3] = 32;
+}
+static void emblem(const UiCanvas *c, float cx, float y, float k, uint32_t line, uint32_t back);
+static void forth_label(const UiCanvas *c, const ArkBook *b, int spread) {
+    char t[64];
+    next_label(b, spread + 1, t, sizeof t);
+    if (!t[0]) return;
+    ui_text_in(c, UI_GOTHIC_700, 14, 300, 551, 285, 20, 2, t, DIM);
+    ui_shape(c, "<path d=\"M2 1L9 5.5L2 10Z\" fill=\"#000\"/>", 589, 555, 11, 11, 11, DIM);
+}
+
+void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int place) {
     paper(c, 0);
-    if (entry < 0 || entry >= b->nentries) return;
+    if (spread < 0) return;
+    forth_label(c, b, spread);
+    int entry = arkbook_at(b, spread, place), search = b->spread[spread].tab == ARKTAB_SEARCH;
+    if (entry < 0) {
+        emblem(c, 311, 90, 0.72f, 0xb5625a, PAPER);
+        if (search && arkfind_empty(&b->index.find)) two_lines(c, 0, 400, ARKBOOK_PAGE_W, "Type a name, or pick something", "on the left.");
+        return;
+    }
     const ArkEntry *e = &b->entry[entry];
     const Ark *a = &e->line.ark;
     char t[96], pct[16];
@@ -319,10 +606,11 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
     ArkPicture p = entry_picture(e, &key);
     if (key) picture(c, p, 17, 39, 256, 372);
     else picture(c, p, 40, 92, 210, 210);
-    const char *name = a->kind == ARK_ITEMS ? "General Ark" : a->name;
-    float px = 30;
-    while (px > 17 && ui_text_w(UI_ROUNDED_800, px, name) > 262) px -= 1;
-    ui_text_in(c, UI_ROUNDED_800, px, 14, 424, 262, 38, 1, name, INK);
+    const char *name;
+    float px, nw, hr[4];
+    name_size(e, &name, &px, &nw), arkbook_heart(e, hr);
+    ui_text_in(c, UI_ROUNDED_800, px, hr[0] - 8 - nw, 424, 0, 38, 0, name, INK);
+    heart(c, hr[0], hr[1], 32, e->fav);
     /* what it is: the tribe, the rank, how many are left */
     char tribe[ARK_TRIBE_MAX] = "";
     if (a->tribe) arks_tribe_name(a->tribe, tribe);
@@ -345,7 +633,13 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
     for (int i = 0; i < a->nprizes; i++)
         if (a->prize[i].id == e->top) top = &a->prize[i];
     float y = 32;
-    if (a->first_time[0]) {  /* the item the toy is: once in a save */
+    int hit = search ? b->index.found.prize[entry] : -1;
+    if (hit >= 0) {  /* what was looked for, before all else */
+        top = &a->prize[hit];
+        percent(top->chance, pct);
+        gold_card(c, y, prize_picture(top->id), "You searched for", top->name, pct);
+        y += 74;
+    } else if (a->first_time[0]) {  /* the item the toy is: once in a save */
         gold_card(c, y, prize_picture(a->own), "The first time", a->first_time, "");
         y += 74, top = NULL;
     } else if (top) {
@@ -396,7 +690,7 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
                 float x = 290 + (float)(m % 2) * pair, at = y + (float)(m / 2) * row, npx = size;
                 picture(c, prize_picture(z->id), x + 15 - icon / 2, at + (row - 1 - icon) / 2, icon, icon);
                 while (npx > 11 && ui_text_w(UI_GOTHIC_700, npx, z->name) > (run[j] > 1 ? pair - 38 : 212)) npx -= 0.5f;
-                ui_text(c, UI_GOTHIC_700, npx, x + name_x, at, row - 1, z->name, INK);
+                ui_text(c, UI_GOTHIC_700, npx, x + name_x, at, row - 1, z->id ? z->name : "Its soul", INK);
             }
             percent(a->prize[order[j]].chance, pct);
             ui_text_in(c, UI_GOTHIC_700, shared ? 16 : size, 510, y, 92, row - 1, 2, pct, BROWN);
@@ -407,13 +701,6 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
     }
     ui_box(c, 290, 500, 312, 48, 13, e->line.left ? RED_BRIGHT : 0xb9a98a, 0, 0);
     ui_text_in(c, UI_ROUNDED_800, 21, 290, 500, 312, 48, 1, e->line.left ? "Use this Ark" : a->daily ? "Ready again tomorrow" : "Already used", 0xffffff);
-    int spread = 0;
-    while (spread + 1 < b->nspreads && entry >= b->spread[spread + 1].first) spread++;
-    next_label(b, spread + 1, t, sizeof t);
-    if (t[0]) {
-        ui_text_in(c, UI_GOTHIC_700, 14, 300, 551, 285, 20, 2, t, 0x75664d);
-        ui_shape(c, "<path d=\"M2 1L9 5.5L2 10Z\" fill=\"#000\"/>", 589, 555, 11, 11, 11, 0x75664d);
-    }
 }
 
 /* ---- the covers: plain red board with flat gold lines, as the series' own books of medals look; the signs are ours */
@@ -421,10 +708,10 @@ static const char *const signs[12] = {
     "M0 0H12V4H4V12H0Z", "M0 12V0H4V8H12V12Z", "M6 0L12 12H0Z", "M0 0H12L6 12Z", "M6 2a4 4 0 1 0 .01 0Z", "M0 0H4V12H0ZM7 0H11V12H7Z",
     "M0 0H12V12H8V4H4V12H0Z", "M0 0H12V4H8V12H4V4H0Z", "M4 0H8V4H12V8H8V12H4V8H0V4H4Z", "M0 5H12V8H0Z", "M0 0H12V4H0ZM0 8H12V12H0Z",
     "M6 0L12 6L6 12L0 6Z"};
-static void sign(const UiCanvas *c, int i, float x, float y) {
+static void sign(const UiCanvas *c, int i, float x, float y, float size, uint32_t rgb) {
     char d[160];
     snprintf(d, sizeof d, "<path d=\"%s\" fill=\"#000\"/>", signs[i]);
-    ui_shape(c, d, x, y, 18, 18, 12, GOLD);
+    ui_shape(c, d, x, y, size, size, 12, rgb);
 }
 /* A tribe's sign stamped in gold: its bright parts stay, its dark lines are left out */
 static void stamped(const UiCanvas *c, int tribe, float cx, float cy, float r) {
@@ -455,6 +742,24 @@ static void corner(const UiCanvas *c, float x, float y, int fx, int fy) {
     ui_shape(c, d, fx < 0 ? x - 47 : x, fy < 0 ? y - 222 : y, 47, 222, 47, GOLD);
 }
 
+/* An Ark in one double line: its box is 240 x 420 times k, its middle at cx. back: what it is drawn on */
+static void emblem(const UiCanvas *c, float cx, float y, float k, uint32_t line, uint32_t back) {
+    static const char out[] = "M95 363L145 363L145 333L175 333L175 304L145 304L145 240L170 240L209 201L209 119L170 80L70 80L31 119L31 201L70 240"
+                              "L95 240L95 274L79 274L79 304L95 304Z";
+    char d[1200];
+    float x = cx - 120 * k, w = 240 * k, h = 420 * k;
+    snprintf(d, sizeof d, "<path d=\"%s\" stroke=\"#000\" stroke-width=\"15\"/>", out);
+    ui_shape(c, d, x, y, w, h, 240, line);
+    snprintf(d, sizeof d, "<path d=\"%s\" stroke=\"#000\" stroke-width=\"10.4\"/>", out);
+    ui_shape(c, d, x, y, w, h, 240, back);
+    ui_shape(c, "<path d=\"M61 133L86 108L154 108L179 133L179 187L154 212L86 212L61 187Z\" stroke=\"#000\" stroke-width=\"2.6\"/>"
+                "<circle cx=\"120\" cy=\"55\" r=\"18.2\" stroke=\"#000\" stroke-width=\"2.6\"/>"
+                "<circle cx=\"120\" cy=\"55\" r=\"10.6\" stroke=\"#000\" stroke-width=\"2.6\"/>", x, y, w, h, 240, line);
+    star(c, cx, y + 162 * k, 36.5f * k, 0.44f, line);
+    static const float mark[4][2] = {{4, 80}, {11, 102}, {3, 124}, {4, 146}};
+    for (int i = 0; i < 4; i++) sign(c, (int)mark[i][0], x + 111 * k, y + (160 + mark[i][1] * 1.14f) * k, 18 * k, line);
+}
+
 void arkbook_draw_cover(const UiCanvas *c) {
     float w = ARKBOOK_COVER_W, h = ARKBOOK_COVER_H, step = 1 / c->s;
     ui_box(c, 0, 0, w, h, 3, RED_DEEP, 0, 0);
@@ -467,25 +772,11 @@ void arkbook_draw_cover(const UiCanvas *c) {
     for (int k = 0; k < 2; k++) {
         float y = oy + (k ? 496 : 60);
         ui_rect(c, ox + 132, y - 1.3f, 412, 2.6f, GOLD, 1), ui_rect(c, ox + 132, y + 40.7f, 412, 2.6f, GOLD, 1);
-        for (int i = 0; i < 14; i++) sign(c, row[i], ox + 180 + 23 * (float)i, y + 12);
+        for (int i = 0; i < 14; i++) sign(c, row[i], ox + 180 + 23 * (float)i, y + 12, 18, GOLD);
     }
     static const float at[6][2] = {{200, 160}, {150, 300}, {200, 440}, {476, 160}, {526, 300}, {476, 440}};
     for (int t = 0; t < 6; t++) stamped(c, t + 1, ox + at[t][0], oy + at[t][1], 30);
-    /* the Ark, in one double line; its box here is 240 x 420, its middle at (120, 160), 1.14 as large */
-    static const char out[] = "M95 363L145 363L145 333L175 333L175 304L145 304L145 240L170 240L209 201L209 119L170 80L70 80L31 119L31 201L70 240"
-                              "L95 240L95 274L79 274L79 304L95 304Z";
-    char d[1200];
-    float x = ox + 338 - 120, y = oy + 258 - 160;
-    snprintf(d, sizeof d, "<path d=\"%s\" stroke=\"#000\" stroke-width=\"15\"/>", out);
-    ui_shape(c, d, x, y, 240, 420, 240, GOLD);
-    snprintf(d, sizeof d, "<path d=\"%s\" stroke=\"#000\" stroke-width=\"10.4\"/>", out);
-    ui_shape(c, d, x, y, 240, 420, 240, RED);
-    ui_shape(c, "<path d=\"M61 133L86 108L154 108L179 133L179 187L154 212L86 212L61 187Z\" stroke=\"#000\" stroke-width=\"2.6\"/>"
-                "<circle cx=\"120\" cy=\"55\" r=\"18.2\" stroke=\"#000\" stroke-width=\"2.6\"/>"
-                "<circle cx=\"120\" cy=\"55\" r=\"10.6\" stroke=\"#000\" stroke-width=\"2.6\"/>", x, y, 240, 420, 240, GOLD);
-    star(c, x + 120, y + 162, 36.5f, 0.44f, GOLD);
-    static const float mark[4][2] = {{4, 80}, {11, 102}, {3, 124}, {4, 146}};
-    for (int i = 0; i < 4; i++) sign(c, (int)mark[i][0], x + 111, y + 160 + mark[i][1] * 1.14f);
+    emblem(c, ox + 338, oy + 258 - 160, 1, GOLD, RED);
     /* light from the upper left, and the fold by the spine */
     for (float e = 0; e < h; e += step) ui_rect(c, 0, e, w, step, e < h * 0.4f ? 0xffb9a5 : 0x2a0408, e < h * 0.4f ? 0.09f * (1 - e / (h * 0.4f)) : 0.22f * (e / h - 0.4f) / 0.6f);
     for (float e = 0; e < 34; e += step) {
@@ -528,24 +819,25 @@ static int put(FILE *f, int number, const UiCanvas *c) {
 int arkbook_save(const ArkBook *now, const char *out, void (*between)(void)) {
     static ArkBook b;
     b = *now;
-    for (int i = 0; i < b.nentries; i++) b.entry[i].line.left = b.entry[i].line.count, b.entry[i].line.ark.used = 0;
+    for (int i = 0; i < b.nentries; i++) b.entry[i].line.left = b.entry[i].line.count, b.entry[i].line.ark.used = b.entry[i].fav = 0;
+    arkbook_arrange(&b);
     const float s = 1.6f;  /* the book at 2560 x 1080; drawn again sharper when it lies open on a larger screen */
     char part[1024];
     snprintf(part, sizeof part, "%s.part", out);
     FILE *f = fopen(part, "wb");
     if (!f) return fprintf(stderr, "yw4: ark book: cannot write %s\n", part), 1;
-    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nspreads + 4), (uint32_t)b.nspreads, arkbook_print(&b)};
+    uint32_t head[5] = {ARKBOOK_MAGIC, ARKBOOK_FORMAT, (uint32_t)(2 * b.nown + 4), (uint32_t)b.nown, arkbook_print(&b)};
     int bad = fwrite(head, sizeof head, 1, f) != 1;
-    for (int i = 0; i < 2 * b.nspreads + 4 && !bad; i++) {
+    for (int i = 0; i < 2 * b.nown + 4 && !bad; i++) {
         UiCanvas c;
-        int number = i < 2 * b.nspreads ? i : BOOK_COVER + i - 2 * b.nspreads, cover = number >= BOOK_COVER && number != BOOK_BLANK;
+        int number = i < 2 * b.nown ? i : BOOK_COVER + i - 2 * b.nown, cover = number >= BOOK_COVER && number != BOOK_BLANK;
         if (!canvas(&c, cover ? ARKBOOK_COVER_W : ARKBOOK_PAGE_W, cover ? ARKBOOK_COVER_H : ARKBOOK_PAGE_H, s)) { bad = 1; break; }
         if (number == BOOK_COVER) arkbook_draw_cover(&c);
         else if (number == BOOK_LINING) arkbook_draw_lining(&c);
         else if (number == BOOK_BOARD) arkbook_draw_board(&c);
-        else if (number == BOOK_BLANK) arkbook_draw_right(&c, &b, -1);
-        else if (i & 1) arkbook_draw_right(&c, &b, b.spread[i / 2].first);
-        else arkbook_draw_left(&c, &b, i / 2, -1);
+        else if (number == BOOK_BLANK) arkbook_draw_right(&c, &b, -1, 0);
+        else if (i & 1) arkbook_draw_right(&c, &b, arkbook_slot(&b, i / 2), 0);
+        else arkbook_draw_left(&c, &b, arkbook_slot(&b, i / 2));
         bad = put(f, number, &c);
         free(c.px);
         if (between) between();
@@ -567,7 +859,7 @@ int arkbook_make(const char *romfs, const char *out) {
     int bad = arkbook_save(&b, out, NULL);
     arkfiles_done();
     if (bad) return 1;
-    fprintf(stderr, "yw4: ark book: %d Arks in %d places on %d spreads (files %llu ms, lists %llu ms, pages %llu ms)\n", n, b.nentries, b.nspreads,
+    fprintf(stderr, "yw4: ark book: %d Arks in %d places on %d spreads (files %llu ms, lists %llu ms, pages %llu ms)\n", n, b.nentries, b.nown,
             (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1), (unsigned long long)(SDL_GetTicks() - t2));
     return 0;
 }

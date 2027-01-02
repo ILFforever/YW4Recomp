@@ -6,6 +6,7 @@
 #ifndef YW4_ARKS_H
 #define YW4_ARKS_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 enum { ARKS_MAX = 1024, ARK_NAME_MAX = 64, ARK_TRIBE_MAX = 32, ARK_GIVES_MAX = 320 };
@@ -76,6 +77,9 @@ typedef struct {
 
 /* The lines that match, in order, from line `first` on: at most max are copied. Returns how many match in all. */
 int arks_lines(const ArkQuery *q, int first, ArkLine *out, int max);
+
+/* s as the search compares it: small letters, without accents. size: of out. */
+void arks_fold(char *out, size_t size, const char *s);
 
 /* A tribe's name, from the Ark it gives without the end all six share ("" until read). out: ARK_TRIBE_MAX bytes. */
 void arks_tribe_name(int tribe, char *out);

@@ -310,6 +310,7 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
     *buttons |= window_pause_buttons();  /* the overlay's pause presses Plus and A for the player in replays too */
     for (; next_key < n_keys && replay_keys[next_key].tick <= tick; next_key++) {
         const char *k = replay_keys[next_key].name;
+        int cx, cy;
         fprintf(stderr, "yw4: replay: key %s at tick %llu\n", k, (unsigned long long)tick);
         if (!strcmp(k, "TEXT")) textin_type(replay_keys[next_key].text ? replay_keys[next_key].text : "");
         else if (!strncmp(k, "T_", 2)) {  /* the typing keys (textin.h) */
@@ -343,6 +344,7 @@ static int replay_state(uint64_t tick, uint64_t *buttons, int32_t sticks[4]) {
         else if (!strcmp(k, "M_NEXT")) gamemenu_action(GM_NEXT);
         else if (!strcmp(k, "M_CLEAR")) gamemenu_action(GM_CLEAR);
         else if (!strcmp(k, "M_ALT")) gamemenu_action(GM_ALT);  /* Preview (Settings), hide the bar (in it) */
+        else if (sscanf(k, "C_%d_%d", &cx, &cy) == 2) gamemenu_mouse((float)cx, (float)cy, 1);  /* a click in the overlay, its units: 1600 x 900 */
         else if (!strcmp(k, "F10")) gpu_request_dump();
         else if (!strcmp(k, "F12")) window_request_screenshot();
         else if (!strcmp(k, "F9")) shadow_toggle();
