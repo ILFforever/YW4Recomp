@@ -157,6 +157,8 @@ void gamemenu_rest(void);
 /* A key while the Ark Book's search is typed in that isn't for the text: the typing ends and the action follows. 0: it isn't
  * being typed in. */
 int gamemenu_search_key(int action);
+/* 1, once: an Ark of the book was used, its prizes are past and Ark Scan waits again: the book opens by itself (owner, 2027-01-03). */
+int gamemenu_book_again(uint64_t now);
 /* Backspace (del: Delete) on the Ark Book's search, not typed in: takes out the tag under the mouse, or the chosen one; Backspace
  * also the last letter, and typing goes on there, or the last tag. 0: it isn't on the search. */
 int gamemenu_search_erase(int del);

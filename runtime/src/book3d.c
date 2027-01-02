@@ -379,7 +379,7 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint
 #define LEFT(i) (2 * p->slot[i])
 #define RIGHT(i) (2 * p->slot[i] + 1)
     old_staging();
-    int on = (p->open > 0 && p->open < 1) || (p->from != p->to && p->turn < book3d_turn_ms(p->from, p->to));
+    int on = (p->open > 0 && p->open < 1) || (p->gone > 0 && p->gone < 1) || (p->from != p->to && p->turn < book3d_turn_ms(p->from, p->to));
     __atomic_store_n(&moving, on, __ATOMIC_RELAXED);
     nvtx = ndraws = 0;
     win_w = (float)w, win_h = (float)h, fit_s = fminf(win_w / 1600, win_h / 675);
@@ -435,7 +435,7 @@ int book3d_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, uint
     for (int i = 0; i < ndraws; i++) {
         VkDescriptorSet set = pair(draws[i].a, draws[i].b);
         if (!set) continue;
-        struct { float alpha; int plain, feather; } push = {alpha, draws[i].plain, draws[i].feather};
+        struct { float alpha; int plain, feather; } push = {alpha * (1 - clamp01(p->gone)), draws[i].plain, draws[i].feather};
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bk.layout, 0, 1, &set, 0, NULL);
         vkCmdPushConstants(cmd, bk.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, (uint32_t)draws[i].count, 1, (uint32_t)draws[i].first, 0);

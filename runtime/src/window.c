@@ -1389,6 +1389,7 @@ static struct {
 static char note_title[96], note_text[256];
 static int note_on, note_high;
 static int note_update, note_update_wait;  /* the update card (window_notice_update): showing, waiting its turn */
+static int note_ark;  /* Ark Scan's card: names the device's button, as the controls card does */
 static int note_keys, note_keys_wait, note_pad, note_style;  /* the controls card: showing, waiting its turn, the device and the controller make it names */
 static uint64_t note_start;  /* SDL ticks of its first frame (0: not shown yet) */
 static int note_bottom;      /* pixels from the card's image top to the card's bottom (a shadow margin below) */
@@ -1399,7 +1400,7 @@ static void window_notice(int high, const char *title, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(note_text, sizeof note_text, fmt, ap);
     va_end(ap);
-    note_high = high, note_keys = note_update = 0, note_start = 0, nb.s = 0;
+    note_high = high, note_ark = note_keys = note_update = 0, note_start = 0, nb.s = 0;
     __atomic_store_n(&note_on, 1, __ATOMIC_RELEASE);  /* last: the present's thread reads the card when it sees this */
     fprintf(stderr, "yw4: window: notice: %s. %s\n", note_title, note_text);
 }
@@ -1416,8 +1417,13 @@ static void note_keys_words(int pad) {
     snprintf(note_text, sizeof note_text, "%s \xc2\xb7 Change them in Controls", pad ? "Controller" : "Keyboard and mouse");
     note_pad = pad, note_style = bindings_pad_style(), nb.s = 0;
 }
+static void note_ark_words(int pad) {
+    static const char *const r[3] = {"RB", "R1", "R"};  /* Xbox, PlayStation, Nintendo */
+    snprintf(note_text, sizeof note_text, "Press %s to choose a virtual Ark", pad ? r[bindings_pad_style() % 3] : "F4");
+    note_pad = pad, note_style = bindings_pad_style(), nb.s = 0;
+}
 static void note_keys_start(void) {
-    note_keys_wait = 0, note_keys = 1, note_update = 0, note_start = 0;
+    note_keys_wait = 0, note_keys = 1, note_ark = note_update = 0, note_start = 0;
     note_keys_words(note_keys_pad());
     __atomic_store_n(&note_on, 1, __ATOMIC_RELEASE);
     fprintf(stderr, "yw4: window: notice: %s. %s\n", note_title, note_text);
@@ -1427,7 +1433,7 @@ static void note_keys_start(void) {
  * 1.7.0 and launcher 1.4.0"); the launcher shows when the game closes and offers it there. */
 static void note_update_start(void) {
     const char *e = getenv("YW4_UPDATE_NOTICE");
-    note_update_wait = 0, note_update = 1, note_keys = 0, note_start = 0, nb.s = 0;
+    note_update_wait = 0, note_update = 1, note_ark = note_keys = 0, note_start = 0, nb.s = 0;
     snprintf(note_title, sizeof note_title, "Update available");
     snprintf(note_text, sizeof note_text, "%s \xc2\xb7 Get it in the launcher after you close the game", e ? e : "");
     __atomic_store_n(&note_on, 1, __ATOMIC_RELEASE);
@@ -1515,8 +1521,8 @@ static void note_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
         return;
     }
     /* the other device was touched, or the controller turned out to be another make (it is read after the start) */
-    if (note_keys && (note_keys_pad() != note_pad || (note_pad && bindings_pad_style() != note_style)))
-        note_keys_words(note_keys_pad());
+    if ((note_keys || note_ark) && (note_keys_pad() != note_pad || (note_pad && bindings_pad_style() != note_style)))
+        note_ark ? note_ark_words(note_keys_pad()) : note_keys_words(note_keys_pad());
     float s = note_scale(swap_extent.height);
     if (s != nb.s) note_render(s), nb.s = s;
     /* faded: premultiplied, so every channel times the strength */
@@ -3634,12 +3640,16 @@ static void open_page_for_here(void) {
 /* Ark Scan waits for an Ark: a card says where they are, once each time Ark Scan is opened. */
 static void note_ark_scan(void) {
     static uint32_t said;
-    static const char *const r[3] = {"RB", "R1", "R"};  /* Xbox, PlayStation, Nintendo */
+    if (gamemenu_book_again(SDL_GetTicks())) {  /* (a replay does this by itself: nothing to record) */
+        if (window && SDL_GetWindowRelativeMouseMode(window)) SDL_SetWindowRelativeMouseMode(window, false);
+        gamemenu_open_page(GM_ARKS);
+        return;
+    }
     uint32_t visit = nfc_ark_scan_visit();
     if (!visit || visit == said || !nfc_ark_waiting() || gamemenu_open()) return;
     said = visit;
-    window_notice(2, "Ark Scan is waiting", "Press %s to choose a virtual Ark",
-                  note_keys_pad() ? r[bindings_pad_style() % 3] : "F4");
+    window_notice(2, "Ark Scan is waiting", "%s", "");
+    note_ark_words(note_keys_pad()), note_ark = 1;
 }
 
 /* The room list (local play started, not in a room): R opens the overlay's Online tab, as F4 does on a keyboard;
@@ -4175,7 +4185,7 @@ static void handle_text_input_key(SDL_Event e) {
         int action;
         const char *name;
     } sk[] = {{SDLK_RETURN, GM_DOWN, "M_DOWN"}, {SDLK_KP_ENTER, GM_DOWN, "M_DOWN"}, {SDLK_DOWN, GM_DOWN, "M_DOWN"},
-              {SDLK_TAB, GM_NEXT, "M_NEXT"},    {SDLK_ESCAPE, GM_BACK, "M_BACK"}};
+              {SDLK_TAB, GM_R2, "M_R2"},        {SDLK_ESCAPE, GM_BACK, "M_BACK"}};
     for (size_t i = 0; i < sizeof sk / sizeof *sk; i++)
         if (k == sk[i].key && !e.key.repeat && gamemenu_search_key(sk[i].action)) {
             yw4_hid_note_key("T_DONE");
@@ -4234,7 +4244,7 @@ static void handle_overlay_key(SDL_Event e) {
         if (k == SDLK_R && gamemenu_book()) gamemenu_action(GM_CLEAR), yw4_hid_note_key("M_CLEAR"), bound = 1;  /* a favourite */
         if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(k == SDLK_DELETE))
             yw4_hid_note_key(k == SDLK_DELETE ? "M_DEL" : "M_ERASE"), bound = 1;  /* not out of the search */
-        if (k == SDLK_TAB && gamemenu_book()) gamemenu_action(GM_NEXT), yw4_hid_note_key("M_NEXT"), bound = 1;
+        if (k == SDLK_TAB && gamemenu_book()) gamemenu_action(GM_R2), yw4_hid_note_key("M_R2"), bound = 1;  /* the search's filters, else the next page */
         if (gamemenu_live() || gamemenu_diary_showing()) {  /* also the first game's, game held */
             uint32_t m = bindings_key_inputs(0, (int)e.key.scancode);
             for (int i = 0; i < 32 && m && !bound; i++) {
@@ -4253,8 +4263,8 @@ static void handle_overlay_key(SDL_Event e) {
 
 /* Dispatch SDL_EVENT_KEY_DOWN: hotkeys, overlay text input, overlay navigation, and legacy panel (window thread). */
 static void handle_key_down(SDL_Event e) {
-    /* F2's quick look: a key (not F1..F12, so F12's screenshot keeps the view) shows the keyboard's view */
-    if (gamemenu_peeking() && !e.key.repeat && (e.key.scancode < SDL_SCANCODE_F1 || e.key.scancode > SDL_SCANCODE_F12))
+    /* Any key, also one of the game's, turns our hints, cards and F2's quick look to the keyboard (not F12: its screenshot keeps them) */
+    if (!e.key.repeat && e.key.scancode != SDL_SCANCODE_F12)
         used_pad(0);  /* no keys for its mode switch: keyboard players click it (owner, 2026-11-13) */
     /* Alt: the mouse to the camera and back; not while F2's quick look shows (owner, 2026-11-13: the cursor
      * stays a pointer there, and Alt pressed to see it light up mustn't take it away) */

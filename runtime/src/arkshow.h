@@ -9,6 +9,7 @@
 #include "arkbook.h"
 #include "vk.h"
 
+void arkshow_at_once(void);         /* the next arkshow_open shows it lying open, as soon as its pages are on the card */
 void arkshow_open(void);   /* from the closed cover; the list must have been read (arks_count) */
 void arkshow_close(uint32_t send);  /* folds it up; send: the Ark to hold to the reader once it is shut, 0: none */
 void arkshow_drop(void);   /* gone at once: the overlay closed some other way */

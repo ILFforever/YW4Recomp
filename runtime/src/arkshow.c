@@ -14,7 +14,7 @@
 #include "book3d.h"
 #include "host.h"
 
-enum { OPENING = 2300, CLOSING = 1500 };  /* ms */
+enum { OPENING = 2300, CLOSING = 1500, FADING = 200 };  /* ms */
 
 static HostLock lock = HOST_LOCK_INIT;
 static HostCond wake = HOST_COND_INIT;
@@ -23,6 +23,8 @@ static struct {
     int on, closing, shut;      /* shut: closed, not told yet */
     uint32_t send;
     uint64_t since;             /* when it began to open or close */
+    int fade;                   /* it comes or goes lying open, by fading: for an Ark that is used, and after its prizes */
+    int next_at_once, at_once;  /* it opens without the turning (arkshow_at_once): asked for, and waiting for its pages */
     int from, to;               /* turning, if they differ */
     uint64_t turned;
     int place[ARKBOOK_SPREADS]; /* by slot: the picked Ark of each spread, what its right page shows */
@@ -222,8 +224,13 @@ static void settle(uint64_t now) {
     if (st.from != st.to && !turning(now)) st.from = st.to, changed();
 }
 static float openness(uint64_t now) {
+    if (st.fade) return 1;
     float t = (float)(now - st.since);
     return st.closing ? fmaxf(0, 1 - t / CLOSING) : fminf(1, t / OPENING);
+}
+static float gone(uint64_t now) {  /* faded away: 0 not at all .. 1 */
+    float t = (float)(now - st.since) / FADING;
+    return !st.fade ? 0 : fmaxf(0, fminf(1, st.closing ? t : 1 - t));
 }
 static int still(uint64_t now) { return st.on && !st.closing && openness(now) >= 1 && !turning(now); }
 
@@ -231,8 +238,13 @@ static void fill(void) {  /* the list again: what was used since */
     uint32_t c = arks_changes();
     if (c == st.list && book.nspreads) return;
     uint32_t was = book.nspreads ? arkbook_print(&book) : 0;
+    int row = book.index.row;
     arkbook_fill(&book), st.list = c;
-    if (arkbook_print(&book) == was) {
+    if (arkbook_print(&book) == was) {  /* browsing goes on where it was: the results' row too, and with the used ones hidden the next Ark */
+        int n = book.index.found.n, rows = (n + 3) / 4, last = rows > ARKBOOK_ROWS ? rows - ARKBOOK_ROWS : 0, *at = &st.place[ARKBOOK_SEARCH_SLOT];
+        book.index.row = row < last ? row : last;
+        if (*at >= n) *at = n ? n - 1 : 0;
+        if (st.kind == ARKSPOT_PLACE) st.a = *at;
         ask_ours(1);
         return;
     }
@@ -241,12 +253,18 @@ static void fill(void) {  /* the list again: what was used since */
     loaded = 0;  /* other Arks than the pages are of */
 }
 
+void arkshow_at_once(void) {
+    host_lock(&lock);
+    st.next_at_once = 1;
+    host_unlock(&lock);
+}
 void arkshow_open(void) {
     host_lock(&lock);
     fill();
     if (book.nspreads) {
         if (!st.opened) st.opened = 1, st.to = book.nfav ? 0 : arkbook_slot(&book, 0);  /* the favourites, if there are any */
-        st.on = 1, st.closing = st.shut = 0, st.send = 0, st.since = now_ms(), st.from = st.to;
+        st.at_once = st.next_at_once, st.next_at_once = 0;
+        st.on = 1, st.closing = st.shut = st.fade = 0, st.send = 0, st.since = now_ms(), st.from = st.to;
         if (!painter) painter = !host_thread_start(paint, NULL, 1u << 20);
         ask_spread(st.to), ask_ours(0), ask(BOOK_TABS, 1), rest = 0;
     }
@@ -260,6 +278,8 @@ void arkshow_close(uint32_t send) {
         uint64_t now = now_ms();
         float open = openness(now);
         st.from = st.to, st.closing = 1, st.send = send, st.since = now - (uint64_t)((1 - open) * CLOSING);  /* from where it is */
+        st.fade = send && open >= 1;
+        if (st.fade) st.since = now;
     }
     host_unlock(&lock);
     changed();
@@ -283,7 +303,7 @@ int arkshow_tick(uint32_t *send) {
     uint64_t now = now_ms();
     int done = 0;
     if (st.on) settle(now);
-    if (st.on && st.closing && openness(now) <= 0) st.on = st.closing = 0, *send = st.send, done = 1;
+    if (st.on && st.closing && (st.fade ? gone(now) >= 1 : openness(now) <= 0)) st.on = st.closing = 0, *send = st.send, done = 1;
     int s = still(now);
     if (s != was_still) was_still = s, changed();
     if (s && arks_changes() != st.list) fill(), ask_spread(st.to);
@@ -680,14 +700,16 @@ void arkshow_draw(VkCommandBuffer cmd, VkFormat format, int32_t x, int32_t y, ui
     host_lock(&lock);
     uint64_t now = now_ms();
     /* It starts once what it opens on is there: with the made pages in the first frames, without them in about a third of a second */
-    if (st.on && !st.closing && openness(now) < 0.02f && !(uploaded[BOOK_COVER] && uploaded[BOOK_BOARD] && uploaded[BOOK_BLANK] &&
+    int there = book.nspreads && uploaded[BOOK_BOARD] && uploaded[BOOK_BLANK] && uploaded[BOOK_TABS] && uploaded[left_of(st.to)] && uploaded[right_of(st.to)];
+    if (st.on && !st.closing && st.at_once) st.since = now, st.at_once = !there, st.fade = there;
+    else if (st.on && !st.closing && openness(now) < 0.02f && !(uploaded[BOOK_COVER] && uploaded[BOOK_BOARD] && uploaded[BOOK_BLANK] &&
         uploaded[BOOK_LINING] && uploaded[left_of(st.to)] && uploaded[right_of(st.to)]))
         st.since = now;
     int on = st.on && book.nspreads;
-    BookPose p = {.from = st.from, .to = st.to, .turn = (float)(now - st.turned), .open = openness(now),
+    BookPose p = {.from = st.from, .to = st.to, .turn = (float)(now - st.turned), .open = openness(now), .gone = gone(now),
                   .tab = on ? book.spread[st.to].tab : -1, .tab_was = on ? book.spread[st.from].tab : -1};
     for (int i = 0; i < book.nspreads; i++) p.slot[i] = (uint8_t)book.spread[i].slot;
-    if (on && still(now)) {  /* the ring round the picked Ark */
+    if (on && (still(now) || (st.closing && st.fade))) {  /* the ring round the picked Ark */
         int n = book.spread[st.to].n, at = st.place[slot_now()];
         if (searching()) {
             ArkSpot s[ARKBOOK_SPOTS];

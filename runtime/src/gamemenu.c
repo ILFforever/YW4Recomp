@@ -1142,6 +1142,7 @@ static void ark_search_begin(void) {
     textin_read(&ark_search, text, sizeof text, NULL, NULL);
     gamemenu_name_edit("Search the Ark Book", 32, "", text, ark_search_typed);
     gamemenu_prompt_options(-1, 1);
+    prompt_label = "Search";
 }
 
 /* Why this line can't be sent now, or NULL */
@@ -1180,7 +1181,7 @@ static void ark_book_action(int a) {
     if (a == GM_BACK) s.note ? arkshow_note(0) : arkshow_search(0);
     else if (a >= GM_UP && a <= GM_RIGHT)
         arkshow_move(a == GM_LEFT ? ARKSHOW_LEFT : a == GM_RIGHT ? ARKSHOW_RIGHT : a == GM_UP ? ARKSHOW_UP : ARKSHOW_DOWN);
-    else if ((a == GM_R2 || (a == GM_NEXT && !ark_pad)) && s.search) arkshow_note(-1);  /* nothing comes after the index */
+    else if (a == GM_R2 && s.search) arkshow_note(-1);  /* nothing comes after the index */
     else if (a == GM_L2 || a == GM_R2) arkshow_turn(a == GM_R2 ? 1 : -1);
     else if (a == GM_PREV || a == GM_NEXT) {  /* a controller's shoulders go by tabs, its triggers by pages */
         if (ark_pad) arkshow_next_tab(a == GM_NEXT ? 1 : -1);
@@ -1190,10 +1191,6 @@ static void ark_book_action(int a) {
     else if (a == GM_CLEAR && !s.note) arkshow_favourite();
     else if (a == GM_ALT && !s.search) arkshow_search(1);  /* the field is chosen, not typed in: the keys still move */
     else if (a == GM_ALT && ark_pad) arkshow_search(0);  /* the button that opened it */
-    else if (a == GM_ALT) {
-        arkshow_note(0);
-        ark_search_begin();
-    }
 }
 
 int gamemenu_search_key(int a) {
@@ -1250,6 +1247,19 @@ int gamemenu_search_edit(int op, int held) {
     return 1;
 }
 
+static uint32_t book_visit;  /* the visit of Ark Scan an Ark of the book was used in; 0: none since it opened */
+int gamemenu_book_again(uint64_t now) {
+    static uint64_t since;
+    if (!book_visit) return 0;
+    if (nfc_ark_scan_visit() != book_visit || gamemenu_open()) return book_visit = 0;  /* it was left, or the player is elsewhere */
+    if (!nfc_ark_waiting()) return since = 0;
+    if (!since) since = now;
+    if (now - since < 300) return 0;  /* its page has come in */
+    book_visit = 0, since = 0;
+    arkshow_at_once();
+    return 1;
+}
+
 void gamemenu_tick(void) {
     uint32_t send = 0;
     if (gamemenu_open() && sel == GM_ARKS && focus && !arkshow_on() && arks_count()) arkshow_open();  /* its list came after it */
@@ -1262,7 +1272,7 @@ void gamemenu_tick(void) {
         arkshow_text(text, cursor, textin_has(&ark_search));
     }
     if (arkshow_tick(&send)) {  /* it has closed */
-        if (send) nfc_ark_send(send);
+        if (send && nfc_ark_send(send)) book_visit = nfc_ark_scan_visit();
         if (gamemenu_open() && sel == GM_ARKS) close_and_resume();
     }
 }
@@ -4291,7 +4301,9 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
     osk_shown = (in->pad || osk_force) && !prompt_body[0];
     float kh = 50, kgap = 8, tab_h = 40, osk_h = osk_shown ? 14 + tab_h + 12 + OSK_ROWS * (kh + kgap) : 0;
     float body = prompt_body[0] ? 24 + msg_h + 24 : 24 + llh + 8 + fh + 12 + llh + osk_h + 22;
-    float tray = 16 + 52 + 16, ph = bar + 3 + body + tray;
+    int can_cancel = prompt_cancel && !prompt_body[0], ok_on = prompt_enough();  /* a password: OK greyed out until there is a letter */
+    /* The on-screen keyboard's Done is the popup's OK: not both */
+    float tray = osk_shown && !can_cancel ? 16 : 16 + 52 + 16, ph = bar + 3 + body + tray;
     float px = (W - pw) / 2, py = (H - 56 - ph) / 2;
     ui_shadow(c, px, py + 14, pw, ph, 16, 40, POP_SHADOW, 0.45f);
     ui_box_alpha(c, px - 1, py - 1, pw + 2, ph + 2, 17, POP_BORDER, 0.5f);
@@ -4372,22 +4384,23 @@ static void draw_prompt(const UiCanvas *c, const GameMenuInfo *in, float W, floa
                 int on = osk_row == r && osk_col >= c0 && osk_col < c1;
                 int shift_on = last && L[k].act == OSK_SHIFT && osk_caps, done = last && L[k].act == OSK_DONE;
                 int word = last && label[0] >= 'A' && label[0] <= 'Z';  /* Shift, Space...: smaller than letters */
-                uint32_t fill = on ? GOLD : done ? FILL : shift_on ? LILAC : WHITE;
+                uint32_t fill = done && !ok_on ? LINE : on ? GOLD : done ? FILL : shift_on ? LILAC : WHITE;
                 ui_box(c, kx, ky, w2, kh, 10, fill, on ? 0 : 2, LINE);
                 ui_text_in(c, UI_ROUNDED_800, word ? 17 : 22, kx, ky, w2, kh, 1, label,
-                           on ? ON_GOLD : done ? SNOW : PLUM);
+                           done && !ok_on ? MUTED : on ? ON_GOLD : done ? SNOW : PLUM);
                 hit_add(kx, ky, w2, kh, HIT_OSK_KEY, r, c0);
             }
         }
     }
 prompt_ok:;
     float okw = ui_text_w(UI_ROUNDED_800, 18, "OK") + 2 * 32, okx = px + pw - 16 - okw, oky = ty + 16;
-    int ok_on = prompt_enough();  /* a password with nothing typed: OK greyed out until there is a letter */
-    if (!typing && ok_on) ui_box(c, okx - 4, oky - 4, okw + 8, 60, 15, RING, 0, 0);
-    ui_box(c, okx, oky, okw, 52, 12, ok_on ? GOLD : LINE, 0, 0);
-    ui_text_in(c, UI_ROUNDED_800, 18, okx, oky, okw, 52, 1, "OK", ok_on ? ON_GOLD : MUTED);
-    hit_add(okx, oky, okw, 52, HIT_PROMPT_OK, 0, 0);
-    int can_cancel = prompt_cancel && !prompt_body[0];
+    if (osk_shown) okx = px + pw - 6;  /* Cancel alone, in the corner */
+    else {
+        if (!typing && ok_on) ui_box(c, okx - 4, oky - 4, okw + 8, 60, 15, RING, 0, 0);
+        ui_box(c, okx, oky, okw, 52, 12, ok_on ? GOLD : LINE, 0, 0);
+        ui_text_in(c, UI_ROUNDED_800, 18, okx, oky, okw, 52, 1, "OK", ok_on ? ON_GOLD : MUTED);
+        hit_add(okx, oky, okw, 52, HIT_PROMPT_OK, 0, 0);
+    }
     if (can_cancel) {  /* Cancel (a password, a nickname): the game is told the keyboard was closed */
         float cw2 = ui_text_w(UI_ROUNDED_800, 18, "Cancel") + 2 * 28, cx2 = okx - 10 - cw2;
         ui_box(c, cx2, oky, cw2, 52, 12, POP_WHITE, 2, POP_LINE);
@@ -4514,9 +4527,9 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
     if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : s.on_field ? "Type" : s.on_tag ? "Remove" : "Select") + 28;
     else if (s.any) hx += hint(c, hx, by, in->pad ? ok : "Enter / Space", "Use this Ark") + 28;
     if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Unfavourite" : "Favourite") + 28;
-    if (!s.note && !(s.on_field && s.search && !in->pad)) {  /* (on the field Enter says it) */
+    if (!s.note && (!s.search || in->pad)) {
         float at = hx;
-        hx += hint(c, hx, by, in->pad ? alt_button(in) : "F", !s.search ? "Search" : in->pad ? "Close search" : "Type") + 28;
+        hx += hint(c, hx, by, in->pad ? alt_button(in) : "F", s.search ? "Close search" : "Search") + 28;
         hit_add(at, by, hx - at - 14, 56, HIT_BOOK_SEARCH, 0, 0);
     }
     if (s.search && !s.empty && !s.note) hx += hint(c, hx, by, filter, "Filter and sort") + 28;

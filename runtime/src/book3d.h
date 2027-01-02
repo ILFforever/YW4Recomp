@@ -21,6 +21,7 @@ typedef struct {
     int from, to;     /* the spread shown, and the one the pages turn to (the same: nothing turns) */
     float turn;       /* ms since the turn began (book3d_turn_ms: done) */
     float open;       /* 0 closed .. 1 open */
+    float gone;       /* 0 shown .. 1 faded away */
     int tab, tab_was; /* the chosen tab, and the one before this turn; -1: none */
     float ring[4];    /* a ring on the left page's side: x, y, w, h from its corner; w 0: none */
 } BookPose;

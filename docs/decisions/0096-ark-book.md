@@ -101,6 +101,9 @@ other in the last quarter of its opening, go back in as it closes, and the chose
 **A controller:** L1 / R1 go by tabs, L2 / R2 by pages (in the index R2 is the filters), triangle opens the index and closes it, circle goes back, cross uses
 the Ark, square is the favourite (owner, 2027-01-03). On a keyboard Q / E go by pages.
 
+**Using one after another** (owner, 2027-01-03): using an Ark fades the book out (0.2 s), and once its prizes are past and
+Ark Scan waits again it fades in by itself, lying open where it was. Only the player's own closing shuts it. Closing it without using one leaves it closed.
+
 ## Instead of
 
 - **The overlay's CPU drawing, redrawn every frame:** a whole window drawn and copied 60 times a second.
