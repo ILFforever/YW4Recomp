@@ -4230,6 +4230,8 @@ static void handle_overlay_key(SDL_Event e) {
         int bound = 0;
         if (k == SDLK_F && gamemenu_book()) gamemenu_action(GM_ALT), yw4_hid_note_key("M_ALT"), bound = 1;  /* the Ark Book's search */
         if (k == SDLK_R && gamemenu_book()) gamemenu_action(GM_CLEAR), yw4_hid_note_key("M_CLEAR"), bound = 1;  /* a favourite */
+        ArkshowState book;
+        if (k == SDLK_BACKSPACE && gamemenu_book() && arkshow_state(&book) && book.search) bound = 1;  /* pressed to correct the search, not to leave it */
         if (k == SDLK_TAB && gamemenu_book()) gamemenu_action(GM_NEXT), yw4_hid_note_key("M_NEXT"), bound = 1;
         if (gamemenu_live() || gamemenu_diary_showing()) {  /* also the first game's, game held */
             uint32_t m = bindings_key_inputs(0, (int)e.key.scancode);
