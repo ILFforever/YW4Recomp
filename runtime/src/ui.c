@@ -195,6 +195,47 @@ static void blend(const UiCanvas *c, int x, int y, uint32_t rgb, float a) {
     p[3] = (uint8_t)(a * 255.0f + (float)p[3] * (1.0f - a) + 0.5f);
 }
 
+/* blend for the pixels x0 <= x < x1 of a row inside the picture, all with one colour and alpha: the same values. Nearly
+ * every pixel of an overlay is in such a run (its tint covers the window), so an opaque one is stored, and a see-through
+ * one looked up: what blend makes of each of the 256 values a channel can have, worked out once for the run's colour. */
+typedef struct {
+    uint32_t rgb;
+    float a;
+    int made;
+    uint8_t of[4][256];
+} Run;
+static void blend_run(const UiCanvas *c, Run *t, int x0, int x1, int y, uint32_t rgb, float a) {
+    if (x1 <= x0 || a <= 0.0f) return;
+    uint8_t *p = c->px + ((size_t)y * (size_t)c->w + (size_t)x0) * 4, *end = p + (size_t)(x1 - x0) * 4;
+    if (a >= 1.0f) {
+        const uint8_t one[4] = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, 255};
+        for (; p < end; p += 4) memcpy(p, one, 4);
+        return;
+    }
+    if (!t->made && x1 - x0 < 64) {  /* too short for the table */
+        for (int x = x0; x < x1; x++) blend(c, x, y, rgb, a);
+        return;
+    }
+    if (!t->made || t->rgb != rgb || t->a != a) {
+        uint8_t all[256 * 4];
+        for (int v = 0; v < 256; v++) memset(all + v * 4, v, 4);
+        const UiCanvas row = {all, 256, 1, 1, 0, 0};
+        for (int v = 0; v < 256; v++) {
+            blend(&row, v, 0, rgb, a);
+            for (int k = 0; k < 4; k++) t->of[k][v] = all[v * 4 + k];
+        }
+        t->rgb = rgb, t->a = a, t->made = 1;
+    }
+    for (; p < end; p += 4) p[0] = t->of[0][p[0]], p[1] = t->of[1][p[1]], p[2] = t->of[2][p[2]], p[3] = t->of[3][p[3]];
+}
+/* the pixels of x0 <= i < x1 whose middle (i + 0.5) is from lo to hi, as *a <= i < *b */
+static void run_of(float lo, float hi, int x0, int x1, int *a, int *b) {
+    *a = *b = x0;
+    if (!(lo <= hi)) return;
+    int i = (int)ceilf(lo - 0.5f), e = (int)floorf(hi - 0.5f) + 1;
+    *a = i < x0 ? x0 : i > x1 ? x1 : i, *b = e > x1 ? x1 : e < *a ? *a : e;
+}
+
 /* the signed distance from (px, py) to a rounded box (image pixels), negative inside */
 static float box_dist(float px, float py, float x0, float y0, float x1, float y1, float r) {
     float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
@@ -233,6 +274,8 @@ static void box_a(const UiCanvas *c, float x, float y, float w, float h, float r
     int inner = B <= 0 || (x1 - x0 > 2 * B && y1 - y0 > 2 * B);
     float sx0 = B > 0 ? x0 + B : x0, sy0 = B > 0 ? y0 + B : y0, sx1 = B > 0 ? x1 - B : x1, sy1 = B > 0 ? y1 - B : y1;
     float sR = B > 0 ? iR : R;
+    Run solid;
+    solid.made = 0;
     for (int j = iy0; j < iy1; j++) {
         float py = (float)j + 0.5f, lo = 1, hi = 0;
         if (inner && py - sy0 >= 0.5f && sy1 - py >= 0.5f) {
@@ -240,12 +283,12 @@ static void box_a(const UiCanvas *c, float x, float y, float w, float h, float r
             lo = straight || sR < 0.5f ? sx0 + 0.5f : sx0 + sR;
             hi = straight || sR < 0.5f ? sx1 - 0.5f : sx1 - sR;
         }
+        int from, to;
+        run_of(lo, hi, ix0, ix1, &from, &to);
+        blend_run(c, &solid, from, to, j, fill, fa);
         for (int i = ix0; i < ix1; i++) {
+            if (i == from && (i = to) >= ix1) break;
             float px = (float)i + 0.5f;
-            if (px >= lo && px <= hi) {
-                blend(c, i, j, fill, fa);
-                continue;
-            }
             float co = cover(box_dist(px, py, x0, y0, x1, y1, R));
             if (co <= 0) continue;
             if (B <= 0) {
@@ -308,6 +351,8 @@ void ui_shadow(const UiCanvas *c, float x, float y, float w, float h, float r, f
         if (iy0 < 0) iy0 = 0;
         if (ix1 > c->w) ix1 = c->w;
         if (iy1 > c->h) iy1 = c->h;
+        Run solid;
+        solid.made = 0;
         for (int j = iy0; j < iy1; j++) {
             float py = (float)j + 0.5f;
             /* the row's part inside the box away from its corners: distance <= 0 there, inside every layer
@@ -317,12 +362,12 @@ void ui_shadow(const UiCanvas *c, float x, float y, float w, float h, float r, f
                 if (py >= by0 + R && py <= by1 - R) lo = bx0, hi = bx1;
                 else lo = bx0 + R, hi = bx1 - R;
             }
+            int from, to;
+            run_of(lo, hi, ix0, ix1, &from, &to);
+            blend_run(c, &solid, from, to, j, rgb, 1.0f - full);
             for (int i = ix0; i < ix1; i++) {
+                if (i == from && (i = to) >= ix1) break;
                 float px = (float)i + 0.5f;
-                if (px >= lo && px <= hi) {
-                    blend(c, i, j, rgb, 1.0f - full);
-                    continue;
-                }
                 float d = box_dist(px, py, bx0, by0, bx1, by1, R), keep = 1.0f;
                 if (d - E[STEPS - 1] >= 0.5f) continue;  /* outside the widest */
                 for (int k = 0; k < STEPS; k++) keep *= 1.0f - la * cover(d - E[k]);
