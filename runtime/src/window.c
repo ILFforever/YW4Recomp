@@ -1801,7 +1801,14 @@ uint64_t window_pause_buttons(void) {
     return p;
 }
 
-static void kept_read_back(uint32_t w, uint32_t h);  /* below: the in-game overlay needs it on the CPU */
+static void kept_read_back(uint32_t bw, uint32_t bh);  /* below: the in-game overlay needs it on the CPU */
+
+/* A w x h picture as large as the window shows it: its shape kept, black bars on the sides that are left */
+static void fit_window(uint32_t w, uint32_t h, uint32_t *bw, uint32_t *bh) {
+    uint32_t ww = swap_extent.width, wh = swap_extent.height;
+    *bw = ww, *bh = (uint32_t)((uint64_t)ww * h / w);
+    if (*bh > wh) *bh = wh, *bw = (uint32_t)((uint64_t)wh * w / h);
+}
 
 /* in present_image, while recording: keep src (w x h at sx, sy, in layout) when asked */
 static void pause_keep(VkImage src, VkImageLayout layout, int32_t sx, int32_t sy, uint32_t w, uint32_t h, VkFormat format) {
@@ -1836,7 +1843,9 @@ static void pause_keep(VkImage src, VkImageLayout layout, int32_t sx, int32_t sy
     barrier(kept.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT);
     kept.valid = 1;
-    kept_read_back(w, h);
+    uint32_t bw, bh;
+    fit_window(w, h, &bw, &bh);
+    if (bw && bh) kept_read_back(bw, bh);
 }
 
 /* ---- the in-game overlay (gamemenu.h) on screen. It is see-through (a tint over the game, a dimmed backdrop
@@ -1845,13 +1854,17 @@ static void pause_keep(VkImage src, VkImageLayout layout, int32_t sx, int32_t sy
  * with the overlay drawn over it (ui.h), the whole picture area uploaded as one image when what it shows changes
  * (gamemenu_look) and copied onto each frame. While a settings page it opened is up, that page shows instead. */
 static struct {
-    VkBuffer buf;            /* the kept picture read back: kept.w x kept.h texels of kept.format */
+    VkImage fit;             /* the kept picture as large as the window shows it (fit_w x fit_h, RGBA) */
+    VkDeviceMemory fit_mem;
+    uint32_t fit_w, fit_h;
+    VkBuffer buf;            /* fit read back */
     VkDeviceMemory mem;
     void *ptr;
     VkDeviceSize size;
     int state;               /* 0 none, 1 copy recorded, 2 in ptr (the frame's fence has passed) */
-    uint8_t *bg;             /* it scaled to the picture area, RGBA as the window shows it */
+    uint8_t *bg;             /* it, opaque */
     uint32_t bg_w, bg_h;
+    size_t bg_size;
     uint8_t *px;             /* the overlay over it */
     Overlay img;             /* its upload buffer and image, the picture area's size */
     uint32_t look;           /* gamemenu_look of what img holds */
@@ -1862,8 +1875,32 @@ static int pad_hints(const char **close);  /* below, with the gamepad */
 static void pad_snapshot(const char **close, int *hints, char *name, size_t n, int *mic, int *has_name);
 const uint8_t *game_logo(int *w, int *h);  /* gamelogo.c */
 
+/* The GPU scales it (bilinear, BGRA swapped and sRGB decoded as the blit into the window does); on the CPU that was a
+ * frame of 25 ms at 1920 x 1080, each time an overlay page opened */
 static void kept_read_back(uint32_t w, uint32_t h) {
     VkDeviceSize need = (VkDeviceSize)w * h * 4;
+    if (ov.fit && (ov.fit_w != w || ov.fit_h != h)) {
+        vk_wait_idle();
+        vkDestroyImage(vk.device, ov.fit, NULL), vkFreeMemory(vk.device, ov.fit_mem, NULL);
+        ov.fit = VK_NULL_HANDLE;
+    }
+    if (!ov.fit) {
+        VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                                 .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
+                                 .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                 .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+        if (vkCreateImage(vk.device, &ici, NULL, &ov.fit) != VK_SUCCESS) return;
+        VkMemoryRequirements mr;
+        vkGetImageMemoryRequirements(vk.device, ov.fit, &mr);
+        VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
+                                    .memoryTypeIndex = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
+        if (vkAllocateMemory(vk.device, &mai, NULL, &ov.fit_mem) != VK_SUCCESS) {
+            vkDestroyImage(vk.device, ov.fit, NULL), ov.fit = VK_NULL_HANDLE;
+            return;
+        }
+        vkBindImageMemory(vk.device, ov.fit, ov.fit_mem, 0);
+        ov.fit_w = w, ov.fit_h = h;
+    }
     if (ov.buf && ov.size < need) {
         vk_wait_idle();
         vkDestroyBuffer(vk.device, ov.buf, NULL), vkFreeMemory(vk.device, ov.mem, NULL);
@@ -1890,51 +1927,40 @@ static void kept_read_back(uint32_t w, uint32_t h) {
         ov.size = need;
     }
     VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
-    vkCmdCopyImageToBuffer(cmd, kept.image, VK_IMAGE_LAYOUT_GENERAL, ov.buf, 1, &copy);
-    ov.state = 1, ov.bg_w = 0;  /* the scaled copy is made again */
+    VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                        .srcOffsets = {{0, 0, 0}, {(int32_t)kept.w, (int32_t)kept.h, 1}},
+                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                        .dstOffsets = {{0, 0, 0}, {(int32_t)w, (int32_t)h, 1}}};
+    barrier(ov.fit, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdBlitImage(cmd, kept.image, VK_IMAGE_LAYOUT_GENERAL, ov.fit, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+    barrier(ov.fit, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdCopyImageToBuffer(cmd, ov.fit, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ov.buf, 1, &copy);
+    ov.state = 1, ov.bg_w = 0;  /* ov.bg is made again */
 }
 
-/* the kept picture scaled to bw x bh (bilinear), as the window shows it: BGRA swapped, sRGB decoded as the blit
- * into the window does */
+/* the kept picture as the window shows it, bw x bh, in ov.bg: 1 when made again, 0 when it is there, -1 without */
 static int overlay_background(uint32_t bw, uint32_t bh) {
     if (ov.state != 2 || !kept.valid) return -1;
     if (ov.bg && ov.bg_w == bw && ov.bg_h == bh) return 0;
-    free(ov.bg);
-    ov.bg = malloc((size_t)bw * bh * 4);
-    if (!ov.bg) return -1;
-    uint32_t w = kept.w, h = kept.h;
-    uint8_t *src = malloc((size_t)w * h * 4);  /* one bulk copy: the mapped memory is slow to read piecemeal */
-    if (!src) return -1;
-    memcpy(src, ov.ptr, (size_t)w * h * 4);
-    int bgra = kept.format == VK_FORMAT_B8G8R8A8_UNORM || kept.format == VK_FORMAT_B8G8R8A8_SRGB;
-    int srgb = kept.format == VK_FORMAT_B8G8R8A8_SRGB || kept.format == VK_FORMAT_R8G8B8A8_SRGB;
-    uint8_t lut[256];
-    for (int i = 0; i < 256; i++) {
-        double c = i / 255.0;
-        if (srgb) c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-        lut[i] = (uint8_t)(c * 255.0 + 0.5);
+    size_t need = (size_t)bw * bh * 4;
+    if (ov.bg_size != need) {
+        free(ov.bg);
+        ov.bg = malloc(need), ov.bg_size = ov.bg ? need : 0;
+        if (!ov.bg) return -1;
     }
+    const uint32_t w = ov.fit_w, h = ov.fit_h;
     for (uint32_t y = 0; y < bh; y++) {
-        float fy = ((float)y + 0.5f) * (float)h / (float)bh - 0.5f;
-        int y0 = fy < 0 ? 0 : (int)fy, y1 = y0 + 1 < (int)h ? y0 + 1 : y0;
-        float ty = fy < 0 ? 0 : fy - (float)y0;
-        for (uint32_t x = 0; x < bw; x++) {
-            float fx = ((float)x + 0.5f) * (float)w / (float)bw - 0.5f;
-            int x0 = fx < 0 ? 0 : (int)fx, x1 = x0 + 1 < (int)w ? x0 + 1 : x0;
-            float tx = fx < 0 ? 0 : fx - (float)x0;
-            const uint8_t *a = src + ((size_t)y0 * w + x0) * 4, *b = src + ((size_t)y0 * w + x1) * 4;
-            const uint8_t *c = src + ((size_t)y1 * w + x0) * 4, *d = src + ((size_t)y1 * w + x1) * 4;
-            uint8_t *o = ov.bg + ((size_t)y * bw + x) * 4;
-            for (int k = 0; k < 3; k++) {
-                float v = (a[k] * (1 - tx) + b[k] * tx) * (1 - ty) + (c[k] * (1 - tx) + d[k] * tx) * ty;
-                o[bgra ? 2 - k : k] = lut[(int)(v + 0.5f)];
-            }
-            o[3] = 255;
-        }
+        const uint32_t *from = (const uint32_t *)ov.ptr + (size_t)((uint64_t)y * h / bh) * w;
+        uint32_t *to = (uint32_t *)(void *)ov.bg + (size_t)y * bw;
+        if (w == bw)
+            for (uint32_t x = 0; x < bw; x++) to[x] = from[x] | 0xff000000u;
+        else
+            for (uint32_t x = 0; x < bw; x++) to[x] = from[(uint64_t)x * w / bw] | 0xff000000u;
     }
-    free(src);
     ov.bg_w = bw, ov.bg_h = bh;
-    return 0;
+    if (w != bw || h != bh) kept_read_back(bw, bh);  /* the window changed size: coarse now, right in the next frame */
+    return 1;
 }
 
 /* The quick look's card through the HUD's blend pipeline (see-through around its rounded corners): an image made
@@ -2124,7 +2150,8 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
      * older drawing (a white strip, square corners: owner, 2026-11-16), so it is blended like the quick look */
     int chip = !peek && !wheel && gamemenu_preview_bar_hidden();
     if (peek) peek_blur(dst, x0, y0, bw, bh);
-    if (!pv && overlay_background(bw, bh)) return;
+    int made = pv ? 0 : overlay_background(bw, bh);
+    if (made < 0) return;
     if (ov.img.image && (ov.img.w != bw || ov.img.h != bh)) {  /* the window changed size */
         vk_wait_idle();
         vkDestroyImage(vk.device, ov.img.image, NULL), vkFreeMemory(vk.device, ov.img.image_mem, NULL);
@@ -2140,7 +2167,7 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
     uint32_t look = gamemenu_look(now);
     if (pv && !live) look ^= 0x80000000u | (uint32_t)(now / 500) << 20;  /* the bar's frame rate, twice a second */
     if (wheel) look = 0x40000000u ^ swheel_look();               /* the wheel: only when the pick changes */
-    int redrawn = !ov.uploaded || look != ov.look;
+    int redrawn = !ov.uploaded || look != ov.look || made;
     if (redrawn) {  /* draw it again: on the CPU, then one copy into the upload buffer */
         if (!ov.px && !(ov.px = malloc((size_t)bw * bh * 4))) return;
         if (!pv) memcpy(ov.px, ov.bg, (size_t)bw * bh * 4);  /* the bar is opaque: drawn over anything */
@@ -2645,9 +2672,8 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
     barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     /* Fit the frame into the window, keeping its shape (black bars on the sides that are left). */
-    uint32_t ww = swap_extent.width, wh = swap_extent.height;
-    uint32_t bw = ww, bh = (uint32_t)((uint64_t)ww * h / w);
-    if (bh > wh) bh = wh, bw = (uint32_t)((uint64_t)wh * w / h);
+    uint32_t ww = swap_extent.width, wh = swap_extent.height, bw, bh;
+    fit_window(w, h, &bw, &bh);
     int32_t x0 = (int32_t)(ww - bw) / 2, y0 = (int32_t)(wh - bh) / 2;
     /* where the picture is, as fractions of the window, for the mouse in menus (window_picture_rect) */
     picture_rect[0] = (float)x0 / (float)ww, picture_rect[1] = (float)y0 / (float)wh;
