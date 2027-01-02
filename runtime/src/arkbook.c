@@ -281,7 +281,10 @@ static void percent(float p, char out[16]) {
     else if (p < 0.01f) snprintf(out, 16, "Under 1%%");
     else snprintf(out, 16, "%d%%", (int)(p * 100 + 0.5f));
 }
-static ArkPicture prize_picture(uint32_t id) { return id ? arkfiles_picture(ARKPIC_ITEM, id, 0) : arkfiles_picture(ARKPIC_SOUL, 0, 0); }
+static ArkPicture prize_picture(uint32_t id) {  /* 0 is the Yo-kai's own soul; the few items without a picture are souls too */
+    ArkPicture p = id ? arkfiles_picture(ARKPIC_ITEM, id, 0) : (ArkPicture){0};
+    return p.px ? p : arkfiles_picture(ARKPIC_SOUL, 0, 0);
+}
 
 /* The rays behind the Ark */
 static void halo(const UiCanvas *c, float cx, float cy, float r) {
@@ -336,11 +339,11 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
     if (a->rank) picture(c, arkfiles_picture(ARKPIC_RANK, a->rank, 0), x, 466, 26, 26), x += 32;
     ui_text(c, UI_GOTHIC_700, 16, x, 467, 24, t, 0x5d4f3b);
 
-    /* what it gives: the one that matters most on gold, then always, rare, the rest, as many as fit */
+    /* what it gives: the one that matters most on gold, then always, rare, the rest */
     const ArkPrize *top = NULL;
     for (int i = 0; i < a->nprizes; i++)
         if (a->prize[i].id == e->top) top = &a->prize[i];
-    float y = 68;
+    float y = 32;
     if (a->first_time[0]) {  /* the item the toy is: once in a save */
         gold_card(c, y, prize_picture(a->own), "The first time", a->first_time, "");
         y += 74, top = NULL;
@@ -350,25 +353,55 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int entry) {
         gold_card(c, y, prize_picture(top->id), always(top) ? "Guaranteed" : "Rarest drop", t, always(top) ? "" : pct);
         y += 74;
     }
+    /* Every one of them. A list while its rows stay tall enough to read, which is up to 12 prizes; with more, the ones
+     * of the same chance share a line, two next to each other, and the chance is said once. */
     static const char *const group[3] = {"Always", "Rare", "Common"};
-    int any_rare = 0;
-    for (int i = 0; i < a->nprizes; i++) any_rare |= &a->prize[i] != top && !always(&a->prize[i]) && a->prize[i].chance <= 0.25f && rare(a->prize[i].id);
+    int in[3] = {0}, order[ARK_PRIZES_MAX], n = 0, heads = 0;
     for (int g = 0; g < 3; g++) {
-        int head = 0, shown = 0;
         for (int k = 0; k < a->nprizes; k++) {
-            int i = g == 1 ? a->nprizes - 1 - k : k;  /* the rarest first */
+            int i = g == 1 ? a->nprizes - 1 - k : k;  /* the rare ones: the rarest first */
             const ArkPrize *z = &a->prize[i];
-            int of = always(z) ? 0 : z->chance <= 0.25f && rare(z->id) ? 1 : 2;
-            if (z == top || of != g || (g == 1 && shown == 3) || y + 35 + (head ? 0 : 26) > 494) continue;
-            if (!head) ui_text(c, UI_GOTHIC_700, 15, 290, y + 6, 20, g == 2 && !any_rare ? "Maybe" : group[g], LABEL), y += 26, head = 1;
-            picture(c, prize_picture(z->id), 290, y + 2, 30, 30);
-            float npx = 16.5f;
-            while (npx > 11 && ui_text_w(UI_GOTHIC_700, npx, z->name) > 212) npx -= 0.5f;
-            ui_text(c, UI_GOTHIC_700, npx, 330, y, 34, z->name, INK);
-            percent(z->chance, pct);
-            ui_text_in(c, UI_GOTHIC_700, 16.5f, 510, y, 92, 34, 2, pct, BROWN);
-            ui_rect(c, 290, y + 34, 312, 1, SLOT_EDGE, 1);
-            y += 35, shown++;
+            if (z != top && (always(z) ? 0 : z->chance <= 0.25f && rare(z->id) ? 1 : 2) == g) order[n++] = i, in[g]++;
+        }
+        heads += in[g] > 0;
+    }
+    float room = 494 - y - 24 * (float)heads, row = n ? fminf(35, floorf(room / (float)n)) : 35, size = fminf(16.5f, row * 0.62f);
+    const float pair = 138;
+    int shared = row < 28, run[ARK_PRIZES_MAX];  /* run[j]: how many from the j-th on are on one chance's line */
+    int lines = 0, runs = 0;
+    for (int g = 0, j = 0, end = 0; g < 3; g++)
+        for (end += in[g]; j < end; j += run[j]) {
+            char next[16];
+            percent(a->prize[order[j]].chance, pct);
+            for (run[j] = 1; shared && j + run[j] < end; run[j]++) {
+                percent(a->prize[order[j + run[j]]].chance, next);
+                if (strcmp(pct, next)) break;
+            }
+            lines += (run[j] + 1) / 2, runs++;
+        }
+    if (shared) {
+        row = fminf(35, floorf((room - 3 * (float)runs) / (float)lines)), size = 15;
+        for (int j = 0; j < n; j += run[j])  /* one size for the page: what its longest name next to another needs */
+            for (int m = j; run[j] > 1 && m < j + run[j]; m++)
+                while (size > 11 && ui_text_w(UI_GOTHIC_700, size, a->prize[order[m]].name) > pair - 38) size -= 0.25f;
+    }
+    float icon = fminf(shared ? 27 : 30, row - 1), name_x = shared ? 34 : 40;
+    for (int g = 0, j = 0, end = 0; g < 3; g++) {
+        if (!in[g]) continue;
+        ui_text(c, UI_GOTHIC_700, 15, 290, y + 4, 20, g == 2 && !in[1] ? "Maybe" : group[g], LABEL), y += 24;
+        for (end += in[g]; j < end; j += run[j]) {
+            for (int m = 0; m < run[j]; m++) {
+                const ArkPrize *z = &a->prize[order[j + m]];
+                float x = 290 + (float)(m % 2) * pair, at = y + (float)(m / 2) * row, npx = size;
+                picture(c, prize_picture(z->id), x + 15 - icon / 2, at + (row - 1 - icon) / 2, icon, icon);
+                while (npx > 11 && ui_text_w(UI_GOTHIC_700, npx, z->name) > (run[j] > 1 ? pair - 38 : 212)) npx -= 0.5f;
+                ui_text(c, UI_GOTHIC_700, npx, x + name_x, at, row - 1, z->name, INK);
+            }
+            percent(a->prize[order[j]].chance, pct);
+            ui_text_in(c, UI_GOTHIC_700, shared ? 16 : size, 510, y, 92, row - 1, 2, pct, BROWN);
+            y += row * (float)((run[j] + 1) / 2) + (shared ? 2 : 0);
+            ui_rect(c, 290, y - 1, 312, 1, SLOT_EDGE, 1);
+            y += shared ? 1 : 0;
         }
     }
     ui_box(c, 290, 500, 312, 48, 13, e->line.left ? RED_BRIGHT : 0xb9a98a, 0, 0);

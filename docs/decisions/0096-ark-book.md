@@ -42,6 +42,11 @@ when nothing moves. Made pages that don't fit the Arks the game has (other mods 
 aside and all are drawn, which takes about a third of a second before the cover opens. The overlay draws only the tabs and the key
 hints; the book lies over it in 3D. A screenshot (F12) is then read from the window.
 
+**Every prize is listed** (a run in the game gave a Fruit Milk the page didn't name: only about 8 of an Ark's prizes had room).
+An Ark has 8 to 16 besides the one on gold. Up to 12 are a list, its rows as tall as the page allows; with more, prizes of the
+same chance share a line, two next to each other, and the chance is said once (owner, 2027-01-02, over two columns or
+pictures without names).
+
 **Odds.** A prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by
 how likely that number is, one less the chance that every draw misses. That the draws don't depend on each other is assumed: not
 yet checked in f_724e30, nor measured.

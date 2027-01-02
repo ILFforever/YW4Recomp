@@ -4642,6 +4642,7 @@ static void draw_hint_bar(const UiCanvas *c, const GameMenuInfo *in, float W, fl
     /* the key hints along the bottom */
     const float panel = sel == GM_ARKS ? 0 : 400;  /* the side panel's width */
     ui_rect(c, panel, by, W - panel, 56 + 1, NIGHT, 1);
+    if (sel == GM_ARKS) ui_rect(c, 0, by - 26, W, 27, NIGHT, 1), by -= 13;  /* as high as the game's own bar: its Back showed above */
     float hx = panel + 48;
     if (focus && sel == GM_BUG && textin_has(&bug_text)) {  /* typing in the report */
         if (in->pad) {
