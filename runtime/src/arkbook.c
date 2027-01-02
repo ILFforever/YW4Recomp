@@ -384,8 +384,9 @@ int arkbook_spots(const ArkBook *b, ArkSpot out[ARKBOOK_SPOTS]) {
         for (int i = 1; i < ARKKINDS; i++) SPOT(22 + (float)(i - 1) * 146.5f, 484, 138.5f, 44, ARKSPOT_KIND, i);
         return n;
     }
-    SPOT(530, 22, 62, 38, ARKSPOT_CLEAR, 0);
-    SPOT(430, 70, 170, 34, ARKSPOT_FILTER, 0);
+    float clear = ui_text_w(UI_GOTHIC_700, 15, "Clear") + 22, filter = ui_text_w(UI_GOTHIC_700, 15, "Filter and sort") + 46;
+    SPOT(592 - clear, 26, clear, 30, ARKSPOT_CLEAR, 0);
+    SPOT(600 - filter, 74, filter, 28, ARKSPOT_FILTER, 0);
     for (int i = x->row * 4; i < x->found.n && i < (x->row + ARKBOOK_ROWS) * 4; i++)
         SPOT(22 + (float)(i % 4) * 143.25f, 108 + (float)(i / 4 - x->row) * 110.5f, 136.25f, 104, ARKSPOT_PLACE, i);
 #undef SPOT
@@ -445,7 +446,7 @@ static void draw_index(const UiCanvas *c, const ArkBook *b) {
     char t[96];
     for (int i = 0; i < n; i++)
         if (s[i].kind == ARKSPOT_TAG) at = s[i].x + s[i].w + 8;
-    draw_field(c, x, at, empty ? 585 : 526);
+    draw_field(c, x, at, empty ? 585 : 518);
     if (empty) {
         ui_text(c, UI_GOTHIC_700, 16, 22, 81, 22, "Popular prizes", LABEL);
         ui_text(c, UI_GOTHIC_700, 16, 22, 345, 22, "Tribes", LABEL);
@@ -464,9 +465,15 @@ static void draw_index(const UiCanvas *c, const ArkBook *b) {
     }
     for (int i = 0; i < n; i++) {
         const ArkSpot *p = &s[i];
-        if (p->kind == ARKSPOT_CLEAR) ui_text_in(c, UI_GOTHIC_700, 15, p->x, p->y, p->w - 5, p->h, 2, "Clear", RED_BRIGHT);
-        else if (p->kind == ARKSPOT_FILTER) ui_text_in(c, UI_GOTHIC_700, 16, p->x, p->y, p->w - 2, p->h, 2, "Filter and sort", RED_DEEP);
-        else if (p->kind == ARKSPOT_TAG) {
+        if (p->kind == ARKSPOT_CLEAR) {
+            ui_box(c, p->x, p->y, p->w, p->h, 9, SLOT, 0, 0);
+            ui_text_in(c, UI_GOTHIC_700, 15, p->x, p->y, p->w, p->h, 1, "Clear", RED_DEEP);
+        } else if (p->kind == ARKSPOT_FILTER) {
+            ui_box(c, p->x, p->y, p->w, p->h, 9, SLOT, 2, SLOT_EDGE);
+            ui_icon(c, "<path d=\"M4 7h9M19 7h1M4 17h1M11 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"3\"/><circle cx=\"8\" cy=\"17\" r=\"3\"/>",
+                    p->x + 11, p->y + 5, 18, 2.4f, RED_DEEP);
+            ui_text_in(c, UI_GOTHIC_700, 15, p->x + 35, p->y, 0, p->h, 0, "Filter and sort", RED_DEEP);
+        } else if (p->kind == ARKSPOT_TAG) {
             tag(f, p->a, t);
             ui_box(c, p->x, p->y, p->w, p->h, 8, RED, 0, 0);
             float tx = p->x + 9;

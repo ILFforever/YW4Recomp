@@ -167,7 +167,7 @@ First built by [Quandiy](https://github.com/Quandiy) in their fork. [How to play
 | Goal | What it will be |
 |---|---|
 | **More cheats** | More switches on the overlay's Cheats page, next to unlimited Crank-a-kai and unlimited coins |
-| **Real Yo-kai Arks** | Ark Scan takes a virtual Ark (F4, or R on a controller, while it waits); a USB NFC reader would let it read the toys themselves, as the Switch does |
+| **Yo-kai Arks** | Ark Scan on PC: the Switch reads the Ark toys over NFC, so the game gets a virtual Ark instead (or a USB NFC reader for real ones) |
 
 </details>
 
@@ -292,8 +292,7 @@ Reflex are Windows only. Or skip all this: the launcher's Linux AppImage does th
 - **[LAS Recomp](https://github.com/peiikai/LASRecomp)** by peiikai: a static recompilation of *Link's Awakening*
   for Switch; its approach to the Switch SDK and its README layout inspired this project's.
 - **[Quandiy](https://github.com/Quandiy)**: online play, first built in their fork.
-- **[TwHProx](https://github.com/TwHProx)**: the virtual Ark for Ark Scan (the reader, and the Arks, prizes and limits read
-  from the game's own table) that the Ark Book is built on, and the post-game prizes cheat for the Crank-a-kai.
+- **[TwHProx](https://github.com/TwHProx)**: the post-game prizes cheat for the Crank-a-kai.
 - **[yw4-save-converter](https://github.com/bowtie/yw4-save-converter)** by bowtie: the notes on the save format that
   PS4 save import is built on; none of its code is used.
 - **[musl](https://musl.libc.org/)**: the math library (`third_party/musl`, MIT).
