@@ -1875,9 +1875,12 @@ static void kept_read_back(uint32_t w, uint32_t h) {
         if (vkCreateBuffer(vk.device, &bci, NULL, &ov.buf) != VK_SUCCESS) return;
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(vk.device, ov.buf, &mr);
-        VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
-                                    .memoryTypeIndex = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+        /* cached where there is such memory: the CPU reads it back, and reading uncached memory made a frame of 50 ms
+         * each time an overlay page opened */
+        const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        uint32_t type = vk_memory_type(mr.memoryTypeBits, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        if (type == UINT32_MAX) type = vk_memory_type(mr.memoryTypeBits, host);
+        VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = type};
         if (vkAllocateMemory(vk.device, &mai, NULL, &ov.mem) != VK_SUCCESS) {
             vkDestroyBuffer(vk.device, ov.buf, NULL), ov.buf = VK_NULL_HANDLE;
             return;
