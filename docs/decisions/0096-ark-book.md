@@ -99,7 +99,9 @@ other in the last quarter of its opening, go back in as it closes, and the chose
 0.65 s, several in at most 1.18 s (owner, 2027-01-03: 0.85 was slow, 0.43 too fast).
 
 **A controller:** L1 / R1 go by tabs, L2 / R2 by pages (in the index R2 is the filters), triangle opens the index and closes it, circle goes back, cross uses
-the Ark, square is the favourite (owner, 2027-01-03). On a keyboard Q / E go by pages.
+the Ark, square is the favourite (owner, 2027-01-03). On a keyboard 1 / 3 go
+by pages and E uses the Ark and Space goes back, as those keys do in the game's menus (Enter and Escape too); for 0.8 s after the book came back by
+itself nothing does, so that a press meant for the prizes uses no other Ark.
 
 **Using one after another** (owner, 2027-01-03): using an Ark fades the book out (0.2 s), and once its prizes are past and
 Ark Scan waits again it fades in by itself, lying open where it was. Only the player's own closing shuts it. Closing it without using one leaves it closed.

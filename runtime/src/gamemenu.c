@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_timer.h>
 
 #include "gamemenu.h"
 #include "arks.h"
@@ -1153,7 +1154,9 @@ static const char *ark_cannot(const ArkLine *l) {
     return NULL;
 }
 
+static uint64_t book_back;  /* when it came back by itself (gamemenu_book_again) */
 static void ark_book_use(void) {
+    if (SDL_GetTicks() - book_back < 800 && book_back) return;  /* the press that went past the prizes, once too often */
     ArkshowState s;
     if (!arkshow_state(&s) || !s.any) return;
     const char *why = ark_cannot(&s.line);
@@ -1255,7 +1258,7 @@ int gamemenu_book_again(uint64_t now) {
     if (!nfc_ark_waiting()) return since = 0;
     if (!since) since = now;
     if (now - since < 300) return 0;  /* its page has come in */
-    book_visit = 0, since = 0;
+    book_visit = 0, since = 0, book_back = now;
     arkshow_at_once();
     return 1;
 }
@@ -4512,6 +4515,7 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
     if (!arkshow_state(&s)) return;
     int ps = in->pad == 2, style = bindings_pad_style() % 3;
     const char *ok = in->pad ? (ps ? "Cross" : "A") : "Enter", *back = in->pad ? (ps ? "Circle" : "B") : "Esc";
+    const char *act = in->pad ? ok : "E / Enter";  /* while typing E is a letter: Enter alone */
     const char *filter = in->pad ? right[style] : "Tab", *fav = in->pad ? (ps ? "Square" : "X") : "R";
     ark_pad = in->pad, arkshow_pad(in->pad);
     if (s.typing) {
@@ -4522,10 +4526,10 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
         return;
     }
     hx += hint(c, hx, by, in->pad ? "D-pad" : "W A S D", "Choose") + 28;
-    if (!s.search) hx += hint(c, hx, by, in->pad ? shoulders[style] : "Q E", in->pad ? "Switch tabs" : "Turn the page") + 28;
+    if (!s.search) hx += hint(c, hx, by, in->pad ? shoulders[style] : "1 3", in->pad ? "Switch tabs" : "Turn the page") + 28;
     if (in->pad && !s.search && s.spread.parts > 1) hx += hint(c, hx, by, triggers[style], "Turn the page") + 28;
-    if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : s.on_field ? "Type" : s.on_tag ? "Remove" : "Select") + 28;
-    else if (s.any) hx += hint(c, hx, by, in->pad ? ok : "Enter / Space", "Use this Ark") + 28;
+    if (s.search && !s.on_place) hx += hint(c, hx, by, act, s.note ? "Change" : s.on_field ? "Type" : s.on_tag ? "Remove" : "Select") + 28;
+    else if (s.any) hx += hint(c, hx, by, act, "Use this Ark") + 28;
     if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Unfavourite" : "Favourite") + 28;
     if (!s.note && (!s.search || in->pad)) {
         float at = hx;
@@ -4533,7 +4537,7 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
         hit_add(at, by, hx - at - 14, 56, HIT_BOOK_SEARCH, 0, 0);
     }
     if (s.search && !s.empty && !s.note) hx += hint(c, hx, by, filter, "Filter and sort") + 28;
-    if (s.note || !s.search || !in->pad) hint(c, hx, by, back, s.search && !s.note ? "Back to the book" : "Close");  /* else triangle says it */
+    if (s.note || !s.search || !in->pad) hint(c, hx, by, in->pad ? back : "Space / Esc", s.search && !s.note ? "Back to the book" : "Close");  /* else triangle says it */
 }
 
 /* Bottom key-hint bar to the right of the side panel, tailored to the active page and focus (present thread). */

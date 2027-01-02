@@ -4241,6 +4241,12 @@ static void handle_overlay_key(SDL_Event e) {
          * 2026-11-17: "E or whatever the user has it set as"), before the overlay's own keys */
         int bound = 0;
         if (k == SDLK_F && gamemenu_book()) gamemenu_action(GM_ALT), yw4_hid_note_key("M_ALT"), bound = 1;  /* the Ark Book's search */
+        /* 1 and 3 turn the page; E uses the Ark and Space goes back, as in the game's menus (owner, 2027-01-03); Q does nothing */
+        if (k == SDLK_1 && gamemenu_book()) gamemenu_action(GM_PREV), yw4_hid_note_key("M_PREV"), bound = 1;
+        if (k == SDLK_3 && gamemenu_book()) gamemenu_action(GM_NEXT), yw4_hid_note_key("M_NEXT"), bound = 1;
+        if (k == SDLK_E && gamemenu_book()) gamemenu_action(GM_ACCEPT), yw4_hid_note_key("M_OK"), bound = 1;
+        if (k == SDLK_SPACE && gamemenu_book()) gamemenu_action(GM_BACK), yw4_hid_note_key("M_BACK"), bound = 1;
+        if (k == SDLK_Q && gamemenu_book()) bound = 1;
         if (k == SDLK_R && gamemenu_book()) gamemenu_action(GM_CLEAR), yw4_hid_note_key("M_CLEAR"), bound = 1;  /* a favourite */
         if ((k == SDLK_BACKSPACE || k == SDLK_DELETE) && gamemenu_search_erase(k == SDLK_DELETE))
             yw4_hid_note_key(k == SDLK_DELETE ? "M_DEL" : "M_ERASE"), bound = 1;  /* not out of the search */
