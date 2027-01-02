@@ -1188,10 +1188,9 @@ static void ark_book_action(int a) {
     }
     else if (a == GM_ACCEPT) s.search ? ark_press() : ark_book_use();
     else if (a == GM_CLEAR && !s.note) arkshow_favourite();
-    else if (a == GM_ALT && !s.search) {
-        arkshow_search(1);
-        if (!ark_pad) ark_search_begin();  /* with a controller the suggestions come first */
-    } else if (a == GM_ALT) {
+    else if (a == GM_ALT && !s.search) arkshow_search(1);  /* the field is chosen, not typed in: the keys still move */
+    else if (a == GM_ALT && ark_pad) arkshow_search(0);  /* the button that opened it */
+    else if (a == GM_ALT) {
         arkshow_note(0);
         ark_search_begin();
     }
@@ -1204,7 +1203,8 @@ int gamemenu_search_key(int a) {
     int cursor;
     textin_read(&ark_search, text, sizeof text, &cursor, NULL);
     arkshow_text(text, cursor, 0);
-    gamemenu_action(a);
+    if (a == GM_BACK) gamemenu_refresh();  /* out of the field alone, which stays chosen; once more goes back to the book */
+    else gamemenu_action(a);
     return 1;
 }
 
@@ -4456,22 +4456,22 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
         hx += hint(c, hx, by, "A - Z", "Type to search") + 28;
         hx += hint(c, hx, by, ok, s.empty ? "Suggestions" : "Go to the results") + 28;
         if (!s.empty) hx += hint(c, hx, by, filter, "Filter and sort") + 28;
-        hint(c, hx, by, back, "Back to the book");
+        hint(c, hx, by, back, "Stop typing");
         return;
     }
     hx += hint(c, hx, by, in->pad ? "D-pad" : "W A S D", "Choose") + 28;
     if (!s.search) hx += hint(c, hx, by, in->pad ? shoulders[style] : "Q E", in->pad ? "Switch tabs" : "Turn the page") + 28;
     if (in->pad && !s.search && s.spread.parts > 1) hx += hint(c, hx, by, triggers[style], "Turn the page") + 28;
-    if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : "Select") + 28;
+    if (s.search && !s.on_place) hx += hint(c, hx, by, ok, s.note ? "Change" : s.on_field ? "Type" : "Select") + 28;
     else if (s.any) hx += hint(c, hx, by, in->pad ? ok : "Enter / Space", "Use this Ark") + 28;
     if (s.any && !s.note) hx += hint(c, hx, by, fav, s.fav ? "Not a favourite" : "Favourite") + 28;
-    if (!s.note) {
+    if (!s.note && !(s.on_field && s.search && !in->pad)) {  /* (on the field Enter says it) */
         float at = hx;
-        hx += hint(c, hx, by, in->pad ? alt_button(in) : "F", s.search ? "Type" : "Search") + 28;
+        hx += hint(c, hx, by, in->pad ? alt_button(in) : "F", !s.search ? "Search" : in->pad ? "Close search" : "Type") + 28;
         hit_add(at, by, hx - at - 14, 56, HIT_BOOK_SEARCH, 0, 0);
     }
     if (s.search && !s.empty && !s.note) hx += hint(c, hx, by, filter, "Filter and sort") + 28;
-    hint(c, hx, by, back, s.note ? "Close" : s.search ? "Back to the book" : "Close");
+    if (s.note || !s.search || !in->pad) hint(c, hx, by, back, s.search && !s.note ? "Back to the book" : "Close");  /* else triangle says it */
 }
 
 /* Bottom key-hint bar to the right of the side panel, tailored to the active page and focus (present thread). */

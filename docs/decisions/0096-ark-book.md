@@ -58,7 +58,8 @@ there when there are any. They are in `ark_favourites.txt` next to `settings.ini
 all saves. Pages in front of the others would give every page another number, so a spread's pictures have their own (`slot`), and
 the made pages stay as they are.
 
-**The index.** F (Y) turns to the last page past all in between, and back again. Typing finds at once: names first, then the tribe, then
+**The index.** F (Y) turns to the last page past all in between, and back again; its field is chosen then but not typed in, so the keys move
+at once. Enter (cross) types in it, Escape leaves the field and, once more, the index (owner, 2027-01-03). Typing finds at once: names first, then the tribe, then
 prizes with the likeliest Ark first, its chance on a tag. Words are matched at their start, so "koma" doesn't find Nekomata; in Japanese
 anywhere. Tab (RB) lays a note with the filters on the page. What can be chosen there is one list of boxes (`arkbook_spots`) that the
 drawing, the mouse and the moving from one to the next all use. It replaced the first version's list of Arks (decision 0095); its
@@ -95,7 +96,7 @@ appear and disappear: a slide would be a whole window drawn by the CPU each fram
 other in the last quarter of its opening, go back in as it closes, and the chosen one glides 8 units further out. A page turns in
 0.65 s, several in at most 1.18 s (owner, 2027-01-03: 0.85 was slow, 0.43 too fast).
 
-**A controller:** L1 / R1 go by tabs, L2 / R2 by pages (in the index R2 is the filters), triangle searches, circle goes back, cross uses
+**A controller:** L1 / R1 go by tabs, L2 / R2 by pages (in the index R2 is the filters), triangle opens the index and closes it, circle goes back, cross uses
 the Ark, square is the favourite (owner, 2027-01-03). On a keyboard Q / E go by pages.
 
 ## Instead of

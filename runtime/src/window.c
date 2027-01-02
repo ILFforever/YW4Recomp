@@ -4170,7 +4170,7 @@ static void handle_text_input_key(SDL_Event e) {
         if (!e.key.repeat) gamemenu_prompt_cancel();
         return;
     }
-    static const struct {  /* the Ark Book's search: on to what was found, its filters, back to the book */
+    static const struct {  /* the Ark Book's search: on to what was found, its filters, out of the field */
         SDL_Keycode key;
         int action;
         const char *name;
@@ -4178,7 +4178,8 @@ static void handle_text_input_key(SDL_Event e) {
               {SDLK_TAB, GM_NEXT, "M_NEXT"},    {SDLK_ESCAPE, GM_BACK, "M_BACK"}};
     for (size_t i = 0; i < sizeof sk / sizeof *sk; i++)
         if (k == sk[i].key && !e.key.repeat && gamemenu_search_key(sk[i].action)) {
-            yw4_hid_note_key("T_DONE"), yw4_hid_note_key(sk[i].name);
+            yw4_hid_note_key("T_DONE");
+            if (sk[i].action != GM_BACK) yw4_hid_note_key(sk[i].name);
             return;
         }
     for (size_t i = 0; i < sizeof ek / sizeof *ek; i++)

@@ -585,9 +585,9 @@ static void draw_button(const UiCanvas *c, const ArkBook *b, int index) {
     ui_text_in(c, UI_GOTHIC_700, 16, r[0] + 40, r[1], 0, r[3], 0, button_word(index), 0xfff3df);
     float kx = r[0] + r[2] - kw - 6, ky = r[1] + 6;
     ui_box(c, kx, ky, kw, 24, 12, 0xfff3df, 0, 0);
-    if (b->pad == 2)  /* triangle, circle */
-        ui_icon(c, index ? "<circle cx=\"12\" cy=\"12\" r=\"8\"/>" : "<path d=\"M12 4L20.5 19H3.5Z\"/>", kx + kw / 2 - 8, ky + 4, 16, 3, RED_DEEP);
-    else ui_text_in(c, UI_GOTHIC_700, 14, kx, ky, kw, 24, 1, b->pad ? index ? "B" : "Y" : index ? "Esc" : "F", RED_DEEP);
+    if (b->pad == 2)  /* a controller's button opens it and closes it: triangle, Y */
+        ui_icon(c, "<path d=\"M12 4L20.5 19H3.5Z\"/>", kx + kw / 2 - 8, ky + 4, 16, 3, RED_DEEP);
+    else ui_text_in(c, UI_GOTHIC_700, 14, kx, ky, kw, 24, 1, b->pad ? "Y" : index ? "Esc" : "F", RED_DEEP);
 }
 void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int place) {
     paper(c, 0);

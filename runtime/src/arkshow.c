@@ -561,7 +561,8 @@ int arkshow_state(ArkshowState *s) {
         int place = st.place[slot_now()], e = arkbook_at(&book, st.to, place);
         *s = (ArkshowState){.spread = book.spread[st.to], .number = st.to, .spreads = book.nspreads, .place = place,
                             .still = still(now), .tabs = !st.closing && openness(now) >= 1, .any = e >= 0, .search = searching(),
-                            .empty = arkfind_empty(&x->find), .note = x->note, .typing = x->typing, .on_place = st.kind == ARKSPOT_PLACE};
+                            .empty = arkfind_empty(&x->find), .note = x->note, .typing = x->typing, .on_place = st.kind == ARKSPOT_PLACE,
+                            .on_field = !x->note && st.kind == ARKSPOT_FIELD};
         if (e >= 0) s->line = book.entry[e].line, s->fav = book.entry[e].fav, arkbook_heart(&book.entry[e], s->heart);
         arkbook_button(&book, s->search, s->button);
         if (s->search) s->nspots = arkbook_spots(&book, s->spot);
