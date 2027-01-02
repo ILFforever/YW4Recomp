@@ -49,7 +49,7 @@ at most 0.92 pixels a unit (1472 wide) loads them at half size. 20 s after the b
 given back (`arkshow_rest`).
 
 **Every prize is listed** (a run in the game gave a Fruit Milk the page didn't name: only about 8 of an Ark's prizes had room).
-An Ark has 8 to 16 besides the one on gold. Up to 12 are a list, its rows as tall as the page allows; with more, prizes of the
+An Ark has 8 to 16 besides the one on gold. Up to 10 are a list, its rows as tall as the page allows; with more, prizes of the
 same chance share a line, two next to each other, and the chance is said once (owner, 2027-01-02, over two columns or
 pictures without names).
 
@@ -62,8 +62,8 @@ the made pages stay as they are.
 prizes with the likeliest Ark first, its chance on a tag. Words are matched at their start, so "koma" doesn't find Nekomata; in Japanese
 anywhere. Tab (RB) lays a note with the filters on the page. What can be chosen there is one list of boxes (`arkbook_spots`) that the
 drawing, the mouse and the moving from one to the next all use. It replaced the first version's list of Arks (decision 0095); its
-button is in each left page's header, as the mock-up's place for it at the top right went to the prizes (a tab at the left would hang
-past the page: owner, 2027-01-02).
+button is at the top right, the side the pages turn towards to reach the index (owner, 2027-01-02, over a tab at the left, the left
+page's header and a ribbon).
 
 **Odds.** A prize's chance is that of getting at least one from one Ark: for each number of draws the Ark may make, weighted by
 how likely that number is, one less the chance that every draw misses. That the draws don't depend on each other is assumed: not

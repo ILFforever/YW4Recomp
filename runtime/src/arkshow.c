@@ -479,6 +479,15 @@ int arkshow_press(char text[ARKFIND_TEXT]) {
     return left;
 }
 
+void arkshow_pad(int pad) {
+    host_lock(&lock);
+    if (book.pad != pad) {
+        book.pad = pad;
+        if (st.on && book.nspreads) ask(right_of(st.to), 2), ask_ours(1);
+    }
+    host_unlock(&lock);
+}
+
 void arkshow_note(int on) {
     host_lock(&lock);
     ArkIndex *x = &book.index;
@@ -556,6 +565,7 @@ int arkshow_state(ArkshowState *s) {
                             .still = still(now), .tabs = !st.closing && openness(now) >= 1, .any = e >= 0, .search = searching(),
                             .empty = arkfind_empty(&x->find), .note = x->note, .typing = x->typing, .on_place = st.kind == ARKSPOT_PLACE};
         if (e >= 0) s->line = book.entry[e].line, s->fav = book.entry[e].fav, arkbook_heart(&book.entry[e], s->heart);
+        arkbook_button(&book, s->search, s->button);
         if (s->search) s->nspots = arkbook_spots(&book, s->spot);
     }
     host_unlock(&lock);

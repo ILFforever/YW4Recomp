@@ -1573,7 +1573,7 @@ void gamemenu_mouse(float x, float y, int button) {
         else if (h.kind == HIT_BOOK_USE) ark_book_use();
         else if (h.kind == HIT_BOOK_TURN) arkshow_turn(h.a);
         else if (h.kind == HIT_BOOK_TAB) arkshow_tab(h.a);
-        else if (h.kind == HIT_BOOK_SEARCH) ark_book_action(GM_ALT);
+        else if (h.kind == HIT_BOOK_SEARCH) ark_book_action(h.a ? GM_BACK : GM_ALT);
         else if (h.kind == HIT_BOOK_HEART) arkshow_favourite();
         else if (h.kind == HIT_BOOK_SPOT && h.a < 0) arkshow_note(0);  /* past the note */
         else if (h.kind == HIT_BOOK_SPOT && arkshow_point(h.a) && (h.b != ARKSPOT_PLACE || button == 2)) ark_press();
@@ -4434,7 +4434,7 @@ static void draw_ark_book(const UiCanvas *c) {
         arkbook_place(s.spread.n > 16 ? 5 : 4, i, r);
         hit_add(BX(212 + r[0]), BY(26 + r[1]), r[2] * k, r[3] * k, HIT_BOOK_PLACE, i, 0);
     }
-    if (!s.search) hit_add(BX(212 + ARKBOOK_LENS_X - 4), BY(26 + ARKBOOK_LENS_Y - 4), (ARKBOOK_LENS + 8) * k, (ARKBOOK_LENS + 8) * k, HIT_BOOK_SEARCH, 0, 0);
+    hit_add(BX(834 + s.button[0]), BY(26 + s.button[1]), s.button[2] * k, s.button[3] * k, HIT_BOOK_SEARCH, s.search, 0);
     if (s.any) hit_add(BX(834 + 290), BY(26 + 500), 312 * k, 48 * k, HIT_BOOK_USE, 0, 0);
     if (s.any) hit_add(BX(834 + s.heart[0] - 6), BY(26 + s.heart[1] - 6), (s.heart[2] + 12) * k, (s.heart[3] + 12) * k, HIT_BOOK_HEART, 0, 0);
     if (s.note) hit_add(BX(0), BY(0), 1600 * k, 675 * k, HIT_BOOK_SPOT, -1, 0), hit_add(BX(212 + 42), BY(26 + 91), 566 * k, 405 * k, -1, 0, 0);
@@ -4456,7 +4456,7 @@ static void draw_book_hints(const UiCanvas *c, const GameMenuInfo *in, float hx,
     int ps = in->pad == 2, style = bindings_pad_style() % 3;
     const char *ok = in->pad ? (ps ? "Cross" : "A") : "Enter", *back = in->pad ? (ps ? "Circle" : "B") : "Esc";
     const char *filter = in->pad ? right[style] : "Tab", *fav = in->pad ? (ps ? "Square" : "X") : "R";
-    ark_pad = in->pad;
+    ark_pad = in->pad, arkshow_pad(in->pad);
     if (s.typing) {
         hx += hint(c, hx, by, "A - Z", "Type to search") + 28;
         hx += hint(c, hx, by, ok, s.empty ? "Suggestions" : "Go to the results") + 28;

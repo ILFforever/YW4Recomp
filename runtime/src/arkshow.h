@@ -29,6 +29,7 @@ void arkshow_text(const char *text, int cursor, int typing);  /* what the search
 enum { ARKPRESS_DONE, ARKPRESS_TYPE, ARKPRESS_TEXT, ARKPRESS_USE };  /* typing; the text becomes `text`; the picked Ark */
 int arkshow_press(char text[ARKFIND_TEXT]);
 int arkshow_point(int spot);       /* the spot's number in ArkshowState.spot is chosen; 0: it isn't there any more */
+void arkshow_pad(int pad);         /* whose button the search's shows (ArkBook.pad) */
 void arkshow_note(int on);         /* the filters' note: 1 out, 0 away, -1 the other one */
 void arkshow_scroll(int rows);
 int arkshow_favourite(void);       /* the picked Ark: one more favourite, or no longer. 1: it is one now, -1: none is picked */
@@ -44,6 +45,7 @@ typedef struct {
     ArkLine line;         /* it */
     int fav;              /* it is a favourite */
     float heart[4];       /* where its heart is on the right page */
+    float button[4];      /* and the search's button */
     int search;           /* 1: this is the index */
     int empty, note, typing, on_place;  /* there: nothing is looked for; the note is out; the field is being typed in; a result is chosen */
     ArkSpot spot[ARKBOOK_SPOTS];

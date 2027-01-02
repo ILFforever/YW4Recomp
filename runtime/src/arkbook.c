@@ -73,8 +73,9 @@ static int by_place(const void *x, const void *y) {
 
 void arkbook_fill(ArkBook *b) {
     ArkIndex index = b->index;
+    int pad = b->pad;
     memset(b, 0, sizeof *b);
-    b->index = index;
+    b->index = index, b->pad = pad;
     ArkLine *lines = malloc(sizeof *lines * ARKS_MAX);
     if (!lines) return;
     int n = arks_lines(NULL, 0, lines, ARKS_MAX);
@@ -535,9 +536,7 @@ void arkbook_draw_left(const UiCanvas *c, const ArkBook *b, int spread) {
     ui_text(c, UI_ROUNDED_800, 29, 74, 14, 38, title, INK);
     if (s->parts > 1) snprintf(t, sizeof t, "Page %d of %d", s->part, s->parts);
     else snprintf(t, sizeof t, s->n == 1 ? "%d Ark" : "%d Arks", s->n);
-    ui_text_in(c, UI_GOTHIC_700, 17, 250, 16, 302, 34, 2, t, DIM);
-    ui_box(c, ARKBOOK_LENS_X, ARKBOOK_LENS_Y, ARKBOOK_LENS, ARKBOOK_LENS, ARKBOOK_LENS / 2.0f, RED_DEEP, 0, 0);  /* to the index */
-    ui_icon(c, LENS, ARKBOOK_LENS_X + 8, ARKBOOK_LENS_Y + 8, ARKBOOK_LENS - 16, 2.8f, 0xfff3df);
+    ui_text_in(c, UI_GOTHIC_700, 17, 300, 16, 300, 34, 2, t, DIM);
     ui_rect(c, 22, 57, 578, 3, RED_DEEP, 1);
     int cols = s->n > 16 ? 5 : 4;
     for (int i = 0; i < s->n; i++) {
@@ -582,6 +581,23 @@ void arkbook_heart(const ArkEntry *e, float r[4]) {
     r[0] = 145 + (w - 40) / 2 + 8, r[1] = 427, r[2] = r[3] = 32;
 }
 static void emblem(const UiCanvas *c, float cx, float y, float k, uint32_t line, uint32_t back);
+static const char *button_word(int index) { return index ? "Close search" : "Search"; }
+static float button_key(const ArkBook *b, int index) { return index && !b->pad ? 38 : 28; }  /* as wide as its key */
+void arkbook_button(const ArkBook *b, int index, float r[4]) {
+    r[2] = 55 + ui_text_w(UI_GOTHIC_700, 16, button_word(index)) + button_key(b, index), r[3] = 36, r[0] = 602 - r[2], r[1] = 18;
+}
+static void draw_button(const UiCanvas *c, const ArkBook *b, int index) {
+    float r[4], kw = button_key(b, index);
+    arkbook_button(b, index, r);
+    ui_box(c, r[0], r[1], r[2], r[3], 18, RED_DEEP, 0, 0);
+    ui_icon(c, LENS, r[0] + 13, r[1] + 8, 20, 2.8f, 0xfff3df);
+    ui_text_in(c, UI_GOTHIC_700, 16, r[0] + 40, r[1], 0, r[3], 0, button_word(index), 0xfff3df);
+    float kx = r[0] + r[2] - kw - 6, ky = r[1] + 6;
+    ui_box(c, kx, ky, kw, 24, 12, 0xfff3df, 0, 0);
+    if (b->pad == 2)  /* triangle, circle */
+        ui_icon(c, index ? "<circle cx=\"12\" cy=\"12\" r=\"8\"/>" : "<path d=\"M12 4L20.5 19H3.5Z\"/>", kx + kw / 2 - 8, ky + 4, 16, 3, RED_DEEP);
+    else ui_text_in(c, UI_GOTHIC_700, 14, kx, ky, kw, 24, 1, b->pad ? index ? "B" : "Y" : index ? "Esc" : "F", RED_DEEP);
+}
 static void forth_label(const UiCanvas *c, const ArkBook *b, int spread) {
     char t[64];
     next_label(b, spread + 1, t, sizeof t);
@@ -595,6 +611,7 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int pla
     if (spread < 0) return;
     forth_label(c, b, spread);
     int entry = arkbook_at(b, spread, place), search = b->spread[spread].tab == ARKTAB_SEARCH;
+    draw_button(c, b, search);
     if (entry < 0) {
         emblem(c, 311, 90, 0.72f, 0xb5625a, PAPER);
         if (search && arkfind_empty(&b->index.find)) two_lines(c, 0, 400, ARKBOOK_PAGE_W, "Type a name, or pick something", "on the left.");
@@ -634,7 +651,7 @@ void arkbook_draw_right(const UiCanvas *c, const ArkBook *b, int spread, int pla
     const ArkPrize *top = NULL;
     for (int i = 0; i < a->nprizes; i++)
         if (a->prize[i].id == e->top) top = &a->prize[i];
-    float y = 32;
+    float y = 68;
     int hit = search ? b->index.found.prize[entry] : -1;
     if (hit >= 0) {  /* what was looked for, before all else */
         top = &a->prize[hit];
@@ -820,7 +837,7 @@ static int put(FILE *f, int number, const UiCanvas *c) {
 
 int arkbook_save(const ArkBook *now, const char *out, void (*between)(void)) {
     static ArkBook b;
-    b = *now;
+    b = *now, b.pad = 0;
     for (int i = 0; i < b.nentries; i++) b.entry[i].line.left = b.entry[i].line.count, b.entry[i].line.ark.used = b.entry[i].fav = 0;
     arkbook_arrange(&b);
     const float s = 1.6f;  /* the book at 2560 x 1080; drawn again sharper when it lies open on a larger screen */
