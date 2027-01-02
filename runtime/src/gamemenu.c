@@ -3477,19 +3477,20 @@ static void draw_perf_page(const UiCanvas *c, const GameMenuInfo *in) {
     float px = 488 + lw + 32, py = 76 + 34 * 1.25f + 24, bh = 310;
     ui_text(c, UI_GOTHIC_700, 16, px, py, lh, "Preview", PLUM);
     py += lh + 10;
-    static uint8_t img[1024 * 1024 * 4], tight[1024 * 1024 * 4];
+    uint8_t *img = mode ? malloc(1024 * 1024 * 4) : NULL;
     int iw = 0, ih = 0;
-    if (mode) window_hud_preview(img, 1024, 1024, c->s, &iw, &ih);
+    if (img) window_hud_preview(img, 1024, 1024, c->s, &iw, &ih);
     perf_preview_picture(c, in, px, py, 360, bh, corner);
     if (iw > 0 && ih > 0) {
-        for (int j = 0; j < ih; j++) memcpy(tight + (size_t)j * iw * 4, img + (size_t)j * 1024 * 4, (size_t)iw * 4);
+        for (int j = 1; j < ih; j++) memmove(img + (size_t)j * iw * 4, img + (size_t)j * 1024 * 4, (size_t)iw * 4);  /* its rows next to each other */
         /* pixel for pixel, so it is sharp and as big as it will be; centred in the box */
         float sw = (float)iw / c->s, sh = (float)ih / c->s;
-        ui_image(c, tight, iw, ih, px + (360 - sw) * 0.5f, py + (bh - sh) * 0.5f, sw, sh, 0);
+        ui_image(c, img, iw, ih, px + (360 - sw) * 0.5f, py + (bh - sh) * 0.5f, sw, sh, 0);
     } else {
         ui_box_alpha(c, px, py, 360, bh, 16, NIGHT, 0.6f);
         ui_text_in(c, UI_GOTHIC_700, 16, px, py, 360, bh, 1, "Off while playing", SNOW);
     }
+    free(img);
     py += bh + 22;
     perf_slider(c, px, py, 360, "Scale", lh, 0, focus && prow == 6);
     perf_slider(c, px, py + lh + 10 + 52 + 22, 360, "Opacity", lh, 1, focus && prow == 7);
@@ -4109,6 +4110,8 @@ static struct {
     float s, ox, oy;
     char title[sizeof dy_title];
 } dp_keep;
+
+void gamemenu_rest(void) { free(dp_keep.px), dp_keep.px = NULL; }
 
 static void diary_page_kept(const UiCanvas *c, const UiCanvas *d, float offx, float offy) {
     int x0 = (int)(c->ox + live_rect[0] * c->s), y0 = (int)(c->oy + live_rect[1] * c->s);

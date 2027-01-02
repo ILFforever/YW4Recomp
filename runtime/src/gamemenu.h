@@ -151,4 +151,6 @@ typedef struct {
  * the exit popup. c's design width is c->w / c->s (1600 for 16:9; wider pictures widen the hint bar). */
 void gamemenu_draw(const UiCanvas *c, const GameMenuInfo *info);
 
+/* The overlay hasn't shown for a while: gives back the pictures it kept (present thread). */
+void gamemenu_rest(void);
 #endif

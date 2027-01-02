@@ -162,7 +162,7 @@ static void paint(void *arg) {
         if (take) loaded = 1, b = book;
         host_unlock(&lock);
         if (back && !take) {
-            arkfiles_done(), files = make = 0;
+            arkfiles_done(), ui_rest(), files = make = 0;
             continue;
         }
         if (take) {

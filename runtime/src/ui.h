@@ -69,4 +69,6 @@ void ui_icon(const UiCanvas *c, const char *svg_elements, float x, float y, floa
 void ui_line(const UiCanvas *c, float x0, float y0, float x1, float y1, float w, uint32_t rgb, float a);
 void ui_shape(const UiCanvas *c, const char *elements, float x, float y, float w, float h, float vw, uint32_t rgb);
 
+/* Gives back what this thread kept to draw letters and icons faster; it is made again as needed. */
+void ui_rest(void);
 #endif

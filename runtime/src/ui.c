@@ -9,6 +9,8 @@
 #include "stb_truetype.h"
 #include "ui.h"
 
+#include "host.h"
+
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
@@ -54,6 +56,7 @@ static const unsigned char font_cjk[] = {
 
 static stbtt_fontinfo fonts[UI_FONTS];
 static int fonts_state;  /* 0 not loaded, 1 loaded, -1 failed */
+static HostLock load_lock = HOST_LOCK_INIT;
 
 /* Letters the Latin fonts don't have: Japanese and Chinese in the game's prompts and names. A chain tried in
  * order for each letter: first the built-in CJK font (font_cjk: ~11,600 letters, the same on every PC), then the
@@ -110,7 +113,7 @@ static void fallback_fc(const char *lang) {
 #endif
 
 /* The built-in CJK font: fallback 0. */
-static int fallback_builtin(void) {
+static int fallback_builtin(void) {  /* under load_lock, as all loading: the Ark Book's painter draws text too */
     if (fallback_state) return fallback_state > 0;
     fallback_state = -1;
     if (stbtt_InitFont(&fallback_fonts[0], font_cjk, stbtt_GetFontOffsetForIndex(font_cjk, 0))) {
@@ -160,26 +163,34 @@ static void fallback_system(void) {
 
 /* The first fallback font that has cp, or -1. */
 static int fallback_for(int cp) {
+    int found = -1;
+    host_lock(&load_lock);
     fallback_builtin();
-    for (int pass = 0; pass < 2; pass++) {
-        for (int k = 0; k < nfallback; k++)
-            if (stbtt_FindGlyphIndex(&fallback_fonts[k], cp)) return k;
-        if (system_state) break;
+    for (int pass = 0; pass < 2 && found < 0; pass++) {
+        for (int k = 0; k < nfallback && found < 0; k++)
+            if (stbtt_FindGlyphIndex(&fallback_fonts[k], cp)) found = k;
+        if (found >= 0 || system_state) break;
         fallback_system();
     }
-    return -1;
+    host_unlock(&load_lock);
+    return found;
 }
 
 static int fonts_ready(void) {
-    if (fonts_state) return fonts_state > 0;
+    int state = __atomic_load_n(&fonts_state, __ATOMIC_ACQUIRE);
+    if (state) return state > 0;
+    host_lock(&load_lock);
     const unsigned char *data[UI_FONTS] = {font_r500, font_r700, font_r800, font_g400, font_g500, font_g700};
-    fonts_state = 1;
-    for (int i = 0; i < UI_FONTS; i++)
+    state = 1;
+    for (int i = 0; !fonts_state && i < UI_FONTS; i++)
         if (!stbtt_InitFont(&fonts[i], data[i], stbtt_GetFontOffsetForIndex(data[i], 0))) {
             fprintf(stderr, "yw4: ui: built-in font %d unreadable\n", i);
-            fonts_state = -1;
+            state = -1;
         }
-    return fonts_state > 0;
+    if (!fonts_state) __atomic_store_n(&fonts_state, state, __ATOMIC_RELEASE);
+    state = fonts_state;
+    host_unlock(&load_lock);
+    return state > 0;
 }
 
 /* ---- pixels */
@@ -397,8 +408,8 @@ static int utf8_next(const char **s) {
 /* Letters drawn once and kept: the HUD redraws its numbers several times a second and the overlay its pages, and
  * making a letter from the font's outlines is most of what text costs. A letter is kept per font, size, character
  * and a quarter-pixel position (where it starts between two pixels: drawn at the nearest quarter, as font
- * renderers do). Only the present thread draws text (window.c: the HUD and the overlay), so there is no lock. When
- * the table fills (sizes change with the window), it is emptied and fills again. */
+ * renderers do). Each thread that draws text has its own (the present thread: the HUD and the overlay; the Ark Book's
+ * painter), so there is no lock. When the table fills (sizes change with the window), it is emptied and fills again. */
 enum { GLYPH_SLOTS = 4096, GLYPH_SUBPIXELS = 4 };
 typedef struct {
     float px;
@@ -407,13 +418,29 @@ typedef struct {
     int16_t x0, y0, w, h;  /* the letter's box from the pen on the baseline; w or h 0: nothing to draw */
     uint8_t *bm;
 } Glyph;
-static Glyph glyphs[GLYPH_SLOTS];
-static int glyphs_used;
+static _Thread_local Glyph *glyphs;  /* GLYPH_SLOTS of them */
+static _Thread_local int glyphs_used;
+static _Thread_local NSVGrasterizer *rast;
+
+static void glyphs_empty(void) {
+    for (int i = 0; glyphs && i < GLYPH_SLOTS; i++) free(glyphs[i].bm);
+    if (glyphs) memset(glyphs, 0, GLYPH_SLOTS * sizeof *glyphs);
+    glyphs_used = 0;
+}
+
+void ui_rest(void) {
+    glyphs_empty();
+    free(glyphs), glyphs = NULL;
+    if (rast) nsvgDeleteRasterizer(rast);
+    rast = NULL;
+}
 
 static const Glyph *glyph_get(const stbtt_fontinfo *fi, int f, float px, float sc, int cp, int sub) {
     uint32_t bits;
     memcpy(&bits, &px, sizeof bits);
     uint32_t h = (uint32_t)cp * 2654435761u ^ bits * 40503u ^ (uint32_t)(f * GLYPH_SUBPIXELS + sub) * 2246822519u;
+    static const Glyph nothing;
+    if (!glyphs && !(glyphs = calloc(GLYPH_SLOTS, sizeof *glyphs))) return &nothing;
     for (;;) {
         for (uint32_t k = 0; k < GLYPH_SLOTS; k++) {
             Glyph *g = &glyphs[(h + k) & (GLYPH_SLOTS - 1)];
@@ -433,9 +460,7 @@ static const Glyph *glyph_get(const stbtt_fontinfo *fi, int f, float px, float s
             glyphs_used++;
             return g;
         }
-        for (int i = 0; i < GLYPH_SLOTS; i++) free(glyphs[i].bm);
-        memset(glyphs, 0, sizeof glyphs);
-        glyphs_used = 0;
+        glyphs_empty();
     }
 }
 
@@ -752,7 +777,6 @@ void ui_icon(const UiCanvas *c, const char *elements, float x, float y, float si
              (double)stroke, elements);
     NSVGimage *im = nsvgParse(svg, "px", 96.0f);
     if (!im) return;
-    static NSVGrasterizer *rast;
     if (!rast) rast = nsvgCreateRasterizer();
     int n = (int)ceilf(size * c->s) + 2;
     unsigned char *buf = rast && n > 0 && n < 1024 ? calloc((size_t)n * (size_t)n, 4) : NULL;
@@ -803,7 +827,6 @@ void ui_shape(const UiCanvas *c, const char *elements, float x, float y, float w
              (double)vw, (double)vh, (double)vw, (double)vh, elements);
     NSVGimage *im = nsvgParse(svg, "px", 96.0f);
     if (!im) return;
-    static NSVGrasterizer *rast;
     if (!rast) rast = nsvgCreateRasterizer();
     int nx = (int)ceilf(w * c->s) + 2, ny = (int)ceilf(h * c->s) + 2;
     unsigned char *buf = rast && nx > 0 && ny > 0 && nx < 8192 && ny < 8192 ? calloc((size_t)nx * (size_t)ny, 4) : NULL;

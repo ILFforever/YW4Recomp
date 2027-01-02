@@ -161,6 +161,13 @@ uint32_t vk_memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
     return UINT32_MAX;
 }
 
+/* Memory the CPU reads back: cached where there is such, as reading uncached memory took 50 ms for a 1080p picture */
+static uint32_t read_memory_type(uint32_t bits) {
+    const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t type = vk_memory_type(bits, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    return type == UINT32_MAX ? vk_memory_type(bits, host) : type;
+}
+
 /* The window's surface; through Streamline too when it runs (SDL would make it with its own loader). 0, or -1 */
 static int make_surface(void) {
     surface = VK_NULL_HANDLE;
@@ -882,7 +889,7 @@ static int vk_init(void) {
     return vk_init_sync(sl);
 }
 
-/* The staging buffer and the image a w x h frame goes through. */
+/* The buffer a w x h frame is read back into (screenshots), or comes in through with `image` (the CPU path). */
 static void frame_free(void) {  /* destroys what there is and zeroes the handles: a failed make leaves none stale */
     if (frame) vkDestroyImage(vk.device, frame, NULL);
     if (frame_mem) vkFreeMemory(vk.device, frame_mem, NULL);
@@ -892,8 +899,11 @@ static void frame_free(void) {  /* destroys what there is and zeroes the handles
     staging_ptr = NULL, frame_w = frame_h = 0;
 }
 
-static int frame_resources(uint32_t w, uint32_t h) {
-    if (frame && w == frame_w && h == frame_h) return 0;
+static uint64_t frame_used;  /* ms, 0: there is none (overlay_rest) */
+
+static int frame_resources(uint32_t w, uint32_t h, int image) {
+    frame_used = SDL_GetTicks();
+    if (staging && (frame || !image) && w == frame_w && h == frame_h) return 0;
     vk_wait_idle();
     frame_free();
     VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)w * h * 4,
@@ -902,12 +912,12 @@ static int frame_resources(uint32_t w, uint32_t h) {
     VkMemoryRequirements mr;
     vkGetBufferMemoryRequirements(vk.device, staging, &mr);
     VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
-                                .memoryTypeIndex = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+                                .memoryTypeIndex = read_memory_type(mr.memoryTypeBits)};
     if (vkAllocateMemory(vk.device, &mai, NULL, &staging_mem) != VK_SUCCESS) return frame_free(), -1;
     if (vkBindBufferMemory(vk.device, staging, staging_mem, 0) != VK_SUCCESS ||
         vkMapMemory(vk.device, staging_mem, 0, VK_WHOLE_SIZE, 0, &staging_ptr) != VK_SUCCESS)
         return frame_free(), -1;
+    if (!image) return frame_w = w, frame_h = h, 0;
     VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
                              .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
                              .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -1042,6 +1052,12 @@ static int overlay_resources(Overlay *o) {
     vkBindImageMemory(vk.device, image, o->image_mem, 0);
     o->image = image;
     return 0;
+}
+
+static void overlay_free(Overlay *o) {  /* no frame uses it any more; its size stays */
+    vkDestroyImage(vk.device, o->image, NULL), vkFreeMemory(vk.device, o->image_mem, NULL);
+    vkDestroyBuffer(vk.device, o->buffer, NULL), vkFreeMemory(vk.device, o->buffer_mem, NULL);
+    *o = (Overlay){.w = o->w, .h = o->h};
 }
 
 /* Draws the HUD's lines into its buffer and records copying them onto dst (in TRANSFER_DST
@@ -1865,10 +1881,11 @@ static struct {
     uint8_t *bg;             /* it, opaque */
     uint32_t bg_w, bg_h;
     size_t bg_size;
-    uint8_t *px;             /* the overlay over it */
-    Overlay img;             /* its upload buffer and image, the picture area's size */
-    uint32_t look;           /* gamemenu_look of what img holds */
-    int uploaded;
+    uint8_t *px;             /* the overlay over it, w x h: the picture area's size */
+    uint32_t w, h;
+    Overlay img;             /* its upload buffer and image, for the pages that cover the window (the others: pk) */
+    uint32_t look;           /* gamemenu_look of what px holds */
+    int drawn, sent;         /* px holds the overlay; img holds what px does */
 } ov;
 
 static int pad_hints(const char **close);  /* below, with the gamepad */
@@ -1882,7 +1899,7 @@ static void kept_read_back(uint32_t w, uint32_t h) {
     if (ov.fit && (ov.fit_w != w || ov.fit_h != h)) {
         vk_wait_idle();
         vkDestroyImage(vk.device, ov.fit, NULL), vkFreeMemory(vk.device, ov.fit_mem, NULL);
-        ov.fit = VK_NULL_HANDLE;
+        ov.fit = VK_NULL_HANDLE, ov.fit_mem = VK_NULL_HANDLE;
     }
     if (!ov.fit) {
         VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
@@ -1912,12 +1929,8 @@ static void kept_read_back(uint32_t w, uint32_t h) {
         if (vkCreateBuffer(vk.device, &bci, NULL, &ov.buf) != VK_SUCCESS) return;
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(vk.device, ov.buf, &mr);
-        /* cached where there is such memory: the CPU reads it back, and reading uncached memory made a frame of 50 ms
-         * each time an overlay page opened */
-        const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        uint32_t type = vk_memory_type(mr.memoryTypeBits, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-        if (type == UINT32_MAX) type = vk_memory_type(mr.memoryTypeBits, host);
-        VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = type};
+        VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
+                                    .memoryTypeIndex = read_memory_type(mr.memoryTypeBits)};
         if (vkAllocateMemory(vk.device, &mai, NULL, &ov.mem) != VK_SUCCESS) {
             vkDestroyBuffer(vk.device, ov.buf, NULL), ov.buf = VK_NULL_HANDLE;
             return;
@@ -1960,22 +1973,23 @@ static int overlay_background(uint32_t bw, uint32_t bh) {
     }
     ov.bg_w = bw, ov.bg_h = bh;
     vkDestroyImage(vk.device, ov.fit, NULL), vkFreeMemory(vk.device, ov.fit_mem, NULL);  /* done with: its size again in memory */
-    ov.fit = VK_NULL_HANDLE;
+    ov.fit = VK_NULL_HANDLE, ov.fit_mem = VK_NULL_HANDLE;
     if (w != bw || h != bh) kept_read_back(bw, bh);  /* the window changed size: coarse now, right in the next frame */
     return 1;
 }
 
-/* The quick look's card through the HUD's blend pipeline (see-through around its rounded corners): an image made
- * once at least 4K, uploaded from the overlay's canvas when it was drawn again. */
+/* The quick look's card (and the wheel, the popups) through the HUD's blend pipeline (see-through around its rounded
+ * corners), uploaded from the overlay's canvas when it was drawn again. As large as the largest one so far, in steps, so
+ * one that grows a little doesn't make it again each frame. */
 static BlendedQuad pk;
+static int pk_empty;  /* just made: nothing was uploaded yet */
 
 static int pk_resources(uint32_t w, uint32_t h) {
-    if (pk.set) return pk.w >= w && pk.h >= h ? 0 : -1;  /* made once; a bigger card than that: the blit instead */
+    if (pk.set && pk.w >= w && pk.h >= h) return 0;
     if (pk.failed || hb_resources()) return -1;
-    /* the size of the largest window it could be drawn in: a 4K one (or this one, if larger) */
-    if (w < 3840) w = 3840;
-    if (h < 2160) h = 2160;
-    return quad_make(&pk, w, h);
+    w = (w + 255) & ~255u, h = (h + 255) & ~255u;
+    pk_empty = 1;
+    return quad_make(&pk, w > pk.w ? w : pk.w, h > pk.h ? h : pk.h);
 }
 
 /* The card's part of the canvas (rx, ry, rw x rh of a bw-wide RGBA canvas, premultiplied) blended onto dst at
@@ -1986,7 +2000,8 @@ static int pk_draw(VkImage dst, uint32_t index, const uint8_t *px, uint32_t bw, 
     VkPipeline pipe = hb_pipeline(swap_format);
     if (!pipe) return -1;
     static int32_t last_w, last_h;
-    if (upload || last_w != rw || last_h != rh) {
+    if (upload || pk_empty || last_w != rw || last_h != rh) {
+        pk_empty = 0;
         quad_upload(&pk, px + ((size_t)ry * bw + (size_t)rx) * 4, bw, (uint32_t)rw, (uint32_t)rh);
         last_w = rw, last_h = rh;
     }
@@ -2122,8 +2137,7 @@ static void book_shot(VkImage dst, int32_t x0, int32_t y0, uint32_t bw, uint32_t
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(vk.device, bks.buf, &mr);
         VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
-                                    .memoryTypeIndex = vk_memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+                                    .memoryTypeIndex = read_memory_type(mr.memoryTypeBits)};
         if (vkAllocateMemory(vk.device, &mai, NULL, &bks.mem) != VK_SUCCESS) {
             vkDestroyBuffer(vk.device, bks.buf, NULL), bks.buf = VK_NULL_HANDLE;
             return;
@@ -2141,6 +2155,34 @@ static void book_shot(VkImage dst, int32_t x0, int32_t y0, uint32_t bw, uint32_t
     bks.w = bw, bks.h = bh, bks.ready = 1;
 }
 
+/* Each present, before the overlay is drawn: a minute after the last one showed, what they took is given back (an overlay
+ * page 48 MB at 1920 x 1080), and a screenshot's buffer. Made again when needed; no frame is being drawn now. */
+static void overlay_rest(void) {
+    static uint64_t used;
+    uint64_t now = SDL_GetTicks();
+    if (frame_used && now - frame_used > 60000) vk_wait_idle(), frame_free(), frame_used = 0;
+    if (gamemenu_open() || gamemenu_peeking() || gamemenu_prompting() || swheel_visible() || settings_legacy_open() || paused_view || PKEEP_GET()) {
+        used = now;
+        return;
+    }
+    if (!used || now - used < 60000) return;
+    used = 0;
+    overlay_free(&ov.img), overlay_free(&legacy_panel);
+    vkDestroyBuffer(vk.device, ov.buf, NULL), vkFreeMemory(vk.device, ov.mem, NULL);
+    vkDestroyImage(vk.device, ov.fit, NULL), vkFreeMemory(vk.device, ov.fit_mem, NULL);
+    free(ov.px), free(ov.bg);
+    memset(&ov, 0, sizeof ov);
+    vkDestroyImage(vk.device, kept.image, NULL), vkFreeMemory(vk.device, kept.mem, NULL);
+    kept.image = VK_NULL_HANDLE, kept.mem = VK_NULL_HANDLE, kept.valid = 0;
+    vkDestroyBuffer(vk.device, bks.buf, NULL), vkFreeMemory(vk.device, bks.mem, NULL);
+    memset(&bks, 0, sizeof bks);
+    if (pk.set) quad_free(&pk), pk.failed = 0;
+    for (int i = 0; i < PB_LEVELS; i++) vkDestroyImage(vk.device, pb[i].img, NULL), vkFreeMemory(vk.device, pb[i].mem, NULL);
+    memset(pb, 0, sizeof pb);
+    gamemenu_rest(), ui_rest();
+    fprintf(stderr, "yw4: overlay: its pictures put away\n");
+}
+
 static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint32_t bw, uint32_t bh) {
     int peek = gamemenu_peeking();  /* F2's quick look: the keyboard card alone over the running game, not paused */
     /* the shortcut wheel (shortcutwheel.h): drawn as the quick look is, see-through and blended, but no blur */
@@ -2154,23 +2196,16 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
     if (peek) peek_blur(dst, x0, y0, bw, bh);
     int made = pv ? 0 : overlay_background(bw, bh);
     if (made < 0) return;
-    if (ov.img.image && (ov.img.w != bw || ov.img.h != bh)) {  /* the window changed size */
-        vk_wait_idle();
-        vkDestroyImage(vk.device, ov.img.image, NULL), vkFreeMemory(vk.device, ov.img.image_mem, NULL);
-        vkDestroyBuffer(vk.device, ov.img.buffer, NULL), vkFreeMemory(vk.device, ov.img.buffer_mem, NULL);
-        memset(&ov.img, 0, sizeof ov.img);
+    if (ov.w != bw || ov.h != bh) {  /* the window changed size */
         free(ov.px), ov.px = NULL;
-    }
-    if (!ov.img.image) {
-        ov.img.w = bw, ov.img.h = bh, ov.uploaded = 0;
-        if (overlay_resources(&ov.img)) return;
+        ov.w = bw, ov.h = bh, ov.drawn = 0;
     }
     uint64_t now = SDL_GetTicks();
     uint32_t look = gamemenu_look(now);
     if (pv && !live) look ^= 0x80000000u | (uint32_t)(now / 500) << 20;  /* the bar's frame rate, twice a second */
     if (wheel) look = 0x40000000u ^ swheel_look();               /* the wheel: only when the pick changes */
-    int redrawn = !ov.uploaded || look != ov.look || made;
-    if (redrawn) {  /* draw it again: on the CPU, then one copy into the upload buffer */
+    int redrawn = !ov.drawn || look != ov.look || made;
+    if (redrawn) {  /* draw it again, on the CPU */
         if (!ov.px && !(ov.px = malloc((size_t)bw * bh * 4))) return;
         if (!pv) memcpy(ov.px, ov.bg, (size_t)bw * bh * 4);  /* the bar is opaque: drawn over anything */
         if (peek || wheel || chip || live) memset(ov.px, 0, (size_t)bw * bh * 4);  /* see-through around the card, wheel, chip */
@@ -2196,13 +2231,7 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
             }
             gamemenu_draw(&c, &info);
         }
-        memcpy(ov.img.ptr, ov.px, (size_t)bw * bh * 4);
-        barrier(ov.img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {bw, bh, 1}};
-        vkCmdCopyBufferToImage(cmd, ov.img.buffer, ov.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        barrier(ov.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        ov.look = look, ov.uploaded = 1;
+        ov.look = look, ov.drawn = 1, ov.sent = 0;
     }
     barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -2226,6 +2255,20 @@ static void menu_draw(VkImage dst, uint32_t index, int32_t x0, int32_t y0, uint3
             pk_draw(dst, index, ov.px, bw, rx, ry, rw, rh, x0, y0, redrawn);
             return;
         }
+    }
+    if (ov.img.image && (ov.img.w != bw || ov.img.h != bh)) overlay_free(&ov.img);
+    if (!ov.img.image) {
+        ov.img.w = bw, ov.img.h = bh, ov.sent = 0;
+        if (overlay_resources(&ov.img)) return;
+    }
+    if (!ov.sent) {  /* one copy into the upload buffer */
+        memcpy(ov.img.ptr, ov.px, (size_t)bw * bh * 4);
+        barrier(ov.img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {bw, bh, 1}};
+        vkCmdCopyBufferToImage(cmd, ov.img.buffer, ov.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        barrier(ov.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        ov.sent = 1;
     }
     VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                         .srcOffsets = {{rx, ry, 0}, {rx + rw, ry + rh, 1}},
@@ -2323,12 +2366,12 @@ static void hud_onto(uint8_t *rgba, uint32_t w, uint32_t h) {
         return;
     }
     int wheel = swheel_visible() && !gamemenu_open() && !gamemenu_peeking();  /* the shortcut wheel, as menu_draw */
-    if (!shot_menu || !(gamemenu_open() || gamemenu_peeking() || wheel) || settings_legacy_open() || !ov.px || !ov.uploaded)
+    if (!shot_menu || !(gamemenu_open() || gamemenu_peeking() || wheel) || settings_legacy_open() || !ov.px || !ov.drawn)
         return;
     /* the part shown: all, or in the preview only its bar (the rest of ov.px is an older drawing), as menu_draw */
-    float fs, fx, fy, f = (float)h / (float)ov.img.h;  /* f: the overlay's pixels to the frame's */
-    (wheel ? wheel_fit : overlay_fit)((float)ov.img.w, (float)ov.img.h, &fs, &fx, &fy);
-    float r[4] = {-fx / fs, -fy / fs, (float)ov.img.w / fs, (float)ov.img.h / fs};  /* all of it */
+    float fs, fx, fy, f = (float)h / (float)ov.h;  /* f: the overlay's pixels to the frame's */
+    (wheel ? wheel_fit : overlay_fit)((float)ov.w, (float)ov.h, &fs, &fx, &fy);
+    float r[4] = {-fx / fs, -fy / fs, (float)ov.w / fs, (float)ov.h / fs};  /* all of it */
     if (wheel) swheel_rect(r);
     else if (gamemenu_previewing() || gamemenu_peeking()) gamemenu_preview_rect(r);
     float k = fs * f;  /* design units to the frame's pixels */
@@ -2340,7 +2383,7 @@ static void hud_onto(uint8_t *rgba, uint32_t w, uint32_t h) {
         for (uint32_t x = 0; x < w; x++) {
             if ((float)x < l || (float)x >= rgt || (float)y < t || (float)y >= bot) continue;
             uint8_t *dp = rgba + ((size_t)y * w + x) * 4;
-            const uint8_t *sp = ov.px + ((size_t)(y * ov.img.h / h) * ov.img.w + x * ov.img.w / w) * 4;
+            const uint8_t *sp = ov.px + ((size_t)(y * ov.h / h) * ov.w + x * ov.w / w) * 4;
             if (!blend) memcpy(dp, sp, 4);
             else
                 for (int c = 0; c < 3; c++) dp[c] = (uint8_t)(sp[c] + dp[c] * (255 - sp[3]) / 255);
@@ -2626,7 +2669,7 @@ static void flash_collect(void) {
  * layout UNDEFINED: src is `frame`, filled from the staging buffer (the CPU path).
  * Otherwise src is the draw path's image in that layout (GENERAL, decision 0021); with
  * `readback` it is also copied into the staging buffer and this waits for the GPU, so the
- * caller can read the texels. present_lock held, frame_resources done. 0 when presented. */
+ * caller can read the texels. present_lock held, frame_resources done for those two. 0 when presented. */
 static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int readback) {
     uint32_t w = r0.extent.width, h = r0.extent.height;
     int32_t sx = r0.offset.x, sy = r0.offset.y;
@@ -2719,6 +2762,7 @@ static int present_image(VkImage src, VkImageLayout layout, VkRect2D r0, int rea
     }
     hud_draw(ldst, lindex, x0, y0, bw, bh);
     note_draw(ldst, lindex, x0, y0, bw, bh);
+    overlay_rest();
     menu_draw(ldst, lindex, x0, y0, bw, bh);
     if (!gamemenu_book()) arkshow_rest();
     legacy_panel_draw(ldst, x0, y0, bw, bh);
@@ -2774,7 +2818,7 @@ void window_present_rgba(const uint8_t *rgba, uint32_t w, uint32_t h, uint64_t n
     if (!have_vulkan || !w || !h) return;
     host_lock(&present_lock);
     if (swap_free != free_running() || swap_dlssg != dlssg_chosen()) swapchain_stale = 1;  /* frame rate across 60 */
-    if (!(swapchain_stale && create_swapchain(n)) && !frame_resources(w, h)) {
+    if (!(swapchain_stale && create_swapchain(n)) && !frame_resources(w, h, 1)) {
         vkWaitForFences(vk.device, 1, &fence, VK_TRUE, UINT64_MAX);  /* the staging buffer is free */
         memcpy(staging_ptr, rgba, (size_t)w * h * 4);
         present_image(frame, VK_IMAGE_LAYOUT_UNDEFINED, (VkRect2D){{0, 0}, {w, h}}, 0);
@@ -2798,9 +2842,9 @@ int window_repaint(int keep) {
         host_unlock(&present_lock);
         return -1;
     }
-    if (keep) PKEEP_SET(1), kept.valid = 0, ov.uploaded = 0;
+    if (keep) PKEEP_SET(1), kept.valid = 0, ov.drawn = 0;
     if (swap_free != free_running() || swap_dlssg != dlssg_chosen()) swapchain_stale = 1;
-    if (!(swapchain_stale && create_swapchain(last_n)) && !frame_resources(last_rect.extent.width, last_rect.extent.height))
+    if (!(swapchain_stale && create_swapchain(last_n)))
         present_image(last_image, VK_IMAGE_LAYOUT_GENERAL, last_rect, 0);
     host_unlock(&present_lock);
     return 0;
@@ -2831,9 +2875,9 @@ void window_present_image(VkImage image, VkFormat format, VkRect2D rect, uint64_
     if (gpu_fg_switching()) {  /* frame generation is switching: the GPU finishes everything first (gpu_fg.h) */
         vk_wait_idle();
     }
-    if (!(swapchain_stale && create_swapchain(n)) && !frame_resources(w, h) &&
+    if (!(swapchain_stale && create_swapchain(n)) && !(shot && frame_resources(w, h, 0)) &&
         !present_image(image, VK_IMAGE_LAYOUT_GENERAL, rect, shot) && shot) {
-        /* One bulk copy out of the staging memory: it is uncached, and per-byte reads of it took ~1.7 s. */
+        /* One bulk copy out of the staging memory: it may be uncached, and per-byte reads of it took ~1.7 s. */
         uint8_t *px = malloc((size_t)w * h * 4);
         if (!px) {
             host_unlock(&present_lock);
