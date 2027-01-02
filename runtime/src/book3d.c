@@ -345,8 +345,8 @@ static void board(float a, float eye_x) {
     end();
 }
 
-static float turn_gap(int k) { return k > 1 ? fminf(130, 820.0f / (float)(k - 1)) : 0; }
-static float turn_each(int k) { return k > 1 ? 720 : 850; }
+static float turn_gap(int k) { return k > 1 ? fminf(70, 420.0f / (float)(k - 1)) : 0; }
+static float turn_each(int k) { return k > 1 ? 380 : 430; }
 float book3d_turn_ms(int from, int to) {
     int k = from < to ? to - from : from - to;
     return k ? turn_each(k) + turn_gap(k) * (float)(k - 1) : 0;
